@@ -1,11 +1,14 @@
 package dev.urgencia.app
 
+import java.math.BigDecimal
 import java.security.MessageDigest
+import java.time.OffsetDateTime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -113,7 +116,104 @@ class JsonlEventAdapterTest {
                 """{"event_id":"SYN-E001","paciente_id":"SYN-P001","tipo":"alta","fecha_hora":"2026-12-16T18:37"}""",
             ),
         )
-        assertNotNull(EventTime.parse(event["fecha_hora"] as String))
+        assertEquals(
+            OffsetDateTime.parse("2026-12-16T18:37:00-03:00"),
+            EventTime.parse(event["fecha_hora"] as String),
+        )
+    }
+
+    @Test
+    fun historicalWallTimeWithAnOffsetOfSecondsIsNormalisedToTheUtcWireGrammar() {
+        // Santiago mean time in 1900 was UTC-04:42:45, an offset with seconds that the wire grammar does not allow.
+        // The same instant is written in UTC (17:30 + 04:42:45 = 22:12:45Z); the wall time stays as received.
+        val line = """{"event_id":"SYN-H1900","paciente_id":"SYN-P001","tipo":"llegada","fecha_hora":"1900-01-12T17:30"}"""
+        val decoded = need(JsonlEventAdapter.decode(line), "1900 line")
+        assertEquals("1900-01-12T17:30", decoded.wallTime)
+        assertEquals("1900-01-12T22:12:45Z", decoded.event["fecha_hora"])
+        val parsed = requireNotNull(EventTime.parse(decoded.event["fecha_hora"] as String)) { "DTO time not parseable" }
+        assertEquals(-2207958435L, parsed.toEpochSecond())
+        assertEquals(setOf("event_id", "paciente_id", "tipo", "fecha_hora"), decoded.event.keys)
+    }
+
+    @Test
+    fun theOffsetGrammarStaysStrictForOffsetsWithSeconds() {
+        assertNull(EventTime.parse("1900-01-12T17:30:00-04:42:45"))
+        assertEquals(
+            OffsetDateTime.parse("1900-01-12T22:12:45Z"),
+            EventTime.parse("1900-01-12T22:12:45Z"),
+        )
+    }
+
+    private val hostileHead = """{"event_id":"SYN-H","paciente_id":"SYN-P","tipo":"llegada","fecha_hora":"2026-12-16T11:05","""
+
+    private fun withMeta(value: String): String = hostileHead + "\"m\":" + value + "}"
+
+    private fun withTime(raw: String): String = """{"event_id":"SYN-H","paciente_id":"SYN-P","tipo":"llegada","fecha_hora":$raw}"""
+
+    /** Runs the decoder and reports which synthetic case made it throw, so no failure is hidden or merged. */
+    private fun decodeOrReport(name: String, line: String): ImportedEvent? =
+        try {
+            JsonlEventAdapter.decode(line)
+        } catch (failure: Throwable) {
+            fail<ImportedEvent>("decode threw ${failure.javaClass.name} for case '$name'", failure)
+        }
+
+    @Test
+    fun hostileMetadataWithAValidTimeIsRejectedWithoutThrowing() {
+        val valid = withMeta("1")
+        val cases = linkedMapOf(
+            "exponent beyond BigDecimal range" to withMeta("1e99999999999"),
+            "negative exponent beyond BigDecimal range" to withMeta("1e-99999999999"),
+            "1500 digit integer" to withMeta("1" + "0".repeat(1499)),
+            "1500 digit decimal" to withMeta("0." + "1".repeat(1500)),
+            "2000 nested arrays" to withMeta("[".repeat(2000) + "0" + "]".repeat(2000)),
+            "2000 nested objects" to withMeta("{\"a\":".repeat(2000) + "0" + "}".repeat(2000)),
+            "truncated exponent" to withMeta("1e+"),
+            "truncated exponent at the end of the line" to hostileHead + "\"m\":1e+",
+            "malformed array" to withMeta("[1,]"),
+            "trailing closing brace" to valid + "}",
+            "trailing hostile number" to "$valid 1e99999999999",
+            "trailing open bracket" to "$valid[",
+        )
+        for ((name, line) in cases) {
+            assertNull(decodeOrReport(name, line), name)
+        }
+    }
+
+    @Test
+    fun wrongTypesForTheTimeAreRejectedWithoutThrowing() {
+        val cases = linkedMapOf(
+            "number" to "1765893900",
+            "decimal" to "1.5",
+            "huge exponent" to "1e99999999999",
+            "boolean" to "true",
+            "null" to "null",
+            "array" to "[\"2026-12-16T11:05\"]",
+            "object" to "{\"v\":\"2026-12-16T11:05\"}",
+            "lone surrogate" to "\"\\ud800\"",
+            "time followed by a lone surrogate" to "\"2026-12-16T11:05\\ud800\"",
+        )
+        for ((name, raw) in cases) {
+            assertNull(decodeOrReport(name, withTime(raw)), name)
+        }
+    }
+
+    @Test
+    fun anEscapedLoneSurrogateInMetadataGivesAControlledResult() {
+        val result = decodeOrReport("lone surrogate metadata", withMeta("\"\\ud800\""))
+        if (result != null) {
+            assertEquals("2026-12-16T11:05", result.wallTime)
+            val time = result.event["fecha_hora"] as String
+            assertEquals("2026-12-16T11:05:00-03:00", time)
+            assertNotNull(EventTime.parse(time))
+        }
+    }
+
+    @Test
+    fun aValidDecimalKeepsItsExactPrecision() {
+        val result = need(decodeOrReport("1.25e-2", withMeta("1.25e-2")), "1.25e-2")
+        assertEquals(BigDecimal("0.0125"), result.event["m"])
+        assertEquals("2026-12-16T11:05:00-03:00", result.event["fecha_hora"])
     }
 
     @Test

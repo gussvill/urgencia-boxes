@@ -106,10 +106,99 @@ class ReferenceDocumentationTest {
 
     @Test
     fun documentationRecordsTheDiscrepanciesFoundInTheSuppliedFiles() {
-        // Acceptance 1: "Documentar cortes, discrepancias, D1 y D2". The base README never mentions a discrepancy.
-        val line = documentFiles().flatMap { Files.readAllLines(it) }
-            .firstOrNull { Regex("(?i)discrepanc").containsMatchIn(it) }
-        assertTrue(line != null, "documentation does not record the discrepancies")
+        // Acceptance 1: "Documentar cortes, discrepancias, D1 y D2". A heading that only carries the word is not a
+        // record: running text outside headings and tables must state the discrepancy.
+        val sentence = bodySentences().firstOrNull { Regex("(?i)discrepanc").containsMatchIn(it) }
+        assertTrue(sentence != null, "no running text records the discrepancies (a heading alone is not enough)")
+    }
+
+    /** Blocks of consecutive non-blank lines that are neither headings nor table rows, one string per block. */
+    private fun paragraphs(): List<String> =
+        documentFiles().flatMap { file ->
+            Files.readString(file).split(Regex("\\r?\\n\\s*\\r?\\n"))
+                .map { block -> block.lines().map { it.trim() }.filter { it.isNotEmpty() } }
+                .filter { lines -> lines.isNotEmpty() && lines.none { it.startsWith("|") || it.startsWith("#") } }
+                .map { lines -> lines.joinToString(" ") }
+        }
+
+    private fun bodySentences(): List<String> = paragraphs().flatMap { it.split(Regex("(?<=[.!?])\\s+")) }
+
+    private fun tableRows(): List<List<String>> =
+        documentFiles().flatMap { Files.readAllLines(it) }
+            .map { it.trim() }
+            .filter { it.startsWith("|") && !it.contains("---") }
+            .map { row -> row.trim('|').split("|").map { it.trim() } }
+
+    private fun rowStartingWith(cut: String): String =
+        requireNotNull(tableRows().firstOrNull { it.first().startsWith(cut) }) { "no documentation table row for the cut $cut" }
+            .joinToString(" | ")
+
+    @Test
+    fun theParagraphCreditingTheAcceptanceExamplesNamesTheirRealScope() {
+        // ejemplos_aceptacion.json carries the isolated 11:05 case, the noon queue, duplicates and rejections, and the
+        // 11 alerts of the whole day. The final totals and the final queue size are independent calculations.
+        val paragraph = requireNotNull(paragraphs().firstOrNull { it.contains("ejemplos_aceptacion.json") }) {
+            "no paragraph (outside tables) credits ejemplos_aceptacion.json with its reference cases"
+        }
+        val crediting = requireNotNull(paragraph.split(Regex("(?<=[.!?])\\s+")).firstOrNull { it.contains("ejemplos_aceptacion.json") })
+        assertTrue(Regex("(?<![\\w:.-])11:05(?![\\w])").containsMatchIn(crediting), "crediting sentence lacks 11:05: $crediting")
+        assertTrue(Regex("(?<![\\w:.-])12:00(?![\\w])").containsMatchIn(crediting), "crediting sentence lacks 12:00: $crediting")
+        assertTrue(Regex("(?<![\\w:.-])11 alertas").containsMatchIn(crediting), "crediting sentence lacks 11 alertas: $crediting")
+        listOf("311", "298", "102", "46", "18:37").forEach {
+            assertFalse(crediting.contains(it), "the examples must not be credited with the independent figure $it: $crediting")
+        }
+        val independent = requireNotNull(paragraph.split(Regex("(?<=[.!?])\\s+")).firstOrNull { Regex("(?i)independient").containsMatchIn(it) }) {
+            "the paragraph does not mark the final figures as independent: $paragraph"
+        }
+        assertTrue(independent.contains("46") && independent.contains("18:37"), "independent sentence lacks the final queue: $independent")
+        assertFalse(independent.contains("ejemplos_aceptacion.json"), independent)
+    }
+
+    @Test
+    fun noDocumentationLineLimitsTheAcceptanceExamplesToTheElevenOhFiveCase() {
+        val offenders = documentFiles().flatMap { Files.readAllLines(it) }
+            .filter { Regex("(?i)ejemplos[^.|]*\\bsolo\\b[^.|]*11:05").containsMatchIn(it) }
+        assertEquals(emptyList<String>(), offenders)
+    }
+
+    @Test
+    fun theElevenOhFiveRowStatesFourVisitsEightEventsAndTheCallOrder() {
+        val row = rowStartingWith("11:05")
+        assertTrue(Regex("(?i)ocho eventos").containsMatchIn(row), row)
+        assertTrue(Regex("(?i)cuatro visitas").containsMatchIn(row), row)
+        val positions = listOf("PAC-103", "PAC-104", "PAC-101", "PAC-102").map { row.indexOf(it) }
+        assertTrue(positions.all { it >= 0 }, row)
+        assertEquals(positions.sorted(), positions, "call order must be PAC-103, PAC-104, PAC-101, PAC-102: $row")
+        assertTrue(row.contains("C4") && row.contains("C3"), row)
+        assertTrue(Regex("(?<!\\d)245 minutos").containsMatchIn(row), row)
+        assertTrue(Regex("(?<!\\d)240").containsMatchIn(row), row)
+    }
+
+    @Test
+    fun theNoonRowCarriesTheLabelledFigures() {
+        val row = rowStartingWith("12:00")
+        listOf("161 registros", "152 aceptados", "5 duplicados", "4 rechazados", "25 personas en espera").forEach {
+            assertTrue(Regex("(?<![\\w:.-])" + Regex.escape(it)).containsMatchIn(row), "noon row lacks '$it': $row")
+        }
+    }
+
+    @Test
+    fun theCompleteDayRowCarriesTheLabelledFigures() {
+        val row = rowStartingWith("18:37")
+        listOf(
+            "311 registros", "102 pacientes distintos", "298 aceptados", "9 duplicados", "4 rechazados",
+            "46 personas en espera", "11 alertas de saturación",
+        ).forEach {
+            assertTrue(Regex("(?<![\\w:.-])" + Regex.escape(it)).containsMatchIn(row), "complete day row lacks '$it': $row")
+        }
+    }
+
+    @Test
+    fun theObservedOverlapsAreStatedTogetherInOneSentence() {
+        val sentence = bodySentences().firstOrNull { Regex("(?<!\\d)15 superposiciones").containsMatchIn(it) }
+        assertTrue(sentence != null, "no sentence states '15 superposiciones'")
+        assertTrue(Regex("(?<![\\w:.-])41(?![\\w])").containsMatchIn(sentence!!), "the 15 and the 41 overlaps must share a sentence: $sentence")
+        assertTrue(Regex("(?i)mediod[ií]a").containsMatchIn(sentence), sentence)
     }
 
     @Test

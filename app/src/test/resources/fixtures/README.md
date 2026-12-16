@@ -15,4 +15,6 @@ What is borrowed, and from where:
 | `b7-triples.csv` | 8 | B7 table: all 2^3 triples of recoverable failure `F` and timeout `T`, with the expected outcome of each. |
 | `d1-timeline.csv` | 7 | D1 timeline: 7200 s of outage between 01:00 and 03:00, restart at 01:30 and another arrival at 02:00. |
 
+The hostile-input lines of `JsonlEventAdapterTest` (oversized numbers, deep nesting, truncated exponents, wrong types for `fecha_hora`, a lone surrogate) and the 1900 wall time are built inline in the test source by the same assistant, with the synthetic `SYN-` identifiers. They are not files of this folder and were not taken from any external system.
+
 Row counts exclude the CSV header line. The five official challenge files are never copied here: the official day is recognised only by its SHA-256 (see `OfficialContractTest`), and `JsonlEventAdapterTest` checks that these fixtures differ from it. These tables are fixtures and expected values for URG-001 only; the behaviour with persistent state that they describe is built in URG-005.

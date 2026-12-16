@@ -3,7 +3,6 @@ package dev.urgencia.app
 import java.nio.file.Path
 import kotlin.io.path.inputStream
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.LoaderOptions
@@ -12,7 +11,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 
 /**
  * D1 and B7 are contract, documentation and fixture obligations of URG-001 (the behaviour with persistent state
- * is built in URG-005). These tests tie the versioned scenario tables to the numbers the contracts state.
+ * is built in URG-005). These are fixture checks, not service behaviour: they tie the versioned scenario tables to
+ * the numbers the contracts state. No service runs here.
  */
 class ScenarioFixturesTest {
     private val contracts = Path.of(System.getProperty("publicContracts"))
@@ -36,17 +36,16 @@ class ScenarioFixturesTest {
     private fun minutes(clock: String): Int = clock.substringBefore(":").toInt() * 60 + clock.substringAfter(":").toInt()
 
     @Test
-    fun d1AdvancesAddUpToExactlySevenThousandTwoHundredSeconds() {
+    fun d1FixtureAdvancesAddUpToExactlySevenThousandTwoHundredSeconds() {
         val rows = table("d1-timeline.csv")
         val advances = rows.filter { it["action"] == "advance" }.map { it.getValue("seconds").toInt() }
         assertEquals(7200, advances.sum())
         assertEquals(advanceExampleSeconds(), advances.sum())
-        assertFalse(advances.sum() == 10800)
         assertTrue(advances.all { it in 1..86400 })
     }
 
     @Test
-    fun d1RestartAndSecondArrivalFallInsideTheOutage() {
+    fun d1FixtureRestartAndSecondArrivalFallInsideTheOutage() {
         val rows = table("d1-timeline.csv")
         fun clockOf(action: String) = rows.single { it["action"] == action }.getValue("clock")
         assertEquals("01:00", clockOf("outage_starts"))
@@ -57,7 +56,7 @@ class ScenarioFixturesTest {
     }
 
     @Test
-    fun d1ClockAdvancesExactlyBySecondsBetweenSteps() {
+    fun d1FixtureClockAdvancesExactlyBySecondsBetweenSteps() {
         val rows = table("d1-timeline.csv")
         var clock = minutes(rows.first().getValue("clock")) * 60
         for (row in rows) {
@@ -67,7 +66,7 @@ class ScenarioFixturesTest {
     }
 
     @Test
-    fun b7CoversAllEightTriplesOfRecoverableFailureAndTimeoutExactlyOnce() {
+    fun b7FixtureCoversAllEightTriplesOfRecoverableFailureAndTimeoutExactlyOnce() {
         val rows = table("b7-triples.csv")
         assertEquals(8, rows.size)
         assertEquals(
@@ -82,7 +81,7 @@ class ScenarioFixturesTest {
     }
 
     @Test
-    fun b7EveryTripleKeepsOneKeyAtMostThreeSendsOnePendingMarkerAndOneAlert() {
+    fun b7FixtureEveryTripleExpectsOneKeyAtMostThreeSendsOnePendingMarkerAndOneAlert() {
         table("b7-triples.csv").forEach { row ->
             val name = row.getValue("triple")
             assertTrue(row.getValue("sends").toInt() <= 3, name)
