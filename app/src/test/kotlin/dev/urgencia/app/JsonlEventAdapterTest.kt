@@ -199,14 +199,21 @@ class JsonlEventAdapterTest {
     }
 
     @Test
-    fun anEscapedLoneSurrogateInMetadataGivesAControlledResult() {
-        val result = decodeOrReport("lone surrogate metadata", withMeta("\"\\ud800\""))
-        if (result != null) {
-            assertEquals("2026-12-16T11:05", result.wallTime)
-            val time = result.event["fecha_hora"] as String
-            assertEquals("2026-12-16T11:05:00-03:00", time)
-            assertNotNull(EventTime.parse(time))
-        }
+    fun anEscapedLoneSurrogateInMetadataKeepsTheOriginalCodeUnit() {
+        val result = need(decodeOrReport("lone surrogate metadata", withMeta("\"\\ud800\"")), "lone surrogate metadata")
+        assertEquals(0xd800, (result.event["m"] as String).single().code)
+        assertEquals("2026-12-16T11:05", result.wallTime)
+        val time = result.event["fecha_hora"] as String
+        assertEquals("2026-12-16T11:05:00-03:00", time)
+        assertNotNull(EventTime.parse(time))
+    }
+
+    @Test
+    fun anEscapedSurrogatePairInMetadataKeepsTheWholeCodePoint() {
+        val result = need(decodeOrReport("paired surrogate metadata", withMeta("\"\\ud835\\udd18\"")), "paired surrogate metadata")
+        assertEquals(String(Character.toChars(0x1d518)), result.event["m"])
+        assertEquals("2026-12-16T11:05", result.wallTime)
+        assertEquals("2026-12-16T11:05:00-03:00", result.event["fecha_hora"])
     }
 
     @Test

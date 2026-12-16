@@ -112,9 +112,38 @@ class ReferenceDocumentationTest {
         assertTrue(sentence != null, "no running text records the discrepancies (a heading alone is not enough)")
     }
 
+    private fun readmeSentences(): List<String> =
+        paragraphs(listOf(root.resolve("README.md"))).flatMap { it.split(Regex("(?<=[.!?])\\s+")) }
+
+    @Test
+    fun readmeExplainsTheThreeEventsAfterTheAnnouncedEnd() {
+        assertTrue(readmeSentences().any {
+            it.contains("termina a las 18:37") && it.contains("tres eventos posteriores a las 18:00")
+        }, "the README must tie the three events after 18:00 to the 18:37 end time")
+    }
+
+    @Test
+    fun readmeExplainsTheRejectedSecondArrivalDuringAnOpenVisit() {
+        assertTrue(readmeSentences().any {
+            it.contains("rechaz", ignoreCase = true) && it.contains("segunda llegada") && it.contains("visita abierta")
+        }, "the README must explain why the second arrival was rejected")
+    }
+
+    @Test
+    fun readmeIdentifiesTheHistoricalBoxOverlapsAndTheirPeriods() {
+        val sentences = readmeSentences()
+        assertTrue(sentences.any {
+            it.contains("asignaciones históricas") && it.contains("se superponen") && it.contains("mismo box")
+        }, "the README must identify the historical overlap in the same box")
+        assertTrue(sentences.any {
+            Regex("""(?<!\d)15 superposiciones de box hasta mediodía""").containsMatchIn(it) &&
+                Regex("""(?<!\d)41 en el periodo completo""").containsMatchIn(it)
+        }, "the README must bind 15 overlaps to noon and 41 to the complete period")
+    }
+
     /** Blocks of consecutive non-blank lines that are neither headings nor table rows, one string per block. */
-    private fun paragraphs(): List<String> =
-        documentFiles().flatMap { file ->
+    private fun paragraphs(files: List<Path> = documentFiles()): List<String> =
+        files.flatMap { file ->
             Files.readString(file).split(Regex("\\r?\\n\\s*\\r?\\n"))
                 .map { block -> block.lines().map { it.trim() }.filter { it.isNotEmpty() } }
                 .filter { lines -> lines.isNotEmpty() && lines.none { it.startsWith("|") || it.startsWith("#") } }
