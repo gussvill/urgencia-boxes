@@ -1,0 +1,128 @@
+import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
+import org.gradle.api.tasks.options.Option
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+
+plugins {
+    base
+    kotlin("jvm") version "2.4.21" apply false
+    id("org.springframework.boot") version "4.2.0" apply false
+    id("org.jetbrains.kotlinx.kover") version "0.9.11"
+}
+
+subprojects {
+    apply(plugin = "org.jetbrains.kotlin.jvm")
+    apply(plugin = "org.springframework.boot")
+    apply(plugin = "org.jetbrains.kotlinx.kover")
+
+    group = "dev.urgencia"
+    version = "0.1.0"
+    extensions.configure<KotlinJvmProjectExtension> { jvmToolchain(21) }
+    dependencyLocking { lockAllConfigurations() }
+    dependencies {
+        "implementation"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
+        "implementation"("org.springframework.boot:spring-boot-starter-webmvc")
+        "implementation"("org.springframework.boot:spring-boot-starter-actuator")
+        "implementation"("org.jetbrains.kotlin:kotlin-reflect")
+        "implementation"("tools.jackson.module:jackson-module-kotlin")
+        "testImplementation"("org.springframework.boot:spring-boot-starter-test")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        maxParallelForks = 1
+        testLogging { events("failed", "skipped") }
+    }
+}
+
+dependencies {
+    kover(project(":app"))
+    kover(project(":assignments"))
+    kover(project(":beds"))
+}
+
+kover {
+    reports {
+        filters { excludes { classes("dev.urgencia.*.ApplicationKt") } }
+        total {
+            xml { xmlFile.set(layout.buildDirectory.file("reports/kover/report.xml")) }
+            verify {
+                rule {
+                    minBound(80, CoverageUnit.LINE)
+                    minBound(80, CoverageUnit.BRANCH)
+                }
+            }
+        }
+    }
+}
+
+val webInstall = tasks.register<Exec>("webInstall") {
+    workingDir("web")
+    commandLine("npm", "ci", "--no-audit", "--no-fund")
+    if (gradle.startParameter.isOffline) environment("NPM_CONFIG_OFFLINE", "true")
+}
+val webCoverageVerify = tasks.register<Exec>("webCoverageVerify") {
+    dependsOn(webInstall)
+    workingDir("web")
+    commandLine("npm", "run", "test:coverage")
+}
+val webCheck = tasks.register<Exec>("webCheck") {
+    dependsOn(webCoverageVerify)
+    workingDir("web")
+    commandLine("sh", "-ec", "npm run lint && npm run typecheck && npm run build")
+}
+
+tasks.register("inputContractTest") {
+    dependsOn(":app:test")
+}
+
+abstract class ModuleEvidence : DefaultTask() {
+    @get:Input
+    abstract val taskName: Property<String>
+
+    @get:Input
+    abstract val suiteMap: MapProperty<String, List<String>>
+
+    @get:Internal
+    abstract val runDirectory: DirectoryProperty
+
+    @Option(option = "task-id", description = "Select the cumulative verification suite")
+    fun select(name: String) {
+        val suites = requireNotNull(suiteMap.get()[name]) { "Unsupported work item: $name" }
+        taskName.set(name)
+        dependsOn(suites)
+    }
+
+    @TaskAction
+    fun report() {
+        val id = taskName.get()
+        val suites = suiteMap.get().getValue(id)
+        val log = runDirectory.file("$id/verification.log").get().asFile
+        log.parentFile.mkdirs()
+        log.writeText("workItem=$id\nrequired=" + suites.joinToString(",") + "\n")
+    }
+}
+
+tasks.register<ModuleEvidence>("moduleEvidence") {
+    val base = listOf("check", "koverVerify", "koverXmlReport", "webCheck", "webCoverageVerify")
+    val required = mutableMapOf<String, List<String>>()
+    fun includeSuites(id: String, inherited: List<String>, vararg suites: String) {
+        required[id] = (inherited.flatMap { required.getValue(it) } + base + suites).distinct()
+    }
+    includeSuites("URG-001", emptyList(), "inputContractTest")
+    includeSuites("OPS-001", listOf("URG-001"), "startupTest")
+    includeSuites("SEC-001", listOf("OPS-001"), "securityTest")
+    includeSuites("URG-002", listOf("SEC-001"), "postgresTest")
+    includeSuites("URG-003", listOf("URG-002"), "queueTest", "replayTest")
+    includeSuites("URG-004", listOf("SEC-001"), "bedsContractTest")
+    includeSuites("URG-005", listOf("URG-003", "URG-004"), "assignmentTest", "recoveryTest")
+    includeSuites("MSG-001", listOf("URG-003", "URG-005", "OPS-001"), "integrationTest")
+    includeSuites("WEB-001", listOf("URG-003", "SEC-001"), "componentTest", "e2eTest")
+    includeSuites("WEB-002", listOf("WEB-001", "URG-005"), "acceptanceTest", "sessionTest")
+    includeSuites("QA-001", listOf("URG-005", "SEC-001", "MSG-001"), "architectureTest", "contractTest", "integrationTest", "mutationTest", "newmanTest")
+    includeSuites("QA-002", listOf("QA-001", "WEB-002", "MSG-001"), "accessibilityTest", "e2eTest", "integrationTest", "loadTest", "newmanTest", "stressTest")
+    includeSuites("OPS-002", listOf("OPS-001", "SEC-001"), "infrastructureTest")
+    includeSuites("URG-006", listOf("QA-002", "OPS-002"), "cleanCloneTest", "imageInventoryTest")
+    suiteMap.set(required)
+    runDirectory.set(layout.projectDirectory.dir("runs"))
+    dependsOn(":app:check", ":assignments:check", ":beds:check")
+}

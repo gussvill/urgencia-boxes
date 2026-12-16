@@ -1,0 +1,1072 @@
+openapi: 3.0.3
+info:
+  title: Asignaciones
+  version: 0.5.0
+  description: Contrato privado propuesto para QA. La interfaz del desafío se especifica en camas-oficial.openapi.yaml. Sin
+    publicación de puertos. Los identificadores de turno, operación y visita están acotados al ámbito autorizado. Para el
+    desafío usar POST /asignar y GET /estado. Una lista válida prueba disponibilidad, pero la ausencia de un paciente no resuelve
+    una solicitud incierta. La consulta por clave con 404 y el cierre definitivo son extensiones privadas para pruebas. En
+    Compose compartido cada turno tiene una instancia lógica privada y persistente. El conector resuelve el turno desde la
+    operación registrada en servidor. Envía X-Run-Id junto con X-Service-Token de Asignaciones para Camas. Verificar el permiso
+    sobre ese turno antes de leer o escribir. Rechazar con 403 si falta contexto, es inválido o no está autorizado. No existe
+    instancia predeterminada. Nunca aceptar estas cabeceras desde la web. Aislar por turno las claves, pacientes, boxes, fallos,
+    demoras, semilla, contadores y consultas incluso tras reiniciar. La instancia aislada del desafío conserva sus dos rutas
+    sin cabeceras adicionales obligatorias. Elegir el perfil en el despliegue, nunca por omisión de cabeceras.
+servers:
+- url: http://assignments:8082
+paths:
+  /internal/v1/simulation:
+    post:
+      tags:
+      - Interna
+      operationId: assignmentsSetSimulation
+      summary: Configurar el comportamiento de camas
+      description: Solo para el turno ficticio indicado. El servicio delega a Camas. Nunca reenvía la credencial entrante.
+        El modo normal usa demoras de 0 a 6 s y HTTP 503 una de cada cinco veces. En lost_reply la reserva puede haberse confirmado
+        aunque se pierda la respuesta. no_capacity informa falta de capacidad sin activar una caída. sealed_absent es una
+        acción de simulación por operationId, permitida solo si el contrato habilita una barrera definitiva. Validar que la
+        clave corresponde al turno y a una operación pendiente. La instalación de la barrera compite atómicamente con reservar.
+        Si ya hay una reserva, no ocultarla. Si la garantía es imposible, devolver 409 y mantener bloqueada la visita incierta.
+        Un 200 del cambio de modo no sustituye la posterior conciliación. Circuito por turno. Abrir al agotar una operación
+        en offline o en el escenario outage. En modo normal se proponen dos operaciones consecutivas agotadas por fallos de
+        transporte o errores recuperables. Usar el contrato del desafío. Un fallo aislado dentro de una operación, la falta
+        de capacidad o una pausa manual no cuentan como operación agotada. Cambiar a success o restaurar la red no cierra
+        un circuito abierto.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - runId
+              - mode
+              properties:
+                runId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9_-]+$
+                mode:
+                  $ref: '#/components/schemas/SimulationMode'
+                operationId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9_-]+$
+              oneOf:
+              - properties:
+                  mode:
+                    type: string
+                    enum:
+                    - sealed_absent
+                required:
+                - operationId
+              - properties:
+                  mode:
+                    type: string
+                    enum:
+                    - success
+                    - fail_twice
+                    - offline
+                    - lost_reply
+                    - normal
+                    - no_capacity
+                not:
+                  required:
+                  - operationId
+            examples:
+              dosFallos:
+                value:
+                  runId: run-101
+                  mode: fail_twice
+              sinCapacidad:
+                value:
+                  runId: run-101
+                  mode: no_capacity
+              barreraPorClave:
+                value:
+                  runId: run-101
+                  mode: sealed_absent
+                  operationId: op-21
+      responses:
+        '200':
+          description: Resultado de la operación.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - mode
+                properties:
+                  mode:
+                    $ref: '#/components/schemas/SimulationMode'
+              example:
+                mode: fail_twice
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
+        '409':
+          $ref: '#/components/responses/Http409'
+  /internal/v1/assignments:
+    post:
+      tags:
+      - Interna
+      operationId: requestAssignment
+      summary: Solicitar un box para una visita elegible
+      description: La cabecera Idempotency-Key coincide con operationId. La misma clave con otra visita produce 409. Una repetición
+        idéntica no duplica la reserva. Antes de cada envío validar elegibilidad y consumir un intento de un máximo de tres.
+        Cada espera admite hasta 3 segundos. Una orden posterior autorizada usa operationId nuevo. Se valida su elegibilidad
+        en Urgencia antes de cada intento. Una operación cerrada no se reactiva. Persistir la retención, la versión, la clave
+        y el saldo al reiniciar. Esperar resume explícito y comprobar de nuevo la vigencia de la visita y la disponibilidad
+        del circuito. Continuar la misma operación con hasta 3 − attempts envíos restantes, sin reauthorize. Si existe reserva,
+        inicio de atención o incertidumbre sobre la titularidad, conciliar antes de cualquier envío. No reasignar mientras
+        persista la duda. Un único trabajador puede consumir el siguiente intento. Impedir dos titulares activos del mismo
+        box. Si la operación ya se admitió, notificar su retención y el levantamiento mediante versiones crecientes del resultado.
+        Esperar confirmación del registro de la retención en Urgencia antes de volver a consultar elegibilidad. Consultar
+        con espera progresiva sin enviar reservas mientras siga el bloqueo. Vincular de forma inmutable runId, visitId, patientId
+        y operationId, con Idempotency-Key igual a operationId. Conservar el vínculo y el presupuesto de envíos tras el reinicio.
+        Una clave ya registrada con cualquier identidad distinta produce 409 sin nuevos efectos. Para cada operación nueva
+        y antes de cada envío contrastar los cuatro identificadores con la elegibilidad devuelta por Urgencia. Si la operación
+        no existe, responder 409 unknown_operation. Ante discordancia devolver 409 identity_mismatch. No contactar Camas ni
+        consumir intentos en ninguno de esos casos. Una reentrega idéntica ya admitida devuelve 202 con el estado guardado
+        sin iniciar otra operación. En el perfil oficial enviar POST /asignar con paciente_id igual a patientId y clave igual
+        a operationId, sin modificar el par en un reintento. Para CA5 y CA6 precargar la operación vigente en Urgencia con
+        la misma identidad que la solicitud. Notificar también a Urgencia los cambios de protección por turno con circuitOpen
+        y circuitRevision, de forma durable y ordenada. Para informar attempts y retries persistir el consumo por operación
+        antes de transmitir. Conciliar los contadores al recibir notificaciones acumuladas sin volver a descontar el mismo
+        ordinal. Si la operación es conocida pero la atención ya empezó antes del acuse, informar cancelled sin contactar
+        Camas siempre que no exista una reserva o incertidumbre previa. Una operación desconocida sigue produciendo 409. La
+        incertidumbre impide iniciar otra orden o cambiar la clave. Si queda saldo, conciliar antes de continuar. Tras una
+        retención exigir resume explícito, circuito cerrado, visita aún en espera y operación vigente. Con attempts inferior
+        a 3 e idempotencia verificada por Asignaciones se puede continuar únicamente con la misma clave y el mismo paciente
+        hasta consumir el saldo. Una lista vacía no acredita ausencia ni vigencia de la clave. Sin garantía vigente o tras
+        tres consumos conservar el bloqueo. Nunca emitir un cuarto intento.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationRequest'
+            example:
+              runId: run-101
+              visitId: visit-002
+              operationId: op-21
+              patientId: PAC-103
+      responses:
+        '202':
+          description: Aceptado para procesamiento.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Assignment'
+                - not:
+                    required:
+                    - probePerformed
+              example:
+                operationId: op-21
+                status: processing
+                resolution: processing
+                attempts: 0
+                reservations: 0
+                box: null
+                resultVersion: 1
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '409':
+          description: Operación inexistente, identidad discordante o conflicto de vigencia o clave. Sin efectos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                desconocida:
+                  value:
+                    code: unknown_operation
+                incompatible:
+                  value:
+                    code: identity_mismatch
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
+  /internal/v1/assignments/{operationId}:
+    get:
+      tags:
+      - Interna
+      operationId: getAssignment
+      summary: Consultar estado y presupuesto consumido
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/RunQuery'
+      responses:
+        '200':
+          description: Resultado de la operación.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Assignment'
+                - not:
+                    required:
+                    - probePerformed
+              examples:
+                enProceso:
+                  value:
+                    operationId: op-21
+                    status: processing
+                    attempts: 1
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: processing
+                confirmada:
+                  value:
+                    operationId: op-21
+                    status: reserved
+                    attempts: 3
+                    box: BOX-01
+                    reservations: 1
+                    resultVersion: 3
+                    resolution: confirmed
+                incierta:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 3
+                    box: null
+                    reservations: 0
+                    resultVersion: 2
+                    resolution: uncertain
+                ausenciaDefinitiva:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 3
+                    box: null
+                    reservations: 0
+                    resultVersion: 3
+                    resolution: sealed_absent
+                    closureId: fence-21
+                sinCapacidad:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 1
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: no_capacity
+                errorDefinitivo:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 1
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: permanent_error
+                    errorCode: invalid_operation
+                retenidaPorCircuito:
+                  value:
+                    operationId: op-31
+                    status: processing
+                    attempts: 0
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: processing
+                    blockedReason: circuit_open
+                retenidaPorPausa:
+                  value:
+                    operationId: op-32
+                    status: processing
+                    attempts: 2
+                    box: null
+                    reservations: 0
+                    resultVersion: 3
+                    resolution: processing
+                    blockedReason: manual_pause
+                canceladaSinConsumo:
+                  value:
+                    operationId: op-25
+                    status: cancelled
+                    resolution: cancelled
+                    attempts: 0
+                    reservations: 0
+                    box: null
+                    resultVersion: 2
+                retenidaTrasVencimiento:
+                  value:
+                    operationId: op-26
+                    status: processing
+                    resolution: uncertain
+                    attempts: 1
+                    reservations: 0
+                    box: null
+                    resultVersion: 2
+                    blockedReason: circuit_open
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '404':
+          description: Sin coincidencia visible. No constituye un certificado de ausencia ni habilita una reserva nueva.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: Una reserva confirmada se reconoce una vez. Una ausencia solo es definitiva con una garantía verificable
+        por clave que impide cualquier confirmación posterior. Un 404, una respuesta tardía no concluyente o un fallo de transporte
+        dejan la resolución incierta. La visita sigue bloqueada para nuevas solicitudes, aun cuando se reanude el despacho
+        de las demás. Ninguna conciliación ejecuta un cuarto envío.
+  /internal/v1/assignments/{operationId}/reconcile:
+    post:
+      tags:
+      - Interna
+      operationId: reconcileAssignment
+      summary: Conciliar una operación sin nueva reserva
+      description: Una reserva confirmada se reconoce una vez. Una ausencia solo es definitiva con una garantía verificable
+        por clave que impide cualquier confirmación posterior. Un 404, una respuesta tardía no concluyente o un fallo de transporte
+        dejan la resolución incierta. La visita sigue bloqueada para nuevas solicitudes, aun cuando se reanude el despacho
+        de las demás. Ninguna conciliación ejecuta un cuarto envío. Retener la prueba de cierre y transmitir la resolución
+        a Urgencia con resultVersion. Si no se soporta la barrera, conservar la incertidumbre. Desde la apertura esperar 30
+        segundos reales. Usar reloj monotónico y persistir el vencimiento real para recuperar el plazo al reiniciar. Avanzar
+        el reloj simulado no consume ese plazo. Antes del vencimiento responder 409 probe_not_due con retryAfterSeconds redondeado
+        hacia arriba y sin consultar Camas. Al vencer, admitir atómicamente una sonda por turno entre réplicas, con máximo
+        de 3 segundos reales. Para el perfil oficial la única sonda es GET /estado sobre la instancia de ese turno. Un 200
+        con listado válido, incluso vacío, permite cerrar el circuito. Un 404 oficial, un error de transporte, una lista inválida
+        o un fallo de autenticación no acreditan disponibilidad. Solo en la extensión privada consultar por clave y turno.
+        Allí un 404 reservation_not_found auténtico también acredita disponibilidad. Una sonda enviada devuelve probePerformed=true
+        y operationId. Si falla, responder 503 probe_failed y reabrir por 30 segundos reales. La consulta ordinaria sin circuito
+        abierto no lleva esa marca. No cambiar la pausa ni consumir intentos. Si la respuesta es vacía, ambigua o provisional
+        tras agotar el saldo o perder la garantía, conservar pending y uncertain, visita visible, bloqueo y alerta activa
+        hasta la confirmación o el inicio manual de atención. Con saldo, una orden retenida conserva processing con uncertain
+        y su causa de bloqueo hasta decidir si puede continuar. No reiniciar el presupuesto ni realizar un cuarto envío. Reconocer
+        una confirmación tardía inequívoca del mismo turno, visita, paciente y operación una sola vez. Solo la extensión con
+        barrera verificable y closureId puede impedir confirmaciones tardías y permitir otra orden con autorización única
+        y clave nueva. Al cambiar el circuito, Asignaciones persiste y notifica juntos circuitOpen y circuitRevision con el
+        resultado de una operación de ese turno. Asignar una versión de resultado nueva si cambia la notificación. La revisión
+        del circuito crece por turno y se conserva al reiniciar. Urgencia aplica las dos secuencias por separado. Un aviso
+        atrasado no revierte una transición más reciente de la operación ni del circuito. Un mismo número de revisión de circuito
+        con valores distintos es conflicto 409. Reintentar la notificación hasta confirmar la recepción. Una sonda no consume
+        intentos. Si cambia la protección, la nueva versión sirve para comunicar el cambio incluso sin una reserva nueva.
+        La incertidumbre impide iniciar otra orden o cambiar la clave. Si queda saldo, conciliar antes de continuar. Tras
+        una retención exigir resume explícito, circuito cerrado, visita aún en espera y operación vigente. Con attempts inferior
+        a 3 e idempotencia verificada por Asignaciones se puede continuar únicamente con la misma clave y el mismo paciente
+        hasta consumir el saldo. Una lista vacía no acredita ausencia ni vigencia de la clave. Sin garantía vigente o tras
+        tres consumos conservar el bloqueo. Nunca emitir un cuarto intento. Un 503 probe_failed cierra el intento de sonda.
+        Para otra sonda usar otra clave de acción HTTP tras la nueva espera de 30 segundos. Mantener la clave de reserva.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - runId
+              properties:
+                runId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9_-]+$
+            example:
+              runId: run-101
+      responses:
+        '200':
+          description: Estado de la operación. Si la conciliación ejecutó una sonda de recuperación, adjuntar probePerformed
+            en verdadero y el identificador de la operación consultada. La lectura no altera el presupuesto. Si cambia el
+            circuito, notificar su revisión nueva.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+              examples:
+                confirmada:
+                  value:
+                    operationId: op-21
+                    status: reserved
+                    attempts: 3
+                    box: BOX-01
+                    reservations: 1
+                    resultVersion: 3
+                    resolution: confirmed
+                incierta:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 3
+                    box: null
+                    reservations: 0
+                    resultVersion: 2
+                    resolution: uncertain
+                ausenciaDefinitiva:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 3
+                    box: null
+                    reservations: 0
+                    resultVersion: 3
+                    resolution: sealed_absent
+                    closureId: fence-21
+                sinCapacidad:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 1
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: no_capacity
+                errorDefinitivo:
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 1
+                    box: null
+                    reservations: 0
+                    resultVersion: 1
+                    resolution: permanent_error
+                    errorCode: invalid_operation
+                sondaSinConfirmacion:
+                  summary: Lista oficial vacía o 404 válido de la extensión. El circuito se cierra y persiste la incertidumbre.
+                  value:
+                    operationId: op-21
+                    status: pending
+                    attempts: 3
+                    box: null
+                    reservations: 0
+                    resultVersion: 2
+                    resolution: uncertain
+                    probePerformed: true
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '404':
+          $ref: '#/components/responses/Http404'
+        '409':
+          description: La sonda aún no está habilitada. No se envió ninguna consulta. También cubre otros conflictos mediante
+            su código propio.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ProbeNotDue'
+                - allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - not:
+                      properties:
+                        code:
+                          type: string
+                          enum:
+                          - probe_not_due
+                          - probe_failed
+              example:
+                code: probe_not_due
+                retryAfterSeconds: 17
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          description: Fallo de una sonda enviada o indisponibilidad de otro componente. Solo probe_failed confirma el envío
+            de una sonda fallida.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ProbeFailed'
+                - allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - not:
+                      properties:
+                        code:
+                          type: string
+                          enum:
+                          - probe_not_due
+                          - probe_failed
+              example:
+                code: probe_failed
+                probePerformed: true
+                operationId: op-21
+  /internal/v1/assignments/{operationId}/release:
+    post:
+      tags:
+      - Interna
+      operationId: assignmentsRelease
+      summary: Liberar exclusivamente la reserva del titular
+      description: Comprobar turno, visita, clave y box antes de liberar. Una operación antigua nunca libera el vínculo de
+        otra visita.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseRequest'
+            example:
+              runId: run-101
+              visitId: visit-002
+              box: BOX-01
+      responses:
+        '204':
+          description: Liberación confirmada sin contenido.
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '404':
+          $ref: '#/components/responses/Http404'
+        '409':
+          $ref: '#/components/responses/Http409'
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+      description: Credencial restringida a la relación entre servicios. Nunca la recibe el navegador. No se comparte con
+        los demás enlaces.
+  parameters:
+    OperationId:
+      name: operationId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9_-]+$
+    RunQuery:
+      name: runId
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9_-]+$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Una clave por comando. Repetir el mismo contenido conserva el efecto. Reutilizar la clave con otro contenido
+        produce 409.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        message:
+          type: string
+          minLength: 1
+          maxLength: 256
+    ReservationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - runId
+      - visitId
+      - operationId
+      - patientId
+      properties:
+        runId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        visitId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        patientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+    ReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - runId
+      - visitId
+      - box
+      properties:
+        runId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        visitId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        box:
+          type: string
+          minLength: 1
+          maxLength: 256
+    Assignment:
+      type: object
+      additionalProperties: false
+      required:
+      - operationId
+      - status
+      - attempts
+      - box
+      - reservations
+      - resultVersion
+      - resolution
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        status:
+          type: string
+          enum:
+          - processing
+          - reserved
+          - pending
+          - cancelled
+        attempts:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Presupuesto consumido antes de transmitir. Persistir cada unidad una vez por operación. Una caída entre
+            el descuento y la transmisión no devuelve saldo ni acredita envío físico. Una lectura, sonda, retención, reentrega
+            o recuperación no incrementa este contador.
+        box:
+          type: string
+          minLength: 1
+          nullable: true
+        reservations:
+          type: integer
+          minimum: 0
+          maximum: 1
+        resultVersion:
+          type: integer
+          minimum: 1
+        resolution:
+          $ref: '#/components/schemas/Resolution'
+        closureId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        errorCode:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+          description: Código estable de la causa definitiva, sin información sensible ni texto de una excepción.
+        blockedReason:
+          $ref: '#/components/schemas/HoldReason'
+        probePerformed:
+          type: boolean
+          enum:
+          - true
+          description: Comprobante de sonda efectiva. Solo aparece en la respuesta al POST de conciliación que consultó Camas.
+            No se persiste como resolución.
+      description: Reservas confirmadas observables, como máximo una. El estado pending conserva la operación y la visita.
+        Una consulta no consume intentos. El estado pending también representa una visita aún sin box por falta de capacidad
+        o por cierre definitivo a la espera de autorización. La resolución distingue cada caso. Solo uncertain requiere mantener
+        el bloqueo por incertidumbre. Tras sealed_absent se necesita una autorización nueva para reintentar con otra clave.
+        Una reserva confirmada se reconoce una vez. Una ausencia solo es definitiva con una garantía verificable por clave
+        que impide cualquier confirmación posterior. Un 404, una respuesta tardía no concluyente o un fallo de transporte
+        dejan la resolución incierta. La visita sigue bloqueada para nuevas solicitudes, aun cuando se reanude el despacho
+        de las demás. Ninguna conciliación ejecuta un cuarto envío. permanent_error detiene los reintentos e informa la causa
+        mediante errorCode. La visita sigue en espera. Si un envío previo sigue incierto, conservar uncertain hasta conciliar.
+        Un error definitivo no acredita una ausencia sellada ni autoriza una nueva reserva. Con blockedReason, la operación
+        admitida permanece en processing con su misma clave y de cero a dos intentos consumidos. La causa circuit_open indica
+        circuito abierto y manual_pause identifica una pausa del turno. No implica ausencia, reserva, agotamiento ni una nueva
+        autorización. Usar cancelled con resolution cancelled al detener definitivamente los intentos sin reserva ni resultado
+        remoto incierto, incluso con cero consumos. Con una posible reserva previa, detener igualmente todo envío y mantener
+        pending con uncertain hasta conciliarla por separado. No presentar una cancelación como prueba de ausencia sellada.
+        La retención mantiene el estado processing y permite resolution uncertain solo tras consumir al menos una unidad.
+        La incertidumbre se conserva al reanudar hasta tener un resultado inequívoco. La incertidumbre impide iniciar otra
+        orden o cambiar la clave. Si queda saldo, conciliar antes de continuar. Tras una retención exigir resume explícito,
+        circuito cerrado, visita aún en espera y operación vigente. Con attempts inferior a 3 e idempotencia verificada por
+        Asignaciones se puede continuar únicamente con la misma clave y el mismo paciente hasta consumir el saldo. Una lista
+        vacía no acredita ausencia ni vigencia de la clave. Sin garantía vigente o tras tres consumos conservar el bloqueo.
+        Nunca emitir un cuarto intento.
+      oneOf:
+      - properties:
+          resolution:
+            type: string
+            enum:
+            - sealed_absent
+          status:
+            type: string
+            enum:
+            - pending
+        required:
+        - closureId
+        not:
+          required:
+          - errorCode
+      - properties:
+          resolution:
+            type: string
+            enum:
+            - processing
+            - confirmed
+            - uncertain
+            - no_capacity
+            - cancelled
+        not:
+          anyOf:
+          - required:
+            - closureId
+          - required:
+            - errorCode
+      - required:
+        - resolution
+        - errorCode
+        properties:
+          resolution:
+            type: string
+            enum:
+            - permanent_error
+          status:
+            type: string
+            enum:
+            - pending
+        not:
+          required:
+          - closureId
+      anyOf:
+      - properties:
+          status:
+            type: string
+            enum:
+            - reserved
+          resolution:
+            type: string
+            enum:
+            - confirmed
+          reservations:
+            type: integer
+            minimum: 1
+            maximum: 1
+          box:
+            type: string
+            minLength: 1
+            maxLength: 256
+          attempts:
+            type: integer
+            minimum: 1
+            maximum: 3
+      - properties:
+          status:
+            type: string
+            enum:
+            - pending
+          resolution:
+            type: string
+            enum:
+            - uncertain
+            - no_capacity
+            - sealed_absent
+            - permanent_error
+          reservations:
+            type: integer
+            minimum: 0
+            maximum: 0
+          box:
+            type: string
+            nullable: true
+            enum:
+            - null
+          attempts:
+            type: integer
+            minimum: 1
+            maximum: 3
+      - properties:
+          status:
+            type: string
+            enum:
+            - processing
+          resolution:
+            type: string
+            enum:
+            - processing
+          reservations:
+            type: integer
+            minimum: 0
+            maximum: 0
+          box:
+            type: string
+            nullable: true
+            enum:
+            - null
+      - properties:
+          status:
+            type: string
+            enum:
+            - cancelled
+          resolution:
+            type: string
+            enum:
+            - cancelled
+          reservations:
+            type: integer
+            enum:
+            - 0
+          box:
+            type: string
+            nullable: true
+            enum:
+            - null
+      - properties:
+          status:
+            type: string
+            enum:
+            - processing
+          resolution:
+            type: string
+            enum:
+            - uncertain
+          reservations:
+            type: integer
+            enum:
+            - 0
+          box:
+            type: string
+            nullable: true
+            enum:
+            - null
+          attempts:
+            type: integer
+            minimum: 1
+            maximum: 3
+      allOf:
+      - oneOf:
+        - not:
+            required:
+            - blockedReason
+        - required:
+          - blockedReason
+          - resolution
+          properties:
+            blockedReason:
+              type: string
+              enum:
+              - circuit_open
+              - manual_pause
+            status:
+              type: string
+              enum:
+              - processing
+            resolution:
+              type: string
+              enum:
+              - processing
+              - uncertain
+            attempts:
+              type: integer
+              minimum: 0
+              maximum: 2
+          not:
+            anyOf:
+            - required:
+              - closureId
+            - required:
+              - errorCode
+    SimulationMode:
+      type: string
+      enum:
+      - success
+      - fail_twice
+      - offline
+      - lost_reply
+      - normal
+      - no_capacity
+      - sealed_absent
+      description: Sin capacidad se responde sin conceder una reserva. Una barrera de ausencia definitiva se limita al turno
+        y operación autorizados. Ambos modos son propuestas por confirmar en URG-001.
+    Resolution:
+      type: string
+      enum:
+      - processing
+      - confirmed
+      - uncertain
+      - sealed_absent
+      - no_capacity
+      - permanent_error
+      - cancelled
+      description: processing indica trabajo en curso. confirmed acredita reserva. uncertain impide reasignar a la visita.
+        sealed_absent acredita cierre definitivo por clave con barrera verificada. no_capacity señala una respuesta sin cupo,
+        insuficiente para descartar un intento incierto anterior. permanent_error detiene los reintentos e informa la causa
+        mediante errorCode. La visita sigue en espera. Si un envío previo sigue incierto, conservar uncertain hasta conciliar.
+        Un error definitivo no acredita una ausencia sellada ni autoriza una nueva reserva. cancelled indica detención definitiva
+        sin reserva ni incertidumbre pendiente. uncertain impide una nueva orden. Con saldo y garantía de idempotencia permite
+        continuar la existente, jamás con otra clave.
+    HoldReason:
+      type: string
+      enum:
+      - circuit_open
+      - manual_pause
+      description: Con blockedReason, la operación admitida permanece en processing con su misma clave y de cero a dos intentos
+        consumidos. La causa circuit_open indica circuito abierto y manual_pause identifica una pausa del turno. No implica
+        ausencia, reserva, agotamiento ni una nueva autorización.
+    ProbeNotDue:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - retryAfterSeconds
+      properties:
+        code:
+          type: string
+          enum:
+          - probe_not_due
+        retryAfterSeconds:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: Segundos reales restantes, redondeados hacia arriba.
+        message:
+          type: string
+          minLength: 1
+          maxLength: 256
+        traceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+    ProbeFailed:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - probePerformed
+      - operationId
+      properties:
+        code:
+          type: string
+          enum:
+          - probe_failed
+        probePerformed:
+          type: boolean
+          enum:
+          - true
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        message:
+          type: string
+          minLength: 1
+          maxLength: 256
+        traceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+  responses:
+    Http400:
+      description: Petición mal formada.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http403:
+      description: Autorización inválida, origen no permitido o CSRF incorrecto.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http415:
+      description: Tipo de contenido no admitido.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http422:
+      description: Formato de datos, identificadores o valores no válidos.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http503:
+      description: Servicio temporalmente no disponible.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http409:
+      description: Conflicto de clave, vigencia o estado. Ningún efecto nuevo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http404:
+      description: Recurso inexistente o ajeno al ámbito autorizado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

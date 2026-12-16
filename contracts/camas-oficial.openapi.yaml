@@ -1,0 +1,165 @@
+openapi: 3.0.3
+info:
+  title: Camas · Compatibilidad con el problema 5
+  version: 0.2.0
+  description: Interfaz del simulador ficticio según 05_urgencia/sistema_camas_simulado.md. Se usa una instancia privada por
+    escenario, con estado inicial vacío y sin publicar puertos. Cada instancia conserva sus asignaciones durante la prueba.
+    Se adoptan HTTP 200 para los éxitos, objetos JSON cerrados con cadenas no vacías y un arreglo para el listado. El paquete
+    no especifica esos detalles. Se recomienda configurar una semilla reproducible y un modo rápido al iniciar el simulador.
+    El modo rápido divide las esperas por diez. Esas opciones no agregan campos, cabeceras ni rutas a la interfaz. En Compose
+    compartido cada turno tiene una instancia lógica privada y persistente. El conector resuelve el turno desde la operación
+    registrada en servidor. Envía X-Run-Id junto con X-Service-Token de Asignaciones para Camas. Verificar el permiso sobre
+    ese turno antes de leer o escribir. Rechazar con 403 si falta contexto, es inválido o no está autorizado. No existe instancia
+    predeterminada. Nunca aceptar estas cabeceras desde la web. Aislar por turno las claves, pacientes, boxes, fallos, demoras,
+    semilla, contadores y consultas incluso tras reiniciar. La instancia aislada del desafío conserva sus dos rutas sin cabeceras
+    adicionales obligatorias. Elegir el perfil en el despliegue, nunca por omisión de cabeceras.
+servers:
+- url: http://beds-official:8081
+  description: Perfil official-qa con BEDS_SCOPE=isolated, red privada efímera y sin cabeceras privadas obligatorias.
+  x-beds-scope: isolated
+- url: http://beds:8081
+  description: BEDS_SCOPE=shared. Exige X-Run-Id y X-Service-Token en las dos operaciones. Rechazar accesos sin contexto incluso
+    con estado vacío.
+  x-beds-scope: shared
+security: []
+paths:
+  /asignar:
+    post:
+      operationId: assignBox
+      x-internal: true
+      summary: Asignar un box a una persona
+      description: En modo normal la respuesta tarda de 0 a 6 segundos y una de cada cinco llamadas falla con HTTP 503. Reutilizar
+        la misma clave para la misma persona en todos los reintentos. Una asignación ya realizada se devuelve con el mismo
+        box y sin duplicar el efecto. El conector espera como máximo 3 segundos por envío y admite hasta dos reintentos. Un
+        vencimiento no permite concluir que la asignación no se realizó. El conector proyecta patientId en paciente_id y operationId
+        en clave. Conservar el par en cada intento. No compartir estado entre turnos aunque coincidan las personas ficticias.
+        En el simulador de prueba mantener durable la idempotencia de la clave durante toda la vida del turno, incluidos los
+        reinicios. Verificar esta garantía para el perfil usado. Si no puede demostrarse, una solicitud incierta no se reenvía.
+        El presupuesto consumido no se recupera aunque una unidad no haya llegado a Camas.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SolicitudAsignacion'
+            example:
+              paciente_id: PAC-103
+              clave: op-21
+      responses:
+        '200':
+          description: Asignación de la persona solicitada, nueva o ya existente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asignacion'
+              example:
+                paciente_id: PAC-103
+                box: BOX-3
+        '503':
+          description: Fallo simulado. El paquete no define un cuerpo de error. El conector no depende de un formato de respuesta
+            para reintentar.
+        '403':
+          description: Contexto privado denegado en el perfil compartido. Sin revelar existencia del turno ni consumir llamadas.
+        '409':
+          description: Misma clave con otra persona. No crear ni divulgar una reserva.
+      security:
+      - {}
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/PrivateRun'
+      x-shared-context:
+        requiredHeaders:
+        - X-Run-Id
+        - X-Service-Token
+        failureStatus: 403
+  /estado:
+    get:
+      operationId: listBoxAssignments
+      x-internal: true
+      summary: Consultar las asignaciones realizadas en la instancia
+      description: Se propone un arreglo de objetos con paciente_id y box, sin exponer la clave. La lectura no asigna boxes.
+        Verificar como regla de negocio que cada paciente_id aparezca a lo sumo una vez, incluso si dos registros tuvieran
+        boxes distintos. La ausencia en una lectura no descarta una solicitud que aún esté en curso. Un HTTP 200 con lista
+        válida, incluida la vacía, prueba disponibilidad. Solo confirmar una reserva inequívoca del mismo turno, persona y
+        operación. Sin coincidencia inequívoca mantener la incertidumbre, el bloqueo de esa visita y la alerta. No realizar
+        un cuarto envío. Un 404 en esta ruta nunca es evidencia de disponibilidad. La conciliación sin confirmación nunca
+        autoriza otra clave. Con saldo solo puede continuar la misma operación bajo garantía de idempotencia y previa verificación
+        de vigencia. Tras tres consumos la recuperación es exclusivamente de lectura.
+      responses:
+        '200':
+          description: Listado de asignaciones del escenario actual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoAsignaciones'
+              examples:
+                inicial:
+                  value: []
+                trasReintentos:
+                  value:
+                  - paciente_id: PAC-103
+                    box: BOX-3
+        '403':
+          description: Contexto privado denegado en el perfil compartido. Sin revelar existencia del turno ni consumir llamadas.
+        '503':
+          description: Instancia indisponible. La sonda falla y la operación permanece sin resolver.
+      security:
+      - {}
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/PrivateRun'
+      x-shared-context:
+        requiredHeaders:
+        - X-Run-Id
+        - X-Service-Token
+        failureStatus: 403
+components:
+  schemas:
+    SolicitudAsignacion:
+      type: object
+      additionalProperties: false
+      required:
+      - paciente_id
+      - clave
+      properties:
+        paciente_id:
+          type: string
+          minLength: 1
+        clave:
+          type: string
+          minLength: 1
+          description: Clave de idempotencia por persona, estable entre intentos.
+    Asignacion:
+      type: object
+      additionalProperties: false
+      required:
+      - paciente_id
+      - box
+      properties:
+        paciente_id:
+          type: string
+          minLength: 1
+        box:
+          type: string
+          minLength: 1
+    EstadoAsignaciones:
+      type: array
+      uniqueItems: true
+      items:
+        $ref: '#/components/schemas/Asignacion'
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+  parameters:
+    PrivateRun:
+      name: X-Run-Id
+      in: header
+      required: false
+      description: Obligatoria junto a la credencial de servicio solo en Compose compartido. Selección privada del turno.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9_-]+$

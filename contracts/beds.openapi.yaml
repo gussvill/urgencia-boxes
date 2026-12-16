@@ -1,0 +1,546 @@
+openapi: 3.0.3
+info:
+  title: Simulador de camas
+  version: 0.4.0
+  description: Contrato privado propuesto para QA. La interfaz del desafío se especifica en camas-oficial.openapi.yaml. Sin
+    publicación de puertos. Los identificadores de turno, operación y visita están acotados al ámbito autorizado. Para el
+    desafío usar POST /asignar y GET /estado. Una lista válida prueba disponibilidad, pero la ausencia de un paciente no resuelve
+    una solicitud incierta. La consulta por clave con 404 y el cierre definitivo son extensiones privadas para pruebas. Este
+    documento describe extensiones privadas. Reservar, consultar por clave o sellar requiere el perfil de extensiones. El
+    perfil oficial concilia mediante GET /estado. En ambos perfiles validar el contexto del turno y aislar sus datos, incluso
+    tras reiniciar.
+servers:
+- url: http://beds:8081
+paths:
+  /internal/v1/simulation:
+    post:
+      tags:
+      - Interna
+      operationId: bedsSetSimulation
+      summary: Configurar el comportamiento de camas
+      description: Solo para el turno ficticio indicado. El perfil fail_twice falla dos veces antes de responder con éxito
+        para una operación nueva. El modo normal usa demoras de 0 a 6 s y HTTP 503 una de cada cinco veces. En lost_reply
+        la reserva puede haberse confirmado aunque se pierda la respuesta. no_capacity informa falta de capacidad sin activar
+        una caída. sealed_absent es una acción de simulación por operationId, permitida solo si el contrato habilita una barrera
+        definitiva. Validar que la clave corresponde al turno y a una operación pendiente. La instalación de la barrera compite
+        atómicamente con reservar. Si ya hay una reserva, no ocultarla. Si la garantía es imposible, devolver 409 y mantener
+        bloqueada la visita incierta. Un 200 del cambio de modo no sustituye la posterior conciliación.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - runId
+              - mode
+              properties:
+                runId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9_-]+$
+                mode:
+                  $ref: '#/components/schemas/SimulationMode'
+                operationId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9_-]+$
+              oneOf:
+              - properties:
+                  mode:
+                    type: string
+                    enum:
+                    - sealed_absent
+                required:
+                - operationId
+              - properties:
+                  mode:
+                    type: string
+                    enum:
+                    - success
+                    - fail_twice
+                    - offline
+                    - lost_reply
+                    - normal
+                    - no_capacity
+                not:
+                  required:
+                  - operationId
+            examples:
+              dosFallos:
+                value:
+                  runId: run-101
+                  mode: fail_twice
+              sinCapacidad:
+                value:
+                  runId: run-101
+                  mode: no_capacity
+              barreraPorClave:
+                value:
+                  runId: run-101
+                  mode: sealed_absent
+                  operationId: op-21
+      responses:
+        '200':
+          description: Resultado de la operación.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - mode
+                properties:
+                  mode:
+                    $ref: '#/components/schemas/SimulationMode'
+              example:
+                mode: fail_twice
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
+        '409':
+          $ref: '#/components/responses/Http409'
+  /internal/v1/reservations:
+    post:
+      tags:
+      - Interna
+      operationId: reserveBed
+      summary: Reservar o recuperar el box de la misma clave
+      description: La cabecera Idempotency-Key coincide con operationId. La misma clave con otra visita produce 409. Una repetición
+        idéntica no duplica la reserva. El efecto de un fallo previo a la reserva se distingue de una respuesta perdida después
+        de confirmar. El simulador persiste una barrera verificable por (runId, operationId) antes de declarar sealed_absent.
+        Si llega un envío posterior a esa barrera, responder con el cierre ya guardado sin reservar. No reciclar claves cerradas.
+        La ausencia de cupos no implica una caída. Si quedan envíos inciertos, no inferir cierre definitivo de esa respuesta.
+        Vincular de forma inmutable runId, visitId, patientId y operationId, con Idempotency-Key igual a operationId. Conservar
+        el vínculo y el presupuesto de envíos tras el reinicio. Una clave ya registrada con cualquier identidad distinta produce
+        409 sin nuevos efectos. En el simulador de prueba mantener durable la idempotencia de la clave durante toda la vida
+        del turno, incluidos los reinicios. Verificar esta garantía para el perfil usado. Si no puede demostrarse, una solicitud
+        incierta no se reenvía. El presupuesto consumido no se recupera aunque una unidad no haya llegado a Camas.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationRequest'
+            example:
+              runId: run-101
+              visitId: visit-002
+              operationId: op-21
+              patientId: PAC-103
+      responses:
+        '200':
+          description: Resultado de la operación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResult'
+              examples:
+                confirmada:
+                  value:
+                    operationId: op-21
+                    box: BOX-01
+                sinCapacidad:
+                  value:
+                    operationId: op-21
+                    resolution: no_capacity
+                ausenciaDefinitiva:
+                  value:
+                    operationId: op-21
+                    resolution: sealed_absent
+                    closureId: fence-21
+                errorDefinitivo:
+                  value:
+                    operationId: op-21
+                    resolution: permanent_error
+                    errorCode: invalid_operation
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '409':
+          $ref: '#/components/responses/Http409'
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          description: Fallo recuperable del simulador. Se puede reintentar dentro del presupuesto.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - code
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - temporary_failure
+              example:
+                code: temporary_failure
+  /internal/v1/reservations/{operationId}:
+    get:
+      tags:
+      - Interna
+      operationId: getReservation
+      summary: Buscar la reserva por turno y clave
+      description: Lectura del resultado persistido para una operación de este turno. Una reserva confirmada se reconoce una
+        vez. Una ausencia solo es definitiva con una garantía verificable por clave que impide cualquier confirmación posterior.
+        Un 404, una respuesta tardía no concluyente o un fallo de transporte dejan la resolución incierta. La visita sigue
+        bloqueada para nuevas solicitudes, aun cuando se reanude el despacho de las demás. Ninguna conciliación ejecuta un
+        cuarto envío. Una respuesta válida de Camas, incluso un 404 con código reservation_not_found en la consulta autorizada
+        de la clave y el turno correctos, prueba disponibilidad y permite cerrar el circuito. Ese 404 conserva la resolución
+        incierta sin certificar ausencia ni habilitar otra asignación. Un 404 de otra ruta, un error del proxy o una respuesta
+        inválida no sirven como prueba. La conciliación sin confirmación nunca autoriza otra clave. Con saldo solo puede continuar
+        la misma operación bajo garantía de idempotencia y previa verificación de vigencia. Tras tres consumos la recuperación
+        es exclusivamente de lectura.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/RunQuery'
+      responses:
+        '200':
+          description: Resultado de la operación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResult'
+              examples:
+                confirmada:
+                  value:
+                    operationId: op-21
+                    box: BOX-01
+                sinCapacidad:
+                  value:
+                    operationId: op-21
+                    resolution: no_capacity
+                ausenciaDefinitiva:
+                  value:
+                    operationId: op-21
+                    resolution: sealed_absent
+                    closureId: fence-21
+                errorDefinitivo:
+                  value:
+                    operationId: op-21
+                    resolution: permanent_error
+                    errorCode: invalid_operation
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '404':
+          description: Consulta válida sin reserva visible para esa clave y ese turno. Acredita disponibilidad del simulador,
+            sin descartar una confirmación tardía. No es una barrera de cierre.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Error'
+                - properties:
+                    code:
+                      type: string
+                      enum:
+                      - reservation_not_found
+              example:
+                code: reservation_not_found
+        '503':
+          $ref: '#/components/responses/Http503'
+  /internal/v1/reservations/{operationId}/release:
+    post:
+      tags:
+      - Interna
+      operationId: bedsRelease
+      summary: Liberar exclusivamente la reserva del titular
+      description: Comprobar turno, visita, clave y box antes de liberar. Una operación antigua nunca libera el vínculo de
+        otra visita.
+      x-internal: true
+      security:
+      - ServiceToken: []
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseRequest'
+            example:
+              runId: run-101
+              visitId: visit-002
+              box: BOX-01
+      responses:
+        '204':
+          description: Liberación confirmada sin contenido.
+        '400':
+          $ref: '#/components/responses/Http400'
+        '403':
+          $ref: '#/components/responses/Http403'
+        '404':
+          $ref: '#/components/responses/Http404'
+        '409':
+          $ref: '#/components/responses/Http409'
+        '415':
+          $ref: '#/components/responses/Http415'
+        '422':
+          $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+      description: Credencial restringida a la relación entre servicios. Nunca la recibe el navegador. No se comparte con
+        los demás enlaces.
+  parameters:
+    OperationId:
+      name: operationId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9_-]+$
+    RunQuery:
+      name: runId
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9_-]+$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Una clave por comando. Repetir el mismo contenido conserva el efecto. Reutilizar la clave con otro contenido
+        produce 409.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        message:
+          type: string
+          minLength: 1
+          maxLength: 256
+    ReservationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - runId
+      - visitId
+      - operationId
+      - patientId
+      properties:
+        runId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        visitId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        patientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+    ReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - runId
+      - visitId
+      - box
+      properties:
+        runId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        visitId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        box:
+          type: string
+          minLength: 1
+          maxLength: 256
+    Reservation:
+      type: object
+      additionalProperties: false
+      required:
+      - operationId
+      - box
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        box:
+          type: string
+          minLength: 1
+          maxLength: 256
+    SimulationMode:
+      type: string
+      enum:
+      - success
+      - fail_twice
+      - offline
+      - lost_reply
+      - normal
+      - no_capacity
+      - sealed_absent
+      description: Sin capacidad se responde sin conceder una reserva. Una barrera de ausencia definitiva se limita al turno
+        y operación autorizados. Ambos modos son propuestas por confirmar en URG-001.
+    ReservationResult:
+      oneOf:
+      - $ref: '#/components/schemas/Reservation'
+      - type: object
+        additionalProperties: false
+        required:
+        - operationId
+        - resolution
+        - closureId
+        properties:
+          operationId:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_-]+$
+          resolution:
+            type: string
+            enum:
+            - sealed_absent
+          closureId:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_-]+$
+      - type: object
+        additionalProperties: false
+        required:
+        - operationId
+        - resolution
+        properties:
+          operationId:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_-]+$
+          resolution:
+            type: string
+            enum:
+            - no_capacity
+      - type: object
+        additionalProperties: false
+        required:
+        - operationId
+        - resolution
+        - errorCode
+        properties:
+          operationId:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_-]+$
+          resolution:
+            type: string
+            enum:
+            - permanent_error
+          errorCode:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_-]+$
+            description: Código estable de la causa definitiva, sin información sensible ni texto de una excepción.
+        description: Rechazo definitivo de negocio identificable por clave. Detener reintentos. Si una petición previa quedó
+          incierta, conciliarla antes de resolver la operación.
+  responses:
+    Http400:
+      description: Petición mal formada.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http403:
+      description: Autorización inválida, origen no permitido o CSRF incorrecto.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http415:
+      description: Tipo de contenido no admitido.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http422:
+      description: Formato de datos, identificadores o valores no válidos.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http503:
+      description: Servicio temporalmente no disponible.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http409:
+      description: Conflicto de clave, vigencia o estado. Ningún efecto nuevo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http404:
+      description: Recurso inexistente o ajeno al ámbito autorizado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

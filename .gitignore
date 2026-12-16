@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+**/build/
+**/node_modules/
+**/coverage/
+**/dist/
+runs/
+*.log
+.env*
+.npmrc
+.idea/
+*.iml
+.DS_Store
