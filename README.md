@@ -33,8 +33,50 @@ cd web && npm ci && npm run dev
 
 El formulario local usa datos ficticios. Evita ingresar datos personales.
 
+## Importación de eventos
+
+Cada línea del JSONL es un único objeto JSON. El adaptador Kotlin (`JsonlEventAdapter`) conserva todos los campos originales, separa la hora recibida del evento normalizado y mantiene los números exactos. Lee `fecha_hora` con el formato local `yyyy-MM-ddTHH:mm` en `America/Santiago`, sin zona explícita y sin segundos. La API exige segundos y desplazamiento, por eso `2026-12-16T11:05` se convierte en `2026-12-16T11:05:00-03:00` y `2026-06-15T10:00` en `2026-06-15T10:00:00-04:00`. El adaptador rechaza fechas imposibles, precisión distinta, zonas explícitas, horas locales ambiguas o inexistentes por cambio de horario (por ejemplo `2026-04-04T23:30` y `2026-09-06T00:30`), líneas truncadas, objetos adicionales, varias líneas y claves repetidas en cualquier nivel. `EventTime.parse` sigue aceptando solo desplazamiento explícito. La validación de la secuencia de eventos queda para una tarea posterior.
+
+Los datos de prueba de `app/src/test/resources/fixtures/` son sintéticos y fueron generados por un asistente de IA. No se escribieron a mano ni provienen del paquete del desafío.
+
+### Referencias del desafío
+
+El paquete del desafío no se incluye en el repositorio, porque no hay términos que autoricen su redistribución. Los cinco archivos recibidos se identifican solo por nombre y huella SHA-256.
+
+| Archivo | SHA-256 |
+| --- | --- |
+| `LEEME.txt` | `da6dea7778281f07e4613d8fce83428342c5041f9af866835f8b62a4042bdcd5` |
+| `ejemplos_aceptacion.json` | `96b75c75c430c0f2079fed652e9558d5907a473ff77969c4dfb68ac4bd23657f` |
+| `eventos.jsonl` | `d761bac06bd5575e1243024000c818ae117b76e87e60a0543196bd2ac35a85e7` |
+| `sistema_camas_simulado.md` | `c54aad37d42c45385d31ad129bd87c30e96567921f064f3393eadd5e9d9b808b` |
+| `tiempos_objetivo.json` | `2b904cf322d890bfc8d729b11b1651f5b28957016ac33748d19a390c0864c487` |
+
+### Cortes y discrepancias
+
+Se distinguen dos orígenes. Los ejemplos de aceptación del desafío cubren solo la referencia de las 11:05. Los totales de la jornada y el tamaño final de la cola son resultados independientes, calculados por separado a partir de los eventos, y no aparecen en esos ejemplos.
+
+| Corte | Alcance | Resultado de referencia |
+| --- | --- | --- |
+| 11:05 | Ocho eventos de entrada de cuatro visitas, no todo el flujo | Orden ascendente de prioridad: PAC-103, PAC-104, PAC-101, PAC-102. PAC-104 pasa de C4 a C3 tras esperar 245 minutos, estrictamente más de 240. |
+| 12:00 inclusive | 161 registros | 152 aceptados, 5 duplicados, 4 rechazados y 25 personas en espera. |
+| 18:37, jornada completa | 311 registros de 102 pacientes distintos | 298 aceptados, 9 duplicados, 4 rechazados, 46 personas en espera y 11 alertas de saturación. |
+
+El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. La reproducción conserva el orden de entrada. Entre los rechazos figura una segunda llegada de una visita abierta.
+
+Las asignaciones históricas son observaciones. En la reproducción nunca se reserva un box adicional. Se registran 15 superposiciones de box hasta mediodía y 41 en el periodo completo, y se informan sin modificar el histórico.
+
+### Contrato de Camas y escenarios D1, B7 y D2
+
+La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml`. `POST /asignar` recibe `paciente_id` y `clave`. El simulador responde en 0 a 6 segundos y falla una de cada cinco llamadas con 503. El conector espera 3 segundos por envío y admite hasta dos reintentos con la misma clave. `GET /estado` lista las asignaciones.
+
+En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos de prueba. La implementación con estado persistente corresponde a la tarea URG-005.
+
+* **D1**: caída de exactamente 7200 segundos, de las 01:00 a las 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. Un salto de 10800 segundos no cumple la prueba. La cola y las alertas continúan, se pausa la integración y se concilia antes de reanudar de forma explícita, sin un cuarto envío. La conciliación tiene tres resultados: confirmada, ausencia solo con una garantía definitiva ajena a la API oficial, o incertidumbre que se mantiene.
+* **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta.
+* **D2**: quedarse sin capacidad tras un vencimiento no resuelve la incertidumbre. Que `GET /estado` no muestre al paciente no prueba una cancelación.
+
 ## Decisiones y uso de IA
 
-Kotlin y Spring Boot separan los procesos para poder ensayar fallos de camas de forma independiente. La consola utiliza React y TypeScript estricto. El adaptador inicial conserva el desplazamiento horario explícito y rechaza fechas imposibles. La interpretación de horas locales queda para la validación del contrato de entrada.
+Kotlin y Spring Boot separan los procesos para poder ensayar fallos de camas de forma independiente. La consola utiliza React y TypeScript estricto. Las horas locales del desafío se interpretan en `America/Santiago` solo en el borde de importación.
 
-Se usó Codex para preparar la estructura, las pruebas y la documentación. La verificación de esta etapa cubre el arranque HTTP, ejemplos de contratos OpenAPI, fechas con zona horaria y validación del formulario. Todavía faltan las pruebas funcionales con los eventos del desafío.
+Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la validación del formulario. Todavía faltan las pruebas funcionales de la cola y de las asignaciones.
