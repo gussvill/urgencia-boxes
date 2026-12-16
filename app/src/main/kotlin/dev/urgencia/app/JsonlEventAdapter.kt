@@ -1,5 +1,6 @@
 package dev.urgencia.app
 
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import tools.jackson.core.JacksonException
 import tools.jackson.core.StreamReadFeature
@@ -24,7 +25,14 @@ object JsonlEventAdapter {
         .build()
     private val objectType = object : TypeReference<Map<String, Any?>>() {}
 
-    /** Parses the line once. Returns null for any line that is not a usable event; never throws. */
+    /**
+     * Parses the line once. Returns null when the line is not valid single-object JSON (malformed, truncated,
+     * duplicate keys, trailing content, limits of the JSON reader) or when `fecha_hora` fails validation.
+     *
+     * The wire time keeps the Santiago offset, except for historical wall times whose local offset has seconds
+     * (very old dates): the wire grammar has no such offsets, so the same instant is written in UTC. The wall time
+     * as received is always kept in [ImportedEvent.wallTime].
+     */
     fun decode(line: String): ImportedEvent? {
         if ('\n' in line || '\r' in line) return null
         val fields: Map<String, Any?> = try {
@@ -34,8 +42,9 @@ object JsonlEventAdapter {
         } ?: return null
         val wallTime = fields[TIME_FIELD] as? String ?: return null
         val instant = EventTime.parseLocal(wallTime) ?: return null
+        val wireTime = if (instant.offset.totalSeconds % 60 == 0) instant else instant.withOffsetSameInstant(ZoneOffset.UTC)
         val normalised = LinkedHashMap(fields)
-        normalised[TIME_FIELD] = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(instant)
+        normalised[TIME_FIELD] = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(wireTime)
         return ImportedEvent(wallTime, normalised)
     }
 

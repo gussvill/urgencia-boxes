@@ -35,7 +35,7 @@ El formulario local usa datos ficticios. Evita ingresar datos personales.
 
 ## Importación de eventos
 
-Cada línea del JSONL es un único objeto JSON. El adaptador Kotlin (`JsonlEventAdapter`) conserva todos los campos originales, separa la hora recibida del evento normalizado y mantiene los números exactos. Lee `fecha_hora` con el formato local `yyyy-MM-ddTHH:mm` en `America/Santiago`, sin zona explícita y sin segundos. La API exige segundos y desplazamiento, por eso `2026-12-16T11:05` se convierte en `2026-12-16T11:05:00-03:00` y `2026-06-15T10:00` en `2026-06-15T10:00:00-04:00`. El adaptador rechaza fechas imposibles, precisión distinta, zonas explícitas, horas locales ambiguas o inexistentes por cambio de horario (por ejemplo `2026-04-04T23:30` y `2026-09-06T00:30`), líneas truncadas, objetos adicionales, varias líneas y claves repetidas en cualquier nivel. `EventTime.parse` sigue aceptando solo desplazamiento explícito. La validación de la secuencia de eventos queda para una tarea posterior.
+Cada línea del JSONL es un único objeto JSON. El adaptador Kotlin (`JsonlEventAdapter`) conserva todos los campos originales, separa la hora recibida del evento normalizado y mantiene los números exactos. Lee `fecha_hora` con el formato local `yyyy-MM-ddTHH:mm` en `America/Santiago`, sin zona explícita y sin segundos. La API exige segundos y desplazamiento, por eso `2026-12-16T11:05` se convierte en `2026-12-16T11:05:00-03:00` y `2026-06-15T10:00` en `2026-06-15T10:00:00-04:00`. El adaptador rechaza fechas imposibles, precisión distinta, zonas explícitas, horas locales ambiguas o inexistentes por cambio de horario (por ejemplo `2026-04-04T23:30` y `2026-09-06T00:30`), líneas truncadas, objetos adicionales, varias líneas y claves repetidas en cualquier nivel. Las horas históricas cuyo desplazamiento local tiene segundos, como `1900-01-12T17:30` (UTC-04:42:45), se escriben en UTC (`1900-01-12T22:12:45Z`) para el mismo instante, y la hora recibida se conserva. `EventTime.parse` sigue aceptando solo desplazamiento explícito sin segundos en el desplazamiento. La validación de la secuencia de eventos queda para una tarea posterior.
 
 Los datos de prueba de `app/src/test/resources/fixtures/` son sintéticos y fueron generados por un asistente de IA. No se escribieron a mano ni provienen del paquete del desafío.
 
@@ -53,15 +53,15 @@ El paquete del desafío no se incluye en el repositorio, porque no hay términos
 
 ### Cortes y discrepancias
 
-Se distinguen dos orígenes. Los ejemplos de aceptación del desafío cubren solo la referencia de las 11:05. Los totales de la jornada y el tamaño final de la cola son resultados independientes, calculados por separado a partir de los eventos, y no aparecen en esos ejemplos.
+Los ejemplos oficiales de `ejemplos_aceptacion.json` incluyen el caso aislado de las 11:05, la cola, los duplicados y los rechazos hasta las 12:00 inclusive, además de las 11 alertas de saturación de toda la jornada. Los totales al cierre y las 46 personas en espera a las 18:37 son cálculos independientes a partir de `eventos.jsonl`.
 
 | Corte | Alcance | Resultado de referencia |
 | --- | --- | --- |
-| 11:05 | Ocho eventos de entrada de cuatro visitas, no todo el flujo | Orden ascendente de prioridad: PAC-103, PAC-104, PAC-101, PAC-102. PAC-104 pasa de C4 a C3 tras esperar 245 minutos, estrictamente más de 240. |
+| 11:05 | Ocho eventos de entrada de cuatro visitas, no todo el flujo | Orden de llamada, de mayor a menor prioridad: PAC-103, PAC-104, PAC-101, PAC-102. PAC-104 pasa de C4 a C3 tras esperar 245 minutos, estrictamente más de 240. |
 | 12:00 inclusive | 161 registros | 152 aceptados, 5 duplicados, 4 rechazados y 25 personas en espera. |
 | 18:37, jornada completa | 311 registros de 102 pacientes distintos | 298 aceptados, 9 duplicados, 4 rechazados, 46 personas en espera y 11 alertas de saturación. |
 
-El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. La reproducción conserva el orden de entrada. Entre los rechazos figura una segunda llegada de una visita abierta.
+Las discrepancias registradas en los archivos recibidos son tres. El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. Entre los rechazos figura una segunda llegada de una visita abierta. Las asignaciones históricas se superponen en un mismo box. La reproducción conserva el orden de entrada.
 
 Las asignaciones históricas son observaciones. En la reproducción nunca se reserva un box adicional. Se registran 15 superposiciones de box hasta mediodía y 41 en el periodo completo, y se informan sin modificar el histórico.
 
