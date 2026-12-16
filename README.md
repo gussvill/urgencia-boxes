@@ -37,6 +37,8 @@ El formulario local usa datos ficticios. Evita ingresar datos personales.
 
 Cada línea del JSONL es un único objeto JSON. El adaptador Kotlin (`JsonlEventAdapter`) conserva todos los campos originales, separa la hora recibida del evento normalizado y mantiene los números exactos. Lee `fecha_hora` con el formato local `yyyy-MM-ddTHH:mm` en `America/Santiago`, sin zona explícita y sin segundos. La API exige segundos y desplazamiento, por eso `2026-12-16T11:05` se convierte en `2026-12-16T11:05:00-03:00` y `2026-06-15T10:00` en `2026-06-15T10:00:00-04:00`. El adaptador rechaza fechas imposibles, precisión distinta, zonas explícitas, horas locales ambiguas o inexistentes por cambio de horario (por ejemplo `2026-04-04T23:30` y `2026-09-06T00:30`), líneas truncadas, objetos adicionales, varias líneas y claves repetidas en cualquier nivel. Las horas históricas cuyo desplazamiento local tiene segundos, como `1900-01-12T17:30` (UTC-04:42:45), se escriben en UTC (`1900-01-12T22:12:45Z`) para el mismo instante, y la hora recibida se conserva. `EventTime.parse` sigue aceptando solo desplazamiento explícito sin segundos en el desplazamiento. La validación de la secuencia de eventos queda para una tarea posterior.
 
+La importación normaliza únicamente `fecha_hora`. Los demás campos, incluidas las cadenas de metadatos, se conservan tal como se decodifican, como unidades UTF-16 en memoria. Las pruebas lo comprueban con un sustituto aislado escrito como escape JSON (`\ud800`), que mantiene su unidad original, y con un par válido (`\ud835\udd18`), que mantiene el punto de código completo. La comprobación termina antes de volver a serializar el evento, así que no hay garantía sobre la serialización posterior de esas cadenas.
+
 Los datos de prueba de `app/src/test/resources/fixtures/` son sintéticos y fueron generados por un asistente de IA. No se escribieron a mano ni provienen del paquete del desafío.
 
 ### Referencias del desafío
@@ -61,7 +63,7 @@ Los ejemplos oficiales de `ejemplos_aceptacion.json` incluyen el caso aislado de
 | 12:00 inclusive | 161 registros | 152 aceptados, 5 duplicados, 4 rechazados y 25 personas en espera. |
 | 18:37, jornada completa | 311 registros de 102 pacientes distintos | 298 aceptados, 9 duplicados, 4 rechazados, 46 personas en espera y 11 alertas de saturación. |
 
-Las discrepancias registradas en los archivos recibidos son tres. El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. Entre los rechazos figura una segunda llegada de una visita abierta. Las asignaciones históricas se superponen en un mismo box. La reproducción conserva el orden de entrada.
+Las discrepancias registradas en los archivos recibidos son tres. El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. Entre los rechazos figura una segunda llegada de una visita abierta. Las asignaciones históricas se superponen en un mismo box. La reproducción conserva el orden de entrada. Los duplicados se cuentan aparte de los aceptados y de los rechazados: 5 hasta mediodía y 9 en la jornada completa.
 
 Las asignaciones históricas son observaciones. En la reproducción nunca se reserva un box adicional. Se registran 15 superposiciones de box hasta mediodía y 41 en el periodo completo, y se informan sin modificar el histórico.
 
