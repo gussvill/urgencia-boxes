@@ -1,0 +1,7 @@
+{"event_id":"SYN-R001","paciente_id":"SYN-P003","tipo":"llegada","fecha_hora":"2026-12-16T08:00:00"}
+{"event_id":"SYN-R002","paciente_id":"SYN-P003","tipo":"llegada","fecha_hora":"2026-12-16T08:00-03:00"}
+{"event_id":"SYN-R003","paciente_id":"SYN-P003","tipo":"llegada","fecha_hora":"2026-02-30T08:00"}
+{"event_id":"SYN-R004","paciente_id":"SYN-P003","tipo":"llegada"}
+{"event_id":"SYN-R005"
+{"event_id":"SYN-R006","paciente_id":"SYN-P003","tipo":"llegada","fecha_hora":"2026-09-06T00:30"}
+{"event_id":"SYN-R007","event_id":"SYN-R008","paciente_id":"SYN-P003","tipo":"llegada","fecha_hora":"2026-12-16T08:00"}

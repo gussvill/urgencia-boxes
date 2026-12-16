@@ -1,0 +1,9 @@
+triple,send_1,send_2,send_3,sends,same_key,pending_markers,alerts,fourth_send
+FFF,F,F,F,3,true,1,1,false
+FFT,F,F,T,3,true,1,1,false
+FTF,F,T,F,3,true,1,1,false
+FTT,F,T,T,3,true,1,1,false
+TFF,T,F,F,3,true,1,1,false
+TFT,T,F,T,3,true,1,1,false
+TTF,T,T,F,3,true,1,1,false
+TTT,T,T,T,3,true,1,1,false

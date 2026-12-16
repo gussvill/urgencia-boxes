@@ -1,0 +1,6 @@
+{"event_id":"SYN-E001","paciente_id":"SYN-P001","tipo":"llegada","fecha_hora":"2026-12-16T08:00"}
+{"event_id":"SYN-E002","paciente_id":"SYN-P001","tipo":"triage","fecha_hora":"2026-12-16T08:05","categoria":3}
+{"event_id":"SYN-E003","paciente_id":"SYN-P002","tipo":"llegada","fecha_hora":"2026-12-16T08:07"}
+{"event_id":"SYN-E004","paciente_id":"SYN-P001","tipo":"inicio_atencion","fecha_hora":"2026-12-16T11:05","box":"SYN-BOX-1"}
+{"event_id":"SYN-E005","paciente_id":"SYN-P002","tipo":"triage","fecha_hora":"2026-12-16T12:00","categoria":1}
+{"event_id":"SYN-E006","paciente_id":"SYN-P001","tipo":"alta","fecha_hora":"2026-12-16T18:37"}
