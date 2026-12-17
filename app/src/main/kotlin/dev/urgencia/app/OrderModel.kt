@@ -15,7 +15,6 @@ enum class OrderResolution(val wire: String) {
     PROCESSING("processing"),
     CONFIRMED("confirmed"),
     UNCERTAIN("uncertain"),
-    SEALED_ABSENT("sealed_absent"),
     NO_CAPACITY("no_capacity"),
     PERMANENT_ERROR("permanent_error"),
     CANCELLED("cancelled"),
@@ -32,8 +31,7 @@ enum class Release(val wire: String) {
  * The order of a box for one visit, with the last thing Asignaciones said about it. Its identifier is the key of the
  * reservation and never changes. [version] is 0 until Asignaciones answers for the first time.
  *
- * [granted] says that a person resumed the run after the last hold. [authorizationId] is the single permission that
- * a sealed order gives to its visit, and the order that uses it names this one in [replaces].
+ * [granted] says that a person resumed the run after the last hold.
  */
 data class Order(
     val operationId: String,
@@ -43,14 +41,11 @@ data class Order(
     val resolution: OrderResolution = OrderResolution.PROCESSING,
     val attempts: Int = 0,
     val box: String? = null,
-    val closureId: String? = null,
     val errorCode: String? = null,
     val hold: String? = null,
     val version: Int = 0,
     val granted: Boolean = true,
     val checks: Int = 0,
-    val authorizationId: String? = null,
-    val replaces: String? = null,
     val alertedAt: Instant? = null,
     val alertClosed: Boolean = false,
     val conflict: Boolean = false,
@@ -60,7 +55,6 @@ data class Order(
     val state: String
         get() = when {
             version == 0 -> "none"
-            status == OrderStatus.PENDING && authorizationId != null -> "reauthorized"
             status == OrderStatus.PENDING && resolution != OrderResolution.UNCERTAIN -> resolution.wire
             status == OrderStatus.RESERVED && release == Release.DONE -> "released"
             status == OrderStatus.RESERVED && conflict -> "conflict"
@@ -75,16 +69,18 @@ data class Order(
 
     val uncertain: Boolean get() = resolution == OrderResolution.UNCERTAIN
 
-    /** Nothing of this order can reserve a box any more, so its visit may ask for another one. */
+    /**
+     * The order ended without a box and without a doubt, so its visit may ask for another one. A doubt never ends this
+     * way: no bed system can guarantee that its key will not get a box later.
+     */
     val settled: Boolean
-        get() = status == OrderStatus.CANCELLED || (status == OrderStatus.PENDING && (resolution == OrderResolution.NO_CAPACITY || authorizationId != null))
+        get() = status == OrderStatus.CANCELLED || (status == OrderStatus.PENDING && resolution == OrderResolution.NO_CAPACITY)
 
     /** The document of the order in the public API. */
     fun document(): Map<String, Any?> = linkedMapOf<String, Any?>(
         "operationId" to operationId, "status" to status.wire, "attempts" to attempts, "box" to box,
         "reservations" to if (status == OrderStatus.RESERVED) 1 else 0, "resultVersion" to version, "resolution" to resolution.wire,
     ).also { document ->
-        closureId?.let { document["closureId"] = it }
         errorCode?.let { document["errorCode"] = it }
         hold?.let { document["blockedReason"] = it }
     }
@@ -189,5 +185,5 @@ interface AssignmentsGateway {
 
     fun release(runId: String, order: Order): GatewayAnswer?
 
-    fun simulate(runId: String, mode: String, operationId: String?): GatewayAnswer?
+    fun simulate(runId: String, mode: String): GatewayAnswer?
 }

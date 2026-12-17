@@ -59,22 +59,23 @@ object QueueView {
         val visits = follow(events)
         val live = mode == RunMode.LIVE
         val waiting = positions(visits, state.clock).map { item(it, records, live) }
+        val control = records.orders.control
         return linkedMapOf(
             "revision" to state.revision,
             "items" to waiting,
             "runId" to state.runId,
             "serverTime" to state.confirmedAt.toString(),
             "simulatedAt" to HistoryView.wire(state.clock),
-            "paused" to false,
-            "simulationMode" to "normal",
+            "paused" to control.paused,
+            "simulationMode" to control.mode,
             "waitingTriage" to visits.filter { it.triageAt == null }.map {
                 linkedMapOf("visitId" to it.visitId, "patientId" to it.patientId, "arrivedAt" to HistoryView.wire(it.arrivedAt))
             },
             "inCare" to visits.filter { it.startedAt != null && !it.closed }.map { inCare(it, records) },
-            "pendingOperations" to emptyList<Any?>(),
-            "nextEligibleVisitId" to if (live) waiting.firstOrNull()?.get("visitId") else null,
+            "pendingOperations" to OrderView.pending(records.orders, waiting.map { it["visitId"] }),
+            "nextEligibleVisitId" to if (control.paused || control.circuitOpen) null else waiting.find { it["eligible"] == true }?.get("visitId"),
             "mode" to mode.wire,
-            "circuitOpen" to false,
+            "circuitOpen" to control.circuitOpen,
         )
     }
 
@@ -83,23 +84,27 @@ object QueueView {
         val triage = requireNotNull(visit.triageAt)
         val rose = records.escalations.firstOrNull { it.visitId == visit.visitId }
         val riseAt = rose?.at ?: QueueRules.riseAt(triage, visit.category)
-        return linkedMapOf(
+        val order = records.orders.of(visit.visitId)
+        return linkedMapOf<String, Any?>(
             "patientId" to visit.patientId,
             "originalCategory" to position.original,
             "category" to position.effective,
             "waitSeconds" to position.waited,
             "excessSeconds" to position.excess,
             "escalated" to position.escalated,
-            "boxStatus" to "unassigned",
+            "boxStatus" to OrderView.status(order),
             "visitId" to visit.visitId,
-            "box" to null,
+            "box" to order?.box,
             "triageAt" to HistoryView.wire(triage),
             "targetSeconds" to QueueRules.target(visit.category),
             "escalationReason" to if (position.escalated) QueueRules.ESCALATION_CODE else null,
             "escalatedAt" to if (position.escalated) HistoryView.wire(riseAt) else null,
-            "eligible" to live,
+            "eligible" to (live && (order == null || order.settled)),
             "reason" to if (position.escalated) QueueRules.reason(visit.category, position.waited) else null,
-        )
+        ).also { item ->
+            if (OrderView.status(order) != OrderView.UNASSIGNED) item["operationId"] = order?.operationId
+            order?.hold?.let { item["blockedReason"] = it }
+        }
     }
 
     private fun inCare(visit: Followed, records: QueueRecords): Map<String, Any?> {
@@ -125,13 +130,15 @@ object QueueView {
     }
 
     fun alerts(state: RunState, records: QueueRecords, mode: RunMode): Map<String, Any?> = linkedMapOf(
-        "items" to records.alerts.map {
-            if (it.kind == AlertKind.OVERDUE) {
-                linkedMapOf("type" to it.kind.wire, "patientId" to it.patientId, "at" to HistoryView.wire(it.at))
-            } else {
-                linkedMapOf("type" to it.kind.wire, "at" to HistoryView.wire(it.at))
-            }
-        },
+        "items" to (
+            records.alerts.map {
+                it.at to if (it.kind == AlertKind.OVERDUE) {
+                    linkedMapOf("type" to it.kind.wire, "patientId" to it.patientId, "at" to HistoryView.wire(it.at))
+                } else {
+                    linkedMapOf("type" to it.kind.wire, "at" to HistoryView.wire(it.at))
+                }
+            } + OrderView.alerts(records.orders)
+            ).sortedBy { it.first }.map { it.second },
         "runId" to state.runId,
         "revision" to state.revision,
         "serverTime" to state.confirmedAt.toString(),
@@ -155,31 +162,37 @@ object QueueView {
                 // The visit id may already be as long as the identifiers of the contract, so the sequence names the rise.
                 "correlationId" to "timer-${it.sequence}",
             )
-        }
+        } + OrderView.transitions(state.runId, records.orders)
         val placed = events.flatMap { event ->
-            HistoryView.items(listOf(event)).map { Place(event.receipt, Place.EVENT) to it }
+            HistoryView.items(listOf(event)).map { HistoryEntry(Place(event.receipt, Place.EVENT), event.at, it) }
         } + records.escalations.map {
-            it.place to linkedMapOf(
-                "at" to HistoryView.wire(it.at), "kind" to "escalation", "patientId" to it.patientId,
-                "reason" to QueueRules.ESCALATION_CODE,
+            HistoryEntry(
+                it.place, it.at,
+                linkedMapOf(
+                    "at" to HistoryView.wire(it.at), "kind" to "escalation", "patientId" to it.patientId,
+                    "reason" to QueueRules.ESCALATION_CODE,
+                ),
             )
         } + records.corrections.map {
-            it.place to linkedMapOf(
-                "at" to HistoryView.wire(it.notedAt), "kind" to "wait_correction", "patientId" to it.patientId,
-                "visitId" to it.visitId, "eventId" to it.eventId, "reason" to correction(byVisit[it.visitId]),
+            HistoryEntry(
+                it.place, it.notedAt,
+                linkedMapOf(
+                    "at" to HistoryView.wire(it.notedAt), "kind" to "wait_correction", "patientId" to it.patientId,
+                    "visitId" to it.visitId, "eventId" to it.eventId, "reason" to correction(byVisit[it.visitId]),
+                ),
             )
-        }
+        } + OrderView.activity(records.orders)
         val active = positions(visits, state.clock)
         return linkedMapOf(
             "runId" to state.runId,
             "revision" to state.revision,
             "serverTime" to state.confirmedAt.toString(),
             "simulatedAt" to HistoryView.wire(state.clock),
-            "items" to placed.sortedBy { it.first }.map { it.second },
+            "items" to placed.sorted().map { it.document },
             "transitions" to transitions.sortedBy { it["sequence"] as Long },
             "metrics" to linkedMapOf(
-                "attempts" to 0,
-                "retries" to 0,
+                "attempts" to records.orders.orders.sumOf { it.attempts },
+                "retries" to records.orders.orders.sumOf { maxOf(0, it.attempts - 1) },
                 "overdueVisits" to active.count { it.excess > 0 },
                 "excessSeconds" to active.sumOf { it.excess }.let { if (it <= Int.MAX_VALUE) it.toInt() else it },
             ),

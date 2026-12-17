@@ -36,7 +36,10 @@ class QueueRecorder(private val store: QueueStore?, private val orders: OrderSto
         store?.open(runId, profile)
     }
 
-    fun records(runId: String): QueueRecords = store?.records(runId) ?: QueueRecords()
+    fun records(runId: String): QueueRecords {
+        val records = store?.records(runId) ?: QueueRecords()
+        return if (orders == null) records else records.copy(orders = orders.records(runId))
+    }
 
     fun snapshots(runId: String): Map<String, String> = store?.snapshots(runId).orEmpty()
 
@@ -48,7 +51,9 @@ class QueueRecorder(private val store: QueueStore?, private val orders: OrderSto
     fun session(run: RunState, events: () -> List<StoredEvent>): QueueSession {
         val records = store ?: return Counting(run.sequence)
         val live = records.profile(run.runId)?.mode != RunMode.REPLAY
-        return QueueEngine(run.runId, records, live, run.clock, run.sequence, events(), records.records(run.runId))
+        val received = events()
+        val engine = QueueEngine(run.runId, records, live, run.clock, run.sequence, received, records.records(run.runId))
+        return if (orders != null && live) OrderTracker(engine, run, received, orders) else engine
     }
 
     /** Only the sequence: the queue stays silent. */

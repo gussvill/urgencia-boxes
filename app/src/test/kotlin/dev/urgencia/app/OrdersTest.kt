@@ -30,7 +30,7 @@ class MemoryOrderStore : OrderStore {
     override fun order(runId: String, operationId: String): Order? = orders(runId).find { it.operationId == operationId }
 
     override fun add(runId: String, order: Order) = change(runId) { records ->
-        check(records.orders.none { it.operationId == order.operationId || (order.replaces != null && it.replaces == order.replaces) })
+        check(records.orders.none { it.operationId == order.operationId })
         check(records.orders.none { it.visitId == order.visitId && !it.settled }) { "a second order for the visit" }
         records.copy(orders = records.orders + order)
     }

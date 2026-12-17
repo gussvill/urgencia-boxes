@@ -20,7 +20,7 @@ abstract class OrderScenariosTest {
     class FakeAssignments : AssignmentsGateway {
         val requests = ArrayList<Order>()
         val releases = ArrayList<Order>()
-        val modes = ArrayList<Pair<String, String?>>()
+        val modes = ArrayList<String>()
         val checks = ArrayList<String>()
 
         var reachable = true
@@ -46,8 +46,8 @@ abstract class OrderScenariosTest {
             return if (reachable) GatewayAnswer(204) else null
         }
 
-        override fun simulate(runId: String, mode: String, operationId: String?): GatewayAnswer? {
-            modes += mode to operationId
+        override fun simulate(runId: String, mode: String): GatewayAnswer? {
+            modes += mode
             simulatedRuns += runId
             whileSimulating()
             return if (reachable) simulated else null
@@ -616,7 +616,7 @@ abstract class OrderScenariosTest {
             }
             assertEquals(HistoryView.wire(at(time) + Duration.ofSeconds(if (action == "advance") seconds.toLong() else 0)), queue()["simulatedAt"])
         }
-        assertEquals(listOf("offline" to null, "normal" to null), assignments.modes)
+        assertEquals(listOf("offline", "normal"), assignments.modes)
         assertEquals(7200L, item("PAC-103")["waitSeconds"])
         assertEquals(listOf("PAC-103", "PAC-902"), rows(queue(), "items").map { it["patientId"] })
         assertEquals(listOf(true, true, "normal"), queue().let { listOf(it["paused"], it["circuitOpen"], it["simulationMode"]) })
