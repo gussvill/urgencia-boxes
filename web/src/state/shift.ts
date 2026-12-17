@@ -325,12 +325,19 @@ export function blockOf({ run, changedElsewhere, changing, unresolved }: OpenShi
 /** The finding of a check when the action cannot be repeated, because it would reach a run that is not the visible one. */
 export const reachesAnotherRun = 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'
 
+/**
+ * The page cannot tell whether a lost opening reached the service. A resend with its key returns the run that it opened,
+ * or opens one now and that one replaces the active run.
+ */
+export const lostOpeningElsewhere =
+  'El turno activo es otro y puede ser el que pidió esta acción. Si el envío original llegó, reenviarla con su clave devuelve ese mismo turno. Si no llegó, abre uno nuevo que reemplaza al activo.'
+
 /** The check of an action that opens a run. Another active run may be the one that the lost answer announced. */
 export async function checkRun(shift: Shift): Promise<{ finding: string }> {
   const { changedElsewhere } = await shift.readAgain()
   return {
     finding: changedElsewhere
-      ? 'El turno activo es otro y puede ser el que pidió esta acción. Al reenviarla con su clave, el servicio devuelve el mismo turno.'
+      ? lostOpeningElsewhere
       : 'El turno activo sigue siendo el mismo. Puedes reenviar la acción: conserva su clave y no se aplicará dos veces.',
   }
 }

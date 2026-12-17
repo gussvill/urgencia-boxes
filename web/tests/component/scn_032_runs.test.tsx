@@ -9,6 +9,8 @@ import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
 const later = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+const lostStart = 'El turno activo es otro y puede ser el que pidió esta acción. Si el envío original llegó, reenviarla con su clave '
+  + 'devuelve ese mismo turno. Si no llegó, abre uno nuevo que reemplaza al activo.'
 const timeOfShift = () => screen.getByText('Hora del turno').nextElementSibling?.textContent
 
 describe('SCN-032 · only the active run changes the view', () => {
@@ -121,12 +123,31 @@ describe('SCN-032 · only the active run changes the view', () => {
     })
     await startShift(user, 'Turno vacío')
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
-    await screen.findByText(/^El turno activo es otro y puede ser el que pidió esta acción\./)
+    await screen.findByText(lostStart)
     expect(screen.getByText('El turno activo cambió fuera de esta página.')).toBeTruthy()
     openEmptyRun(service)
     await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
     await screen.findByText('La cola está vacía.')
     expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
+  })
+
+  it('says that a resent start opens a new shift when the first one never arrived, and that one replaces the active', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('startScenario', () => { throw new LostAnswer() })
+    await startShift(user, 'Turno vacío')
+    const check = await screen.findByRole('button', { name: 'Consultar antes de reenviar' })
+    service.shift = shift(3, { runId: 'run-9', time: '08:00:00' })
+    await user.click(check)
+    await screen.findByText(lostStart)
+    expect(timeOfShift()).toBe('16-12-2026 11:00:00')
+
+    openEmptyRun(service)
+    await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
+    await waitFor(() => expect(timeOfShift()).toBe('16-12-2026 00:00:00'))
+    expect(kindOfShift()).toBe('Operación en vivo')
+    expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
+    const [first, second] = service.requests('startScenario')
+    expect(second).toEqual(first)
   })
 
   it('shows the active shift only after the person ends a lost start', async () => {
