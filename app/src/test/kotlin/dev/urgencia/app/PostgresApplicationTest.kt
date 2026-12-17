@@ -143,8 +143,9 @@ class PostgresApplicationTest {
         val tables = DriverManager.getConnection(
             PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
         ).use { connection ->
-            connection.createStatement().use { statement ->
-                statement.executeQuery("SELECT count(*) FROM received_event WHERE run_id = '${session.run}'").use { it.next(); it.getInt(1) }
+            connection.prepareStatement("SELECT count(*) FROM received_event WHERE run_id = ?").use { statement ->
+                statement.setString(1, session.run)
+                statement.executeQuery().use { it.next(); it.getInt(1) }
             }
         }
         assertEquals(7, tables)
@@ -191,15 +192,17 @@ class PostgresApplicationTest {
 
     @Test
     fun theMigrationsApplyInOrderToAnEmptyDatabaseAndTheEventsHangFromTheRunsOfTheSessions() = running {
-        fun column(query: String): List<String> = DriverManager.getConnection(
+        fun column(query: String, vararg values: String): List<String> = DriverManager.getConnection(
             PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
         ).use { connection ->
-            connection.createStatement().use { statement ->
-                statement.executeQuery(query).use { rows -> generateSequence { if (rows.next()) rows.getString(1) else null }.toList() }
+            connection.prepareStatement(query).use { statement ->
+                values.forEachIndexed { index, value -> statement.setString(index + 1, value) }
+                statement.executeQuery().use { rows -> generateSequence { if (rows.next()) rows.getString(1) else null }.toList() }
             }
         }
         fun parents(table: String) = column(
-            "SELECT confrelid::regclass::text FROM pg_constraint WHERE conrelid = '$table'::regclass AND contype = 'f' ORDER BY 1",
+            "SELECT confrelid::regclass::text FROM pg_constraint WHERE conrelid = to_regclass(?) AND contype = 'f' ORDER BY 1",
+            table,
         )
 
         // The application migrated an empty schema when it started: the sessions come first and the events hang from them.

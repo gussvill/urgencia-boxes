@@ -40,7 +40,7 @@ class PostgresEventProcessorTest : EventScenariosTest() {
      * `urgency_app`, so `URGENCY_TEST_POSTGRES` must name a server that can be thrown away.
      */
     object Database {
-        const val USER = "urgency_app"
+        const val USER = "urgency_app" // the DDL below names the role literally, as PostgreSQL cannot bind an identifier
         private val password = UUID.randomUUID().toString()
         private val configured: String? = System.getenv("URGENCY_TEST_POSTGRES")?.takeIf { it.isNotBlank() }
         private val adminPassword: String = if (configured != null) "" else UUID.randomUUID().toString()
@@ -51,11 +51,22 @@ class PostgresEventProcessorTest : EventScenariosTest() {
 
         init {
             DriverManager.setLoginTimeout(5)
+            // PostgreSQL does not bind identifiers or the password of a role, so the statements name the role
+            // literally and the server quotes the identifier and the password with format().
             admin().use { connection ->
+                val exists = connection.prepareStatement("SELECT count(*) FROM pg_roles WHERE rolname = ?").use { statement ->
+                    statement.setString(1, USER)
+                    statement.executeQuery().use { it.next(); it.getInt(1) } > 0
+                }
+                val alter = connection.prepareStatement("SELECT format('ALTER ROLE %I PASSWORD %L', ?::text, ?::text)").use { statement ->
+                    statement.setString(1, USER)
+                    statement.setString(2, password)
+                    statement.executeQuery().use { it.next(); it.getString(1) }
+                }
                 connection.createStatement().use {
-                    it.execute("DO ${'$'}${'$'} BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$USER') THEN CREATE ROLE $USER LOGIN; END IF; END ${'$'}${'$'}")
-                    it.execute("ALTER ROLE $USER PASSWORD '$password'")
-                    it.execute("CREATE SCHEMA IF NOT EXISTS urgency AUTHORIZATION $USER")
+                    if (!exists) it.execute("CREATE ROLE urgency_app LOGIN")
+                    it.execute(alter)
+                    it.execute("CREATE SCHEMA IF NOT EXISTS urgency AUTHORIZATION urgency_app")
                 }
             }
         }
@@ -72,7 +83,7 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         fun reset() = admin().use { connection ->
             connection.createStatement().use {
                 it.execute("DROP SCHEMA IF EXISTS urgency CASCADE")
-                it.execute("CREATE SCHEMA urgency AUTHORIZATION $USER")
+                it.execute("CREATE SCHEMA urgency AUTHORIZATION urgency_app")
             }
         }
 
@@ -229,18 +240,23 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         assertEquals(1, rows(history(), "transitions").size)
     }
 
-    private fun countIn(table: String): Long = JdbcClient.create(Database.dataSource())
-        .sql("SELECT count(*) FROM $table WHERE run_id = ?").param(run).query(Long::class.javaObjectType).single()
+    /** The rows the tests count. Each one is a whole statement with a single value to bind. */
+    private enum class Tally(val statement: String) {
+        STATE_OF_RUN("SELECT count(*) FROM run_state WHERE run_id = ?"),
+        EVENTS_OF_RUN("SELECT count(*) FROM received_event WHERE run_id = ?"),
+        ACTIONS_OF_SESSION("SELECT count(*) FROM session_action WHERE session_digest = ?"),
+        REPLIES_OF_SESSION("SELECT count(*) FROM event_reply WHERE session_digest = ?"),
+    }
 
-    private fun countOf(table: String, column: String, value: String): Long = JdbcClient.create(Database.dataSource())
-        .sql("SELECT count(*) FROM $table WHERE $column = ?").param(value).query(Long::class.javaObjectType).single()
+    private fun count(rows: Tally, value: String): Long = JdbcClient.create(Database.dataSource())
+        .sql(rows.statement).param(value).query(Long::class.javaObjectType).single()
 
     @Test
     fun anEventActionIsRecordedAmongTheActionsOfItsSession() {
         send(arrival("EV-1", "PAC-1", "10:00"), "key-1")
 
-        assertEquals(1L, countOf("session_action", "session_digest", session))
-        assertEquals(1L, countOf("event_reply", "session_digest", session))
+        assertEquals(1L, count(Tally.ACTIONS_OF_SESSION, session))
+        assertEquals(1L, count(Tally.REPLIES_OF_SESSION, session))
     }
 
     @Test
@@ -250,16 +266,16 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         send(triage("EV-2", "PAC-1", "10:05"))
         startRun(session, next)
         send(arrival("EV-3", "PAC-2", "10:10"))
-        assertEquals(listOf(1L, 1L), listOf(run, next).map { countOf("run_state", "run_id", it) })
-        assertEquals(listOf(2L, 1L), listOf(run, next).map { countOf("received_event", "run_id", it) })
-        assertEquals(3L, countOf("event_reply", "session_digest", session))
+        assertEquals(listOf(1L, 1L), listOf(run, next).map { count(Tally.STATE_OF_RUN, it) })
+        assertEquals(listOf(2L, 1L), listOf(run, next).map { count(Tally.EVENTS_OF_RUN, it) })
+        assertEquals(3L, count(Tally.REPLIES_OF_SESSION, session))
 
         sessions().removeExpired(clock.now, clock.now, clock.now)
 
-        assertEquals(listOf(0L, 0L), listOf(run, next).map { countOf("run_state", "run_id", it) })
-        assertEquals(listOf(0L, 0L), listOf(run, next).map { countOf("received_event", "run_id", it) })
-        assertEquals(0L, countOf("session_action", "session_digest", session))
-        assertEquals(0L, countOf("event_reply", "session_digest", session))
+        assertEquals(listOf(0L, 0L), listOf(run, next).map { count(Tally.STATE_OF_RUN, it) })
+        assertEquals(listOf(0L, 0L), listOf(run, next).map { count(Tally.EVENTS_OF_RUN, it) })
+        assertEquals(0L, count(Tally.ACTIONS_OF_SESSION, session))
+        assertEquals(0L, count(Tally.REPLIES_OF_SESSION, session))
     }
 
     @Test
@@ -268,12 +284,12 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         processor.cut(run, at("12:00"))
 
         assertEquals(0, empty["revision"])
-        assertEquals(0L, countIn("run_state"))
-        assertEquals(0L, countIn("received_event"))
-        assertEquals(0L, countOf("session_action", "session_digest", session))
+        assertEquals(0L, count(Tally.STATE_OF_RUN, run))
+        assertEquals(0L, count(Tally.EVENTS_OF_RUN, run))
+        assertEquals(0L, count(Tally.ACTIONS_OF_SESSION, session))
         send(arrival("EV-1", "PAC-1", "10:00"))
         assertEquals(1, history()["revision"])
-        assertEquals(1L, countIn("run_state"))
+        assertEquals(1L, count(Tally.STATE_OF_RUN, run))
     }
 
     @Test
@@ -292,16 +308,16 @@ class PostgresEventProcessorTest : EventScenariosTest() {
 
         assertThrows(IllegalStateException::class.java) { broken.record(session, "key-1", arrival) }
 
-        assertEquals(0L, countIn("run_state"))
-        assertEquals(0L, countIn("received_event"))
-        assertEquals(0L, countOf("session_action", "session_digest", session))
-        assertEquals(0L, countOf("event_reply", "session_digest", session))
+        assertEquals(0L, count(Tally.STATE_OF_RUN, run))
+        assertEquals(0L, count(Tally.EVENTS_OF_RUN, run))
+        assertEquals(0L, count(Tally.ACTIONS_OF_SESSION, session))
+        assertEquals(0L, count(Tally.REPLIES_OF_SESSION, session))
         assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
         assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
         val history = history()
         assertEquals(1, history["revision"])
         assertEquals(1, rows(history, "transitions").size)
-        assertEquals(1L, countOf("event_reply", "session_digest", session))
+        assertEquals(1L, count(Tally.REPLIES_OF_SESSION, session))
     }
 
     private fun race(workers: Int, work: (Int) -> Reply): List<Reply> {
