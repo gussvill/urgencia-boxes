@@ -78,8 +78,8 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 
 ## Limitaciones conocidas
 
-- El perfil `kafka` no tiene almacenamiento durable. El broker guarda sus registros en
-  `/tmp/kraft-combined-logs`, dentro del contenedor, sin volumen: temas, mensajes y posiciones de consumo
+- El perfil `kafka` no tiene almacenamiento durable. El broker guarda sus registros en el
+  directorio que fija `KAFKA_LOG_DIRS`, dentro del contenedor, sin volumen: temas, mensajes y posiciones de consumo
   se pierden cuando el contenedor se elimina o se recrea, lo que incluye `./dev down`. En OPS-001 ningún
   servicio publica ni consume mensajes, por lo que no hay datos en riesgo. Antes de depender del broker,
   MSG-001 debe decidir entre un volumen propio y la reconstrucción desde la base de datos.
