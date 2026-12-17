@@ -1,10 +1,12 @@
 package dev.urgencia.app
 
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -48,6 +50,31 @@ class PostgresOrdersTest : OrderScenariosTest() {
                 pool.submit(Callable { ready.countDown(); check(ready.await(10, TimeUnit.SECONDS)); task() })
             }.map { it.get(30, TimeUnit.SECONDS) }
         }
+    }
+
+    @Test
+    fun twoHundredFiftySevenRefusedOrdersDoNotDelayTheNextOne() {
+        waiting("PAC-103", "01:00", 2)
+        // Older than the next one: the delivery reads 256 orders at most, the oldest first.
+        val refused = (1..257).map { Order("refused-$it", "visit-refused-$it", "PAC-R$it") }
+        stores.events.transaction {
+            stores.events.lock(run, clock.instant())
+            refused.forEach { stores.orders.add(run, it) }
+        }
+        val operation = ordered(told = false)
+        assignments.refusal = { order -> if (order.operationId.startsWith("refused-")) GatewayAnswer(409, mapOf("code" to "identity_mismatch")) else null }
+        val relay = OrderRelay(orders, stores.events, stores.orders, listOf(100L, 200L).map(Duration::ofMillis))
+        relay.start()
+        try {
+            await().atMost(Duration.ofSeconds(20)).until { order(operation).status == OrderStatus.PROCESSING }
+        } finally {
+            relay.stop()
+        }
+        val heard = synchronized(assignments.requests) { assignments.requests.groupingBy { it.operationId }.eachCount() }
+        assertEquals(List(257) { 1 }, refused.map { heard[it.operationId] }, "each refusal is heard once")
+        assertEquals(1, heard[operation])
+        assertEquals(OrderStatus.TRANSPORT_PENDING, order("refused-257").status)
+        assertEquals(emptyList<Any>(), stores.events.transaction { stores.orders.untold(100_000) }.filter { it.first == run })
     }
 
     @Test

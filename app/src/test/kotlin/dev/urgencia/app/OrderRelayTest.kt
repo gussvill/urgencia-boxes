@@ -100,6 +100,24 @@ class OrderRelayTest {
     }
 
     @Test
+    fun ordersRefusedForGoodDoNotDelayTheNextOne() {
+        answer = { order ->
+            if (order.operationId.startsWith("op-refused-")) GatewayAnswer(409, mapOf("code" to "identity_mismatch")) else accepted(order)
+        }
+        val refused = (1..257).map { "op-refused-$it" }
+        refused.forEach(::order)
+        order("op-next")
+        run()
+        await().atMost(Duration.ofSeconds(5)).until { status("op-next") == OrderStatus.PROCESSING }
+        // Some more turns of the loop, with both waits of a silence over.
+        Thread.sleep(600)
+        relay!!.stop()
+        assertEquals(List(257) { 1 }, refused.map { times("request $it") }, "each refusal is heard once")
+        assertEquals(OrderStatus.TRANSPORT_PENDING, status(refused.last()))
+        assertEquals(emptyList<Any>(), events.transaction { orders.untold(1_000) })
+    }
+
+    @Test
     fun aSlowRequestDoesNotStopTheOthersAndAStopWaitsForIt() {
         val sent = CountDownLatch(1)
         val end = CountDownLatch(1)

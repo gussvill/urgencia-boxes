@@ -4,6 +4,7 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.util.Collections
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,10 +17,13 @@ import tools.jackson.databind.json.JsonMapper
 
 /** The orders of a run as Urgencia keeps them. They are written once and run over each storage. */
 abstract class OrderScenariosTest {
-    /** Asignaciones under the control of the test. It remembers what it was told and answers what the test says. */
+    /**
+     * Asignaciones under the control of the test. It remembers what it was told and answers what the test says. A
+     * delivery loop may call it from several threads.
+     */
     class FakeAssignments : AssignmentsGateway {
-        val requests = ArrayList<Order>()
-        val releases = ArrayList<Order>()
+        val requests: MutableList<Order> = Collections.synchronizedList(ArrayList())
+        val releases: MutableList<Order> = Collections.synchronizedList(ArrayList())
         val modes = ArrayList<String>()
         val checks = ArrayList<String>()
 
@@ -31,9 +35,17 @@ abstract class OrderScenariosTest {
         /** What happens while it changes the simulator, between the two steps of the action that asked for it. */
         var whileSimulating: () -> Unit = {}
 
+        /** What it answers instead of acknowledging an order. */
+        @Volatile
+        var refusal: (Order) -> GatewayAnswer? = { null }
+
+        /** What it answers instead of releasing a box. */
+        var releaseRefusal: GatewayAnswer? = null
+
         override fun request(runId: String, order: Order): GatewayAnswer? {
             requests += order
-            return if (reachable) GatewayAnswer(202, state("processing", "processing", 0, 1) + ("operationId" to order.operationId)) else null
+            if (!reachable) return null
+            return refusal(order) ?: GatewayAnswer(202, state("processing", "processing", 0, 1) + ("operationId" to order.operationId))
         }
 
         override fun reconcile(runId: String, operationId: String): GatewayAnswer? {
@@ -43,7 +55,7 @@ abstract class OrderScenariosTest {
 
         override fun release(runId: String, order: Order): GatewayAnswer? {
             releases += order
-            return if (reachable) GatewayAnswer(204) else null
+            return if (reachable) releaseRefusal ?: GatewayAnswer(204) else null
         }
 
         override fun simulate(runId: String, mode: String): GatewayAnswer? {
@@ -356,6 +368,53 @@ abstract class OrderScenariosTest {
         assertEquals(listOf(operation, operation, operation), assignments.requests.map { it.operationId })
         assertEquals(emptyList<Any>(), untold())
         assertEquals(listOf("none>processing"), steps(operation))
+    }
+
+    @Test
+    fun anOrderThatAsignacionesRefusesForGoodLeavesTheDeliveryAsItWas() {
+        for ((patient, status) in listOf("PAC-201" to 400, "PAC-202" to 409, "PAC-203" to 413, "PAC-204" to 415, "PAC-205" to 422)) {
+            waiting(patient, "01:00", 2)
+            assignments.refusal = { GatewayAnswer(status, mapOf("code" to "identity_mismatch")) }
+            val operation = ordered(told = false)
+            assertTrue(orders.tell(run, operation), "$status")
+            assertEquals("transport_pending", shown(operation)["status"], "$status")
+            assertEquals(emptyList<String>(), steps(operation), "$status")
+        }
+        assertEquals(emptyList<Any>(), untold())
+        assertEquals(5, assignments.requests.size)
+    }
+
+    @Test
+    fun anAnswerThatSaysNothingAboutTheOrderKeepsItInTheDelivery() {
+        waiting("PAC-103", "01:00", 2)
+        val operation = ordered(told = false)
+        for (status in listOf(401, 403, 404, 408, 429, 500, 503)) {
+            assignments.refusal = { GatewayAnswer(status, mapOf("code" to "unavailable")) }
+            assertFalse(orders.tell(run, operation), "$status")
+            assertEquals(listOf(run to operation), untold(), "$status")
+        }
+        assignments.refusal = { null }
+        assertTrue(orders.tell(run, operation))
+        assertEquals("processing", shown(operation)["status"])
+    }
+
+    @Test
+    fun aRefusalOnlyCoversTheStepThatWasRefused() {
+        waiting("PAC-103", "01:00", 2)
+        assignments.refusal = { GatewayAnswer(409, mapOf("code" to "identity_mismatch")) }
+        val operation = ordered(told = false)
+        assertTrue(orders.tell(run, operation))
+        assertEquals(emptyList<Any>(), untold())
+        // Asignaciones tells the result of the order anyway, and the box it reserved has to be given back.
+        accepted(operation, state("processing", "processing", 1, 2))
+        begin("PAC-103", "01:30", "BOX-07")
+        accepted(operation, state("reserved", "confirmed", 1, 3, "BOX-01"))
+        assertEquals(listOf(run to operation), untold())
+        assignments.releaseRefusal = GatewayAnswer(409, mapOf("code" to "not_holder"))
+        assertTrue(orders.tell(run, operation))
+        assertEquals(emptyList<Any>(), untold())
+        assertEquals(listOf("BOX-01"), assignments.releases.map { it.box })
+        assertEquals(listOf("none>processing", "processing>reserved"), steps(operation))
     }
 
     @Test
