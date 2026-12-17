@@ -277,7 +277,9 @@ class StartupTest(unittest.TestCase):
                               'sleep) echo started; exec sleep 5 ;;\n*) cat "$0.out"; cat "$0.err" >&2; exit 125 ;;\nesac\n')
             docker.chmod(0o700)
             Path(private, "docker.json").write_text(json.dumps([{"Name": f"/{self.project}-app-1", "State": state}]))
-            Path(private, "docker.out").write_text("early line\n" + "filler\n" * 1000 + f"known-short-key\nURGENCY_SESSION={session}\n")
+            # The cut of 1500 characters falls inside the session: cutting before hiding would leave its last 20 characters.
+            Path(private, "docker.out").write_text("early line\n" + "filler\n" * 1000 + f"known-short-key\nURGENCY_SESSION={session}\n"
+                                                   + "filler line\n" * 123 + "end")
             Path(private, "docker.err").write_text(f"network {self.project}qa_official_qa not found {key}\n")
             self.env = {"PATH": f"{private}:{os.environ['PATH']}"}
             with self.assertRaises(self.failureException) as refused:
@@ -288,7 +290,7 @@ class StartupTest(unittest.TestCase):
         for expected in ("docker run failed expectation (exit 125)", "network projectqa_official_qa not found [hidden]",
                          "/project-app-1: running, exit 0, out of memory False, health unhealthy", "connection refused [hidden]"):
             self.assertIn(expected, message)
-        self.assertFalse([value for value in (key, session, "known-short-key", "early line") if value in message])
+        self.assertFalse([value for value in (key, session, session[-20:], "known-short-key", "early line") if value in message])
         self.assertLess(len(message), 4000)
         self.assertIn("docker sleep did not finish in 1 s\nstdout: started", str(interrupted.exception))
 
