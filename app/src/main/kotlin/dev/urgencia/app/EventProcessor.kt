@@ -89,7 +89,7 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         val clockAfter = if (admitted != null) maxOf(run.clock, event.at) else run.clock
         store.save(RunState(runId, run.revision + 1, clockAfter, now, receipt, sequence ?: run.sequence))
         val reply = Reply(200, json.writeValueAsString(linkedMapOf("outcome" to outcome.wire, "reason" to reason)))
-        store.record(runId, key, RecordedAction(digest, reply.status, reply.body))
+        store.record(runId, key, StoredReply(digest, reply.status, reply.body))
         return reply
     }
 

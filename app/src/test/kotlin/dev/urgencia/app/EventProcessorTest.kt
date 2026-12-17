@@ -18,7 +18,7 @@ class EventProcessorTest : EventScenariosTest() {
     class MemoryStore : EventStore {
         private val guard = ReentrantLock()
         private val states = HashMap<String, RunState>()
-        private val actions = HashMap<Pair<String, String>, RecordedAction>()
+        private val actions = HashMap<Pair<String, String>, StoredReply>()
         private val received = HashMap<String, MutableList<StoredEvent>>()
         private val released = HashSet<Pair<String, Long>>()
 
@@ -33,9 +33,9 @@ class EventProcessorTest : EventScenariosTest() {
             states[state.runId] = state
         }
 
-        override fun action(runId: String, key: String): RecordedAction? = actions[runId to key]
+        override fun action(runId: String, key: String): StoredReply? = actions[runId to key]
 
-        override fun record(runId: String, key: String, action: RecordedAction) {
+        override fun record(runId: String, key: String, action: StoredReply) {
             actions[runId to key] = action
         }
 

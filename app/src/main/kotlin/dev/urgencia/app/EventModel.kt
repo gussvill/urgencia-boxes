@@ -72,7 +72,7 @@ data class RunState(
 )
 
 /** The first reply to an action, returned again when the same request is retried. */
-data class RecordedAction(val digest: String, val status: Int, val body: String)
+data class StoredReply(val digest: String, val status: Int, val body: String)
 
 /** The answer to one request: the status and the JSON document. */
 class Reply(val status: Int, val body: String)

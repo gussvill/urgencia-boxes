@@ -57,12 +57,12 @@ class JdbcEventStore(
         state.revision, state.clock, state.confirmedAt, state.receipts, state.sequence, state.runId,
     )
 
-    override fun action(runId: String, key: String): RecordedAction? =
+    override fun action(runId: String, key: String): StoredReply? =
         sql("SELECT request_digest, status, body FROM event_action WHERE run_id = ? AND action_key = ?", runId, key)
-            .query(RowMapper { row, _ -> RecordedAction(row.getString(1), row.getInt(2), row.getString(3)) })
+            .query(RowMapper { row, _ -> StoredReply(row.getString(1), row.getInt(2), row.getString(3)) })
             .optional().getOrNull()
 
-    override fun record(runId: String, key: String, action: RecordedAction) = change(
+    override fun record(runId: String, key: String, action: StoredReply) = change(
         "INSERT INTO event_action (run_id, action_key, request_digest, status, body) VALUES (?, ?, ?, ?, ?)",
         runId, key, action.digest, action.status, action.body,
     )

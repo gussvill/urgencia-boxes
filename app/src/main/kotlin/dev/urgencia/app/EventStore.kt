@@ -16,9 +16,9 @@ interface EventStore {
 
     fun save(state: RunState)
 
-    fun action(runId: String, key: String): RecordedAction?
+    fun action(runId: String, key: String): StoredReply?
 
-    fun record(runId: String, key: String, action: RecordedAction)
+    fun record(runId: String, key: String, action: StoredReply)
 
     /** The first event received under this identifier, whatever became of it. */
     fun original(runId: String, eventId: String): StoredEvent?
