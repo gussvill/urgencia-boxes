@@ -141,6 +141,61 @@ class ReferenceDocumentationTest {
         }, "the README must bind 15 overlaps to noon and 41 to the complete period")
     }
 
+    @Test
+    fun readmeExplainsThatDuplicatesAreCountedApartAndTiesFiveToNoonAndNineToTheCompleteDay() {
+        val sentences = readmeSentences()
+        val explanation = requireNotNull(
+            sentences.firstOrNull { Regex("(?i)duplicados").containsMatchIn(it) && Regex("(?i)\\baparte\\b").containsMatchIn(it) },
+        ) { "no README running text says that the duplicates are counted apart" }
+        assertTrue(Regex("(?i)aceptados").containsMatchIn(explanation), "the duplicates must be separated from the accepted records: $explanation")
+        assertTrue(Regex("(?i)rechazados").containsMatchIn(explanation), "the duplicates must be separated from the rejected records: $explanation")
+        assertTrue(
+            Regex("(?<![\\w:.-])5(?![\\w])[^\\d]*?mediod[ií]a").containsMatchIn(explanation),
+            "the 5 duplicates must be tied to noon: $explanation",
+        )
+        assertTrue(
+            Regex("(?<![\\w:.-])9(?![\\w])[^\\d]*?jornada completa").containsMatchIn(explanation),
+            "the 9 duplicates must be tied to the complete day: $explanation",
+        )
+        // The explanation is not a fourth source discrepancy: it never reads as one and the sentence announcing the
+        // three discrepancies does not absorb the duplicate counts.
+        assertFalse(Regex("(?i)discrepanc").containsMatchIn(explanation), "the duplicate explanation must not read as a discrepancy: $explanation")
+        val announcement = requireNotNull(sentences.firstOrNull { Regex("(?i)discrepancias").containsMatchIn(it) && it.contains("tres") }) {
+            "no README sentence announces the three source discrepancies"
+        }
+        assertFalse(Regex("(?i)duplicad").containsMatchIn(announcement), "the three discrepancies must not include the duplicates: $announcement")
+    }
+
+    @Test
+    fun readmeMetadataParagraphStatesTheInMemoryUtf16ScopeAndDisclaimsSerialization() {
+        val paragraph = requireNotNull(paragraphs(listOf(root.resolve("README.md"))).firstOrNull { it.contains("UTF-16") }) {
+            "no README paragraph (outside tables and headings) states the UTF-16 scope of the metadata"
+        }
+        val sentences = paragraph.split(Regex("(?<=[.!?])\\s+"))
+        assertTrue(Regex("(?i)metadatos").containsMatchIn(paragraph), "the paragraph must be about the metadata strings: $paragraph")
+        assertTrue(Regex("(?i)unidades UTF-16 en memoria").containsMatchIn(paragraph), "the scope must be UTF-16 units in memory: $paragraph")
+        val lone = "\\ud800"
+        val pair = "\\ud835\\udd18"
+        val loneSentence = requireNotNull(sentences.firstOrNull { it.contains(lone) }) { "the isolated surrogate $lone is not written as a JSON escape: $paragraph" }
+        assertTrue(Regex("(?i)aislado").containsMatchIn(loneSentence), "$lone must be named as the isolated surrogate: $loneSentence")
+        // No other escape between the token and its claim, so the two claims cannot be swapped between the examples.
+        assertTrue(
+            Regex(Regex.escape(lone) + "[^\\\\]*?unidad original").containsMatchIn(loneSentence),
+            "$lone must keep its original unit: $loneSentence",
+        )
+        val pairSentence = requireNotNull(sentences.firstOrNull { it.contains(pair) }) { "the valid pair $pair is not written as JSON escapes: $paragraph" }
+        assertTrue(Regex("(?i)par v[aá]lido").containsMatchIn(pairSentence), "$pair must be named as the valid pair: $pairSentence")
+        assertTrue(
+            Regex(Regex.escape(pair) + "[^\\\\]*?punto de c[oó]digo completo").containsMatchIn(pairSentence),
+            "$pair must keep the full code point: $pairSentence",
+        )
+        val disclaimer = requireNotNull(
+            sentences.firstOrNull { Regex("(?i)serializ").containsMatchIn(it) },
+        ) { "the paragraph does not mention serialization: $paragraph" }
+        assertTrue(Regex("(?i)no hay garant[ií]a").containsMatchIn(disclaimer), "serialization must be disclaimed: $disclaimer")
+        assertFalse(Regex("(?i)\\bse garantiza|\\bgarantizamos|\\bgarantizan?\\b").containsMatchIn(paragraph), "the paragraph must not give a positive guarantee: $paragraph")
+    }
+
     /** Blocks of consecutive non-blank lines that are neither headings nor table rows, one string per block. */
     private fun paragraphs(files: List<Path> = documentFiles()): List<String> =
         files.flatMap { file ->
