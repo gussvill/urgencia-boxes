@@ -23,6 +23,9 @@ abstract class OrderScenariosTest {
      */
     class FakeAssignments : AssignmentsGateway {
         val requests: MutableList<Order> = Collections.synchronizedList(ArrayList())
+
+        /** The run each request named, in the same order. */
+        val requestedRuns: MutableList<String> = Collections.synchronizedList(ArrayList())
         val releases: MutableList<Order> = Collections.synchronizedList(ArrayList())
         val modes = ArrayList<String>()
         val checks = ArrayList<String>()
@@ -44,6 +47,7 @@ abstract class OrderScenariosTest {
 
         override fun request(runId: String, order: Order): GatewayAnswer? {
             requests += order
+            requestedRuns += runId
             if (!reachable) return null
             return refusal(order) ?: GatewayAnswer(202, state("processing", "processing", 0, 1) + ("operationId" to order.operationId))
         }
