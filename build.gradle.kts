@@ -115,6 +115,18 @@ tasks.register("replayTest") {
     dependsOn(":app:replayTest")
 }
 
+tasks.register("assignmentTest") {
+    group = "verification"
+    description = "Send each order within its budget, with one key and one holder"
+    dependsOn(":assignments:assignmentTest")
+}
+
+tasks.register("recoveryTest") {
+    group = "verification"
+    description = "Recover the orders after stops, races and outages, over a real PostgreSQL"
+    dependsOn(":assignments:recoveryTest")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>
