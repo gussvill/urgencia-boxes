@@ -51,7 +51,8 @@ class PostgresMigrationTest {
         }
         assertEquals(0, count("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'urgency' AND table_name = 'run_profile'"))
 
-        assertEquals(1, migrate(null))
+        // Version 4 is the target: whatever a later task adds is not part of what this test reads.
+        assertEquals(1, migrate("4"))
 
         assertEquals(
             listOf("1:protect urgency schema", "2:sessions and runs", "3:process events", "4:queue and alerts"),

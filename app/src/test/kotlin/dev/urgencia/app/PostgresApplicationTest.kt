@@ -235,9 +235,13 @@ class PostgresApplicationTest {
         )
 
         // The application migrated an empty schema when it started: the sessions come first and the events hang from them.
+        // The versions after the fourth belong to later tasks and are not read here.
         assertEquals(
             listOf("1:protect urgency schema", "2:sessions and runs", "3:process events", "4:queue and alerts"),
-            column("SELECT version || ':' || description FROM flyway_schema_history WHERE success ORDER BY installed_rank"),
+            column(
+                "SELECT version || ':' || description FROM flyway_schema_history " +
+                    "WHERE success AND CAST(version AS integer) <= 4 ORDER BY installed_rank",
+            ),
         )
         assertEquals(listOf("run"), parents("run_state"))
         assertEquals(listOf("session_action"), parents("event_reply"))
