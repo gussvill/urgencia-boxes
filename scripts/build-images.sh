@@ -42,6 +42,13 @@ for service in "${services[@]}"; do
     docker build ${URGENCY_IMAGE_PLATFORM:+"--platform=$URGENCY_IMAGE_PLATFORM"} --pull=false --network=none \
         --tag "urgency-$service:next" "$service"
 done
+if [[ -n ${URGENCY_IMAGE_PLATFORM:-} ]]; then
+    for service in "${services[@]}"; do
+        platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "urgency-$service:next")
+        [[ $platform == "$URGENCY_IMAGE_PLATFORM" ]] || fail "urgency-$service was built for $platform"
+    done
+    printf 'The :local tags are now for %s. Run ./dev up to build them again for this machine.\n' "$URGENCY_IMAGE_PLATFORM" >&2
+fi
 for service in "${services[@]}"; do
     docker image tag "urgency-$service:next" "urgency-$service:local"
 done
