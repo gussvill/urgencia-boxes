@@ -23,7 +23,7 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 | P3 | Denegar rutas internas, Actuator y Camas desde el proxy | configuración Nginx | `GET /internal/v1/assignments`, `GET /actuator/health`, `GET /estado`, `POST /asignar` y `POST /api/v1/health` dan 403, 404 o 405 | E |
 | P4 | Denegar sondas de Actuator anidadas y métodos no admitidos en la salud pública | configuración Nginx | `GET /actuator/health/readiness` y `DELETE /api/v1/health` dan 403, 404 o 405. Con `app` detenido y confirmado fuera de ejecución, `GET /api/v1/health` da 502 o 504 y `POST` y `DELETE` siguen dando 404: la denegación es del proxy, no del servicio | E |
 | P5 | Ninguna respuesta refleja cabeceras internas | Nginx y servicios | ninguna respuesta HTTP de la suite contiene las cabeceras `X-Run-Id` ni `X-Service-Token` | E |
-| P6 | Atender solo los nombres publicados, `127.0.0.1:8080` y `localhost:8080`, para que un nombre DNS reasignado a la dirección local no alcance la consola ni la API | configuración Nginx | con cuatro valores de `Host` ajenos (dominio con y sin puerto, dominio que empieza por la dirección local y nombre interno `app:8080`), `/`, `/healthz` y `GET /api/v1/health` dan 421; con `localhost:8080` dan 200. El proxy reenvía `Origin` sin validarlo: compararlo con el `Host` admitido corresponde al servicio y no se acredita en OPS-001 | E |
+| P6 | Atender solo los nombres publicados, `127.0.0.1:8080` y `localhost:8080`, para que un nombre DNS reasignado a la dirección local no alcance la consola ni la API | configuración Nginx | con cuatro valores de `Host` ajenos (dominio con y sin puerto, dominio que empieza por la dirección local y nombre interno `app:8080`), `/`, `/healthz` y `GET /api/v1/health` dan 421; con `localhost:8080` dan 200. El proxy reenvía `Origin` sin validarlo: compararlo con los orígenes publicados corresponde al servicio y lo acredita N3 de [SEC-001](SEC-001-controls.md) | E |
 
 ## Redes: alcance efectivo
 
@@ -33,7 +33,7 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 | R2 | Toda red salvo `edge` es interna | `compose.yaml` | atributo `Internal` de cada red unida a un contenedor del proyecto | E |
 | R3 | Alcance de red permitido: web→app, app→assignments, assignments→app, assignments→beds | contenedores en marcha | readiness `UP` desde el origen en cada par. Prueba solo alcance: la autorización de cada flujo es materia de R5 y H1 | E |
 | R4 | Aislamiento de red efectivo entre pares sin red común: web→assignments, web→beds, web→db, app→beds, beds→app, y app→db por las direcciones de db en `assignments_data` y `beds_data` | contenedores en marcha | antes se exige conexión en controles positivos (web→app, app→assignments, beds→assignments); después, desde el origen, el intento hacia el nombre del destino y hacia cada una de sus direcciones IP falla solo por resolución, conexión rechazada o plazo agotado dentro de un tiempo acotado. Cualquier conexión establecida, aunque responda 403, hace fallar el caso; un fallo de otra clase es inconcluso y también falla. No cubre pares que comparten red (ver R5) | N |
-| R5 | Pares que comparten red no están aislados por red y dependen del permiso de servicio: assignments↔beds en `simulation` (TCP en ambos sentidos), app↔assignments en `dispatch`, web↔app en `api`, app↔kafka en `events` (perfil `kafka`) y cada backend→db en su red `*_data` | `compose.yaml`, servicios `web`, `app`, `assignments`, `beds`, `db` y `kafka` | assignments→beds: H1. Backend→db: D2 y D3. Pendiente y no acreditado en OPS-001: la credencial de servicio en app→assignments, en la devolución assignments→app y ante beds→assignments, y la autenticación del broker; quedan a cargo de la tarea de credenciales de servicio y ningún arranque las da por probadas | E (parcial) |
+| R5 | Pares que comparten red no están aislados por red y dependen del permiso de servicio: assignments↔beds en `simulation` (TCP en ambos sentidos), app↔assignments en `dispatch`, web↔app en `api`, app↔kafka en `events` (perfil `kafka`) y cada backend→db en su red `*_data` | `compose.yaml`, servicios `web`, `app`, `assignments`, `beds`, `db` y `kafka` | assignments→beds: H1. Backend→db: D2 y D3. La credencial de servicio en app→assignments, en la devolución assignments→app y en assignments→beds la acreditan C1 y C2 de [SEC-001](SEC-001-controls.md), que también rechaza en `/internal` de assignments toda credencial que no sea la suya, la de beds incluida. Pendiente y no acreditado: la autenticación del broker | E (parcial) |
 | R6 | Ni db ni kafka publican puertos al host | `compose.yaml` | `PortBindings` vacío en ambos contenedores | E |
 
 ## Imágenes, contenedores y persistencia
@@ -90,6 +90,6 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 ## Fuera de alcance
 
 La asignación de box (URG-004, URG-005) y la reentrega (MSG-001) no se acreditan aquí: `POST /asignar`
-devuelve 503 hasta entonces y ningún arranque las da por probadas. La autorización por credencial de
-servicio en las rutas internas de app y assignments y la autenticación del broker (R5) tampoco se
-acreditan en OPS-001.
+devuelve 503 hasta entonces y ningún arranque las da por probadas. La autenticación del broker (R5)
+tampoco se acredita. La autorización por credencial de servicio en las rutas internas se comprueba en
+[SEC-001](SEC-001-controls.md), no en esta suite.

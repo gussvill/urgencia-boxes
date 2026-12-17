@@ -74,9 +74,11 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 docker compose ps
 ```
 
-`/healthz` mide la web. `/api/v1/health` responde `{"status":"ok"}` cuando Urgencia está lista y 503 sin cuerpo cuando no lo está; no informa detalles de otros servicios ni de la infraestructura. `docker compose ps` debe mostrar los servicios como `healthy` y un único puerto publicado en `127.0.0.1:8080`.
+`/healthz` mide la web. `/api/v1/health` responde `{"status":"ok"}` cuando Urgencia está lista y 503 con `{"code":"not_ready"}` cuando no lo está; no informa detalles de otros servicios ni de la infraestructura. `docker compose ps` debe mostrar los servicios como `healthy` y un único puerto publicado en `127.0.0.1:8080`.
 
 La verificación completa usa Gradle: `./gradlew startupTest` ejecuta dos arranques en un proyecto Compose aislado, escribe y relee un dato centinela sintético, compara el volumen y el historial de migraciones, prueba que cada rol rechaza la lectura y la escritura en esquemas ajenos y comprueba los perfiles `kafka` y `official-qa`.
+
+`./gradlew securityTest` levanta otro proyecto Compose aislado y comprueba las sesiones, la propiedad de los turnos, los límites, las credenciales de servicio y la forma de los errores. Los controles y sus valores están en [SEC-001](security/SEC-001-controls.md). Las dos tareas publican `127.0.0.1:8080`: ejecute antes `./dev down` si el entorno local está en marcha.
 
 ## Parada sin pérdida de datos
 

@@ -3,8 +3,9 @@
 Alcance: la frontera pública de `app` (`/api/v1`), las rutas privadas (`/internal`) de `app`,
 `assignments` y `beds`, y un recurso mínimo de turno. Las pruebas viven en dos lugares:
 
-- **JVM**: `SessionBoundaryTest`, `ServiceCredentialTest` y `ServiceCredentialFilterTest`, dentro de
-  `./gradlew check`. Usan un reloj controlado y un almacén en memoria.
+- **JVM**: `SessionBoundaryTest`, `PublicErrorContractTest`, `ServiceCredentialTest` y
+  `ServiceCredentialFilterTest`, dentro de `./gradlew check`. Usan un reloj controlado y un almacén en
+  memoria, y comparan cada respuesta con `contracts/urgencia.openapi.yaml`.
 - **Compose**: `qa/tests/security.py`, tarea Gradle `securityTest`. Levanta un proyecto aleatorio con
   PostgreSQL y el proxy, y solo usa datos sintéticos.
 
@@ -15,12 +16,13 @@ SCN-029 (falta el token CSRF o el turno es de otra sesión) corresponde a los ca
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| N1 | Consultar el estado inicial no crea sesión, turno ni cookie; solo entrega un permiso firmado para abrir una sesión, válido 5 minutos y un solo uso | `Sessions`, `SessionTokens` | estado del almacén idéntico antes y después; permiso alterado, vencido, repetido o usado en paralelo da 403 |
+| N1 | Consultar el estado inicial no crea sesión, turno ni cookie; solo entrega un permiso firmado para abrir una sesión, válido 5 minutos y un solo uso | `Sessions`, `SessionTokens` | estado del almacén idéntico antes y después; permiso alterado, vencido, repetido o usado en paralelo da 403. En Compose, una transacción retiene el candado de aperturas hasta que las cinco peticiones compiten por él: el permiso abre una sola sesión, ninguna apertura se pierde del límite y ninguna petición toma antes la fila de su sesión |
 | N2 | La cookie `URGENCY_SESSION` lleva 256 bits aleatorios con `HttpOnly`, `SameSite=Strict` y `Path=/`; añade `Secure` cuando el origen es HTTPS. La base guarda solo su resumen SHA-256 | `SessionApi`, `V2__sessions_and_runs.sql` | comparación exacta de atributos; búsqueda de la cookie y del token en la base y en los registros |
 | N3 | Toda escritura exige un `Origin` publicado y el token CSRF de esa misma sesión | `PublicApiBoundary` | `Origin` ausente o ajeno y token ausente, ajeno, alterado o anterior dan 403 sin cambiar datos |
 | N4 | La sesión termina tras 60 minutos sin actividad o 4 horas desde su apertura, con el reloj real | `Sessions` | en JVM, un segundo antes y en el instante exacto; en Compose, envejeciendo las filas |
 | N5 | Abrir otra sesión con una vigente revoca la anterior y borra sus turnos | `Sessions` | la cookie y el token anteriores dejan de servir |
 | N6 | Recargar la página o reemplazar el contenedor de `app` conserva la sesión y el token | PostgreSQL | el contenedor se recrea y la sesión responde igual |
+| N7 | Un intento de apertura inválido se rechaza sin consultar la base ni esperar candados | `Sessions` | con el almacén caído, los permisos ausentes, alterados o vencidos siguen dando 403 y no 503 |
 
 ## Propiedad del turno
 
@@ -43,23 +45,41 @@ SCN-029 (falta el token CSRF o el turno es de otra sesión) corresponde a los ca
 
 | Límite | Valor | Propiedad | Respuesta |
 |---|---|---|---|
+| Aperturas de sesión desde una dirección | 10 seguidas y 20 más por minuto; nunca más de 30 en un minuto | zona `openings` de `web/nginx.conf` | 429 `session_quota` con `Retry-After` |
 | Aperturas de sesión, para todo el servicio | 60 por minuto | `urgency.limits.openings-per-minute` | 429 `session_quota` con `Retry-After` |
 | Escrituras por sesión | 60 por minuto | `urgency.limits.writes-per-minute` | 429 `write_quota` con `Retry-After` |
 | Turnos por sesión | 20 | `urgency.limits.runs-per-session` | 429 `run_quota` |
-| Cuerpo de una petición | 16 KiB con tamaño declarado | `urgency.limits.body` | 413 |
+| Cuerpo de `POST /api/v1/imports` | 2 MiB con tamaño declarado, el valor del contrato | `urgency.limits.import-body` y `client_max_body_size` de Nginx | 413 `payload_too_large` |
+| Cuerpo de cualquier otra petición | 16 KiB con tamaño declarado | `urgency.limits.body` | 413 `payload_too_large` |
 
-Los valores son parámetros de diseño, no requisitos recibidos. Se cambian en
-`app/src/main/resources/application.properties` o al desplegar; un valor que no sea positivo impide el
-arranque. Agotar el límite de una sesión no afecta a otra.
+Salvo el de importación, los valores son parámetros de diseño, no requisitos recibidos. Los de la
+aplicación se cambian en `app/src/main/resources/application.properties` o al desplegar; un valor que no
+sea positivo impide el arranque. Agotar el límite de una sesión no afecta a otra. `Retry-After` indica los
+segundos que faltan para que el límite vuelva a admitir la operación; el de turnos no lo lleva porque no
+depende del tiempo.
 
-Todo error de la API pública tiene la forma `{"code":"…"}`, sin ruta, mensaje interno ni eco de la
-entrada; un fallo de la base da 503 `storage_unavailable`.
+Bajo `/api/`, los errores de la aplicación y los del proxy tienen la forma `{"code":"…"}`, con
+`Cache-Control: no-store` y sin ruta, mensaje interno ni eco de la entrada:
+
+| Origen | Estado y código | Cómo se prueba |
+|---|---|---|
+| Aplicación | los que declara el contrato; 503 `storage_unavailable` si falla la base y 503 `not_ready` en la salud | `SessionBoundaryTest` y `ApplicationTest` comprueban la forma, y el primero también que el contrato declare los estados de cada operación que ejercita |
+| Proxy | 404 `not_found` en una ruta o un método no publicados, 413 `payload_too_large`, 429 `session_quota` y 502 o 504 `service_unavailable` si la aplicación no responde | un caso por estado en `qa/tests/security.py` |
+| Proxy, en cualquier ruta | 421 `misdirected_request` si el nombre del sitio no es uno de los publicados | `qa/tests/security.py` |
+
+Excepción: una petición que el proxy o el servidor de la aplicación rechazan antes de elegir una ruta
+recibe la página propia del servidor HTTP o un cuerpo vacío, sin `code`. Se prueban la falta de `Host`
+(400), un carácter no admitido en la consulta (400), el método `TRACE` (405) y una dirección demasiado
+larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde con las páginas de Nginx.
 
 ## Pendiente
 
-- El límite de aperturas es común porque `app` solo ve la dirección del proxy: un visitante insistente
-  puede impedir aperturas nuevas durante un minuto, aunque no afecta a las sesiones abiertas. Un límite
-  por cliente corresponde al proxy.
+- El límite por dirección impide que un solo cliente agote el común, pero dos o más direcciones que
+  insistan a la vez todavía pueden agotarlo. Mientras insistan, nadie más abre sesiones; las ya abiertas
+  siguen funcionando. Evitarlo exige otra defensa delante del proxy.
+- El proxy distingue clientes por la dirección de la conexión. Quienes comparten una, como los navegadores
+  del mismo equipo en el arranque local o una red detrás de NAT, comparten también el límite. Con otro
+  proxy delante hay que declarar de qué cabecera fiable sale la dirección.
 - Solo existe el escenario `empty`; los demás dan 422 hasta que se incorpore la carga de eventos.
 - Las pruebas de aislamiento con dos turnos cargados y el mismo paciente ficticio se hacen después de
   integrar los módulos. La cola, las asignaciones y el historial por turno todavía no existen.
