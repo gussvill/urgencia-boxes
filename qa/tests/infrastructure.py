@@ -1059,6 +1059,15 @@ class RehearsalTest(InfrastructureCase):
             answer = connection.getresponse()
             return answer.status, answer.read().decode("utf-8", "replace")
 
+    def send(self, method, path, headers=None, visitor="198.51.100.1"):
+        """A request to the API as the content network delivers it, with the address of the visitor at the end of the header."""
+        connection = http.client.HTTPConnection("127.0.0.1", 8080, timeout=20)
+        with contextlib.closing(connection):
+            connection.request(method, "/api/v1/" + path, body="{}" if method == "POST" else None, headers={
+                "Host": PUBLIC_HOST, "X-Forwarded-For": visitor, "Content-Type": "application/json", **(headers or {})})
+            answer = connection.getresponse()
+            return answer.status, json.loads(answer.read()), answer.getheader("Set-Cookie")
+
     def metadata(self, image):
         config = json.loads(self.docker("image", "inspect", image))[0]["Config"]
         history = self.docker("image", "history", "--no-trunc", "--format", "{{.CreatedBy}}", image)
@@ -1088,6 +1097,23 @@ class RehearsalTest(InfrastructureCase):
         for path in ("/actuator/health", "/internal/v1/assignments", "/estado"):
             with self.subTest("Private route", path=path):
                 self.assertIn(self.request(path)[0], (403, 404))
+        with self.subTest("The probe only answers to the machine"):
+            self.assertEqual([self.request("/healthz", host)[0] for host in ("127.0.0.1:8080", PUBLIC_HOST)], [200, 404])
+        # A session through the published name. Tokens are never printed.
+        opening = {"X-CSRF-Token": self.send("GET", "bootstrap")[1]["csrfToken"]}
+        self.assertEqual(self.send("POST", "sessions", {**opening, "Origin": "http://127.0.0.1:8080"})[:2], (403, {"code": "origin_rejected"}))
+        status, opened, cookie = self.send("POST", "sessions", {**opening, "Origin": "https://" + PUBLIC_HOST})
+        self.assertEqual(status, 201)
+        self.assertTrue("Secure" in cookie.split("; "), "The cookie of a published session only travels over HTTPS")
+        resumed = lambda: self.send("GET", "bootstrap", {"Cookie": cookie.split(";")[0]})[1]
+        self.assertTrue(resumed() == opened, "The session must continue")
+        with self.subTest("Openings are counted for each visitor"):
+            # A visitor can write any address, but the content network adds the real one after it.
+            answers = []
+            while 429 not in answers and len(answers) <= 30:
+                answers.append(self.send("POST", "sessions", visitor=f"203.0.113.{len(answers)}, 198.51.100.7")[0])
+            self.assertEqual((answers[:10], answers[-1]), ([403] * 10, 429))
+            self.assertEqual(self.send("POST", "sessions", visitor="198.51.100.7, 198.51.100.8")[0], 403)
         with self.subTest("Containers without a way out"):
             self.assertEqual(self.docker("network", "inspect", "--format", '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}',
                                          self.project + "_edge").strip(), "false")
@@ -1106,11 +1132,13 @@ class RehearsalTest(InfrastructureCase):
 
         self.machine("sync", other)
         self.assertEqual(self.sql("SELECT text FROM beds.mark"), ["first"], "An update keeps the data")
+        self.assertTrue(resumed() == opened, "An update keeps the sessions")
         self.sql("INSERT INTO beds.mark VALUES ('second')")
         self.machine("sync", DIGESTS)
         self.assertEqual(self.sql("SELECT text FROM beds.mark"), ["first"], "Going back recovers the data from before the update")
         self.machine("reset")
         self.assertEqual(self.sql("SELECT to_regclass('beds.mark') IS NULL"), ["t"], "The daily reset starts from an empty database")
+        self.assertEqual(set(resumed()), {"csrfToken"}, "The daily reset ends the sessions")
         self.assertEqual(self.request("/api/v1/health")[0], 200)
         self.assertEqual({path.name: path.read_text() for path in (self.state / "keys").iterdir()}, keys)
 
