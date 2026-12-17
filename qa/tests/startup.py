@@ -68,6 +68,28 @@ class StartupTest(unittest.TestCase):
     def test_scn_030_beds_base_images_are_pinned(self):
         self.assert_base_images_pinned("beds")
 
+    def test_failed_image_build_keeps_previous_tags(self):
+        # The last build fails after the others succeed: no local tag may have moved by then.
+        with tempfile.TemporaryDirectory(prefix="ops-") as private:
+            root = Path(private)
+            files = {"scripts/build-images.sh": Path("scripts/build-images.sh").read_text(),
+                     "web/Dockerfile": "FROM scratch\n", "web/dist/index.html": "<html>",
+                     "web/dist/assets/index.js": "0;\n",
+                     "bin/docker": '#!/bin/sh\necho "$*" >> "$CALLS"\n'
+                                   'case "$*" in "build "*" web") exit 9 ;; esac\n'}
+            files.update({f"{service}/build/libs/{service}.jar": "jar" for service in IMAGES if service != "web"})
+            for name, content in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(content)
+            (root / "bin/docker").chmod(0o700)
+            result = subprocess.run(["bash", str(root / "scripts/build-images.sh")], capture_output=True, timeout=25,
+                                    env={"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CALLS": str(root / "calls")})
+            calls = (root / "calls").read_text().splitlines()
+        self.assertEqual(result.returncode, 9)
+        self.assertEqual([call.split()[-1] for call in calls if call.startswith("build ")],
+                         ["app", "assignments", "beds", "web"])
+        self.assertEqual([call for call in calls if ":local" in call], [], "Local tags replaced by a partial build")
+
     def test_scn_030_repeatable_startup(self):
         self.assertTrue(Path("dev").is_file() and os.access("dev", os.X_OK),
                         "Missing executable ./dev for clean and repeated starts")
@@ -87,6 +109,7 @@ class StartupTest(unittest.TestCase):
                 self.check_keys()
                 first = self.inventory(BASE)
                 self.connectivity()
+                self.published_hosts()
                 self.isolation(first)
                 self.image_metadata()
                 self.sentinel = "probe_" + secrets.token_hex(6)
@@ -349,6 +372,15 @@ class StartupTest(unittest.TestCase):
                              ("/estado", "GET"), ("/asignar", "POST"),
                              ("/api/v1/health", "POST"), ("/api/v1/health", "DELETE")):
             self.http(None, origin + path, (403, 404, 405), method)
+
+    def published_hosts(self):
+        # A rebound DNS name reaches the loopback port with its own Host: serve only the published names.
+        origin = "http://127.0.0.1:8080"
+        for path in ("/", "/healthz", "/api/v1/health"):
+            self.http(None, origin + path, headers="Host: localhost:8080\n")
+            for host in ("rebind.example:8080", "rebind.example", "127.0.0.1.rebind.example:8080", "app:8080"):
+                with self.subTest("Unpublished host", path=path, host=host):
+                    self.http(None, origin + path, 421, headers=f"Host: {host}\n")
 
     def shared(self):
         origin = "http://beds:8081"
