@@ -48,8 +48,11 @@ describe('Console over the running product', () => {
   }, { timeout: 300_000 })
 
   after(async () => {
-    await browser?.close()
-    await product.stop()
+    try {
+      await browser?.close()
+    } finally {
+      await product.stop()
+    }
   }, { timeout: 120_000 })
 
   /** One anonymous session per case. The browser is far from Santiago, because its zone must not matter. */
@@ -446,7 +449,7 @@ describe('Console over the running product', () => {
     const other = await visit(context)
     await record(other, { type: 'Llegada', patient: 'PAC-910', time: '09:00:00' })
     await page.bringToFront()
-    await eventually(async () => assert.equal((await factsOf(page.getByRole('banner')))['Hora del turno'], '16-12-2026 09:00:00'))
+    await eventually(async () => assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], '16-12-2026 09:00:00'))
     assert.deepEqual(await patient.evaluate((input) => [input === document.activeElement, input.value, input.selectionStart]), field)
     await page.keyboard.type('1')
     assert.equal(await patient.inputValue(), 'PAC-919')

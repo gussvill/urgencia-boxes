@@ -18,7 +18,8 @@ export async function eventually(check, patience = 10_000) {
 }
 
 export const button = (scope, name) => scope.getByRole('button', { name, exact: true })
-export const text = (scope, content) => scope.getByText(content, { exact: true })
+/** The five views stay mounted, so a text may also be in a hidden one. */
+export const text = (scope, content) => scope.getByText(content, { exact: true }).filter({ visible: true })
 export const seen = (locator, timeout = 10_000) => locator.waitFor({ state: 'visible', timeout })
 
 /** Collects what no page may do: break the content policy, fail in a script or ask another host for something. */
