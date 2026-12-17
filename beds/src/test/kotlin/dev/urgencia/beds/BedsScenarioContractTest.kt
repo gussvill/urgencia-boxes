@@ -151,6 +151,22 @@ class BedsScenarioContractTest {
 
     @Test
     @Tag("SCN-020")
+    fun scn_020_a_patient_or_key_is_any_text_that_the_stored_state_can_keep() {
+        fun read(value: Any?) = mapOf<String, Any?>("clave" to value).text("clave")
+        assertEquals("PAC-201:1", read("PAC-201:1"))
+        assertEquals("ñandú \u0001 ~ % +", read("ñandú \u0001 ~ % +"))
+        assertEquals("pair \ud83d\ude00 kept", read("pair \ud83d\ude00 kept"))
+        assertEquals("k".repeat(256), read("k".repeat(256)))
+        assertEquals(null, read(""))
+        assertEquals(null, read("k".repeat(257)))
+        assertEquals(null, read("lone \ud800 surrogate"))
+        assertEquals(null, read(5))
+        assertEquals(null, read(null))
+        assertEquals(null, mapOf<String, Any?>().text("clave"))
+    }
+
+    @Test
+    @Tag("SCN-020")
     fun scn_020_a_run_list_accepts_only_well_formed_turn_names() {
         val service = shared(MemoryRunStore(), "run-a, run-b ,bad run,,x")
         assertEquals(200, service.status(headers("run-a", credential)).statusCode.value())

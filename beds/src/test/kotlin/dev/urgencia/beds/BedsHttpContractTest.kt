@@ -187,8 +187,6 @@ class BedsHttpContractTest {
             """{"paciente_id":"PAC-103","clave":""}""" to 422,
             """{"paciente_id":"PAC-103","clave":"${"k".repeat(257)}"}""" to 422,
             """{"paciente_id":"${"p".repeat(257)}","clave":"op-1"}""" to 422,
-            """{"paciente_id":"PAC-103","clave":"op\u00011"}""" to 422,
-            """{"paciente_id":"PAC-\u0000103","clave":"op-1"}""" to 422,
         )
         for ((body, expected) in invalid) {
             assertEquals(expected, call("POST", "/asignar", body, "run-f").status, body)
@@ -230,6 +228,8 @@ class BedsHttpContractTest {
             "PAC-202" to "una-clave-por-paciente",
             "Paciente ñandú 203" to "clave con espacios, ñ, % + ~ y / barras",
             "PAC-204" to "k".repeat(256),
+            // JSON escapes: the schema of the official package accepts any non-empty text, control characters included.
+            "PAC-205" to "control\\u0001 nul\\u0000 tab\\u0009",
         )
         val replies = accepted.map { (patient, key) -> assign("run-l", patient, key) }
         replies.forEachIndexed { index, reply -> assertEquals(200, reply.status, accepted[index].toString()) }

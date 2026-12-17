@@ -26,8 +26,19 @@ internal object JsonBody {
     fun error(code: String): Map<String, String> = mapOf("code" to code)
 }
 
-/** Identifiers of turns, keys, patients and visits share one alphabet and one length limit. */
+/** Turns, and the identifiers of the private controls, share one alphabet and one length limit. */
 internal val IDENTIFIER = Regex("^[A-Za-z0-9_-]{1,128}$")
+
+/** The longest patient or key of the official interface (`maxLength` of the `SolicitudAsignacion` schema). */
+internal const val MAX_TEXT = 256
 
 /** The value of [name] when it is a well-formed identifier. */
 internal fun Map<String, Any?>.identifier(name: String): String? = (this[name] as? String)?.takeIf { IDENTIFIER.matches(it) }
+
+/**
+ * The value of [name] when it is a patient or a key the official interface accepts: any text of 1 to [MAX_TEXT]
+ * characters, as long as it survives the UTF-8 encoding of the stored state unchanged (no unpaired surrogate).
+ */
+internal fun Map<String, Any?>.text(name: String): String? = (this[name] as? String)?.takeIf { value ->
+    value.isNotEmpty() && value.length <= MAX_TEXT && String(value.toByteArray(Charsets.UTF_8), Charsets.UTF_8) == value
+}

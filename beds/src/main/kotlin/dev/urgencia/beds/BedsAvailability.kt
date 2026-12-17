@@ -1,6 +1,8 @@
 package dev.urgencia.beds
 
 import java.security.MessageDigest
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpHeaders
@@ -35,25 +37,36 @@ class BedsAvailability @Autowired constructor(
     @GetMapping("/estado")
     fun status(@RequestHeader headers: HttpHeaders): ResponseEntity<List<Map<String, String>>> {
         val run = turn(headers) ?: return ResponseEntity.status(403).build()
-        val holdings = simulator.status(run) ?: return ResponseEntity.status(503).build()
+        val holdings = try {
+            simulator.status(run)
+        } catch (e: StoreUnavailableException) {
+            return storeDown(e)
+        }
+        if (holdings == null) return ResponseEntity.status(503).build()
         return ResponseEntity.ok(holdings.map { mapOf("paciente_id" to it.patient, "box" to it.box) })
     }
 
     /**
      * Reserves a box for the patient under the key of the request. Repeating the key returns the same box.
      * Failures follow the mode of the turn: 503 for an outage, 409 for a conflict or for the lack of capacity.
+     * Patient and key are any non-empty text of the official schema, up to [MAX_TEXT] characters.
      */
     @PostMapping("/asignar", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun assign(@RequestHeader headers: HttpHeaders, @RequestBody body: String?): ResponseEntity<Any> {
         val run = turn(headers) ?: return ResponseEntity.status(403).build()
         val fields = JsonBody.parseObject(body)
             ?: return ResponseEntity.status(400).body(JsonBody.error("malformed_request"))
-        val patient = fields.identifier("paciente_id")
-        val key = fields.identifier("clave")
+        val patient = fields.text("paciente_id")
+        val key = fields.text("clave")
         if (fields.keys != setOf("paciente_id", "clave") || patient == null || key == null) {
             return ResponseEntity.status(422).body(JsonBody.error("invalid_request"))
         }
-        return when (val result = simulator.assign(run, patient, key)) {
+        val result = try {
+            simulator.assign(run, patient, key)
+        } catch (e: StoreUnavailableException) {
+            return storeDown(e)
+        }
+        return when (result) {
             is Assignment.Assigned -> ResponseEntity.ok(mapOf("paciente_id" to result.patient, "box" to result.box))
             Assignment.Unavailable -> ResponseEntity.status(503).build()
             Assignment.NoCapacity -> ResponseEntity.status(409).body(JsonBody.error("no_capacity"))
@@ -61,10 +74,19 @@ class BedsAvailability @Autowired constructor(
         }
     }
 
-    /** A request that carries no JSON body identifies no reservation: it never reserves and stays unavailable. */
+    /**
+     * A request that is not JSON identifies no reservation: it is a client error and it never reaches the simulator,
+     * so it neither reserves nor consumes a draw of the turn. An unauthorized caller still gets a 403.
+     */
     @PostMapping("/asignar")
-    fun unavailable(@RequestHeader headers: HttpHeaders): ResponseEntity<Void> =
-        ResponseEntity.status(if (turn(headers) != null) 503 else 403).build()
+    fun unsupportedMediaType(@RequestHeader headers: HttpHeaders): ResponseEntity<Void> =
+        ResponseEntity.status(if (turn(headers) != null) 415 else 403).build()
+
+    /** The store of the turn is down: an outage of the simulator, reported without any detail of the store. */
+    private fun <T : Any> storeDown(failure: StoreUnavailableException): ResponseEntity<T> {
+        log.warn("{} ({})", failure.message, failure.cause?.javaClass?.simpleName)
+        return ResponseEntity.status(503).build()
+    }
 
     /** The service credential of a shared deployment, supplied exactly once. */
     internal fun hasCredential(headers: HttpHeaders): Boolean {
@@ -97,5 +119,6 @@ class BedsAvailability @Autowired constructor(
 
     private companion object {
         const val DEFAULT_CAPACITY = 10
+        val log: Logger = LoggerFactory.getLogger(BedsAvailability::class.java)
     }
 }
