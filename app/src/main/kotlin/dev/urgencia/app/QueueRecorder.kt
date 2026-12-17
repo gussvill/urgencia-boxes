@@ -13,8 +13,11 @@ interface QueueSession {
 
     fun next(): Long
 
-    /** Moves the batch to [at] and records every threshold crossed on the way, before the event closes any wait. */
-    fun before(at: Instant, receipt: Long)
+    /**
+     * Moves the batch to [at] and records every threshold crossed on the way, before the event closes any wait.
+     * [phase] is [Place.CLOCK] for an advance that carries no event.
+     */
+    fun before(at: Instant, receipt: Long, phase: Int = Place.BEFORE)
 
     /** The event was stored. A care start may close a wait that had been alerted. */
     fun applied(event: StoredEvent)
@@ -42,13 +45,17 @@ class QueueRecorder(private val store: QueueStore?) {
     }
 
     /** A session over the run as it is, with [events] the ones received up to its last receipt. */
-    fun session(run: RunState, events: () -> List<StoredEvent>): QueueSession = Counting(run.sequence)
+    fun session(run: RunState, events: () -> List<StoredEvent>): QueueSession {
+        val records = store ?: return Counting(run.sequence)
+        val live = records.profile(run.runId)?.mode != RunMode.REPLAY
+        return QueueEngine(run.runId, records, live, run.clock, run.sequence, events(), records.records(run.runId))
+    }
 
     /** Only the sequence: the queue stays silent. */
     private class Counting(override var last: Long) : QueueSession {
         override fun next(): Long = ++last
 
-        override fun before(at: Instant, receipt: Long) {}
+        override fun before(at: Instant, receipt: Long, phase: Int) {}
 
         override fun applied(event: StoredEvent) {}
 

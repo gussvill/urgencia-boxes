@@ -51,7 +51,7 @@ class EventProcessor(
                 val active = store.activeRun(session) ?: return@transaction failure(401, "session_required")
                 if (queue.mode(active.runId) == RunMode.REPLAY) return@transaction failure(409, REPLAY_READ_ONLY)
                 val run = store.lock(active.runId, now)
-                receive(session, active, run, key, digest, event, now, queue.session(run) { store.events(run.runId, run.receipts) })
+                receive(Request(session, key, active), run, digest, event, now, queue.session(run) { store.events(run.runId, run.receipts) })
             }
             earlier.digest == digest -> Reply(earlier.status, earlier.body)
             else -> failure(409, "idempotency_conflict")
@@ -63,10 +63,10 @@ class EventProcessor(
         store.activeRun(session)?.let { historyOfRun(it.runId) }
     }
 
-    /** The coherent view of the run: its last revision with every event received up to it. */
+    /** The coherent view of the run: its last revision with every event received up to it and what the queue decided. */
     fun historyOfRun(runId: String): Map<String, Any?> = store.transaction {
         val state = store.run(runId, now())
-        HistoryView.document(state, store.events(runId, state.receipts))
+        QueueView.history(state, store.events(runId, state.receipts), queue.records(runId))
     }
 
     /** The closed prefix of the events received up to [cutoff]. See [HistoryView.cut]. */
@@ -79,13 +79,47 @@ class EventProcessor(
      * Applies the events of an imported file in order, as one transaction, to an empty run that becomes a replay.
      * Returns null when the whole file was applied, or the code of the refusal that left the run untouched.
      */
-    fun replay(runId: String, sha256: String, lines: Int, events: List<IncomingEvent>): String? = "not_implemented"
+    fun replay(runId: String, sha256: String, lines: Int, events: List<IncomingEvent>): String? = try {
+        store.transaction {
+            val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
+            val first = store.lock(runId, now)
+            if (first.receipts > 0 || queue.profile(runId) != null) return@transaction "run_not_empty"
+            queue.open(runId, RunProfile(RunMode.REPLAY, "import", sha256, lines))
+            val session = queue.session(first) { emptyList() }
+            var cut = false
+            events.forEachIndexed { index, event ->
+                // The noon cut closes at the first row dated after it, whatever became of that row.
+                if (!cut && event.at > NOON) {
+                    snapshot(runId, "noon", NOON)
+                    cut = true
+                }
+                val reply = receive(null, store.lock(runId, now), digest(event), event, now, session)
+                if (reply.status != 200) throw Refused(json.readTree(reply.body).get("code").asString())
+            }
+            if (!cut) snapshot(runId, "noon", NOON)
+            snapshot(runId, "final", store.run(runId, now).clock)
+            null
+        }
+    } catch (refusal: Refused) {
+        refusal.code
+    }
 
+    private class Refused(val code: String) : RuntimeException(code)
+
+    /** Stores the cut of the replay at [at]: the rows received so far and the queue read at that instant. */
+    private fun snapshot(runId: String, name: String, at: Instant) {
+        val state = store.run(runId, at)
+        val document = QueueView.snapshot(store.events(runId, state.receipts), queue.records(runId), at)
+        queue.snapshot(runId, name, json.writeValueAsString(document))
+    }
+
+    /** The request an event comes in: the session, the key it came under and the run it applies to. */
+    private class Request(val session: String, val key: String, val run: RunRef)
+
+    /** Applies [event] to [run]. The reply is stored under the key of [request]; an imported row has no request. */
     private fun receive(
-        session: String,
-        active: RunRef,
+        request: Request?,
         run: RunState,
-        key: String,
         digest: String,
         event: IncomingEvent,
         now: Instant,
@@ -104,7 +138,7 @@ class EventProcessor(
         if (admitted != null) {
             limit(run, event.at)?.let { code ->
                 val refusal = failure(422, code)
-                store.record(session, key, active, run.revision, StoredReply(digest, refusal.status, refusal.body))
+                request?.let { store.record(it.session, it.key, it.run, run.revision, StoredReply(digest, refusal.status, refusal.body)) }
                 return refusal
             }
         }
@@ -136,12 +170,8 @@ class EventProcessor(
         val clockAfter = if (admitted != null) maxOf(run.clock, event.at) else run.clock
         store.save(RunState(runId, run.revision + 1, clockAfter, now, receipt, queueSession.last))
         val reply = Reply(200, json.writeValueAsString(linkedMapOf("outcome" to outcome.wire, "reason" to reason)))
-        store.record(session, key, active, run.revision + 1, StoredReply(digest, reply.status, reply.body))
+        request?.let { store.record(it.session, it.key, it.run, run.revision + 1, StoredReply(digest, reply.status, reply.body)) }
         return reply
-    }
-
-    private companion object {
-        const val REPLAY_READ_ONLY = "replay_read_only"
     }
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
@@ -150,6 +180,13 @@ class EventProcessor(
         at > RunClock.ORIGIN + RunClock.HORIZON -> "clock_horizon_exceeded"
         at > run.clock && Duration.between(run.clock, at) > RunClock.MAX_ADVANCE -> "clock_advance_exceeded"
         else -> null
+    }
+
+    private companion object {
+        const val REPLAY_READ_ONLY = "replay_read_only"
+
+        /** The cut of the day the replay reports: noon in Santiago, inclusive. */
+        val NOON: Instant = RunClock.ORIGIN.plus(Duration.ofHours(12))
     }
 
     private fun failure(status: Int, code: String) = Reply(status, json.writeValueAsString(mapOf("code" to code)))

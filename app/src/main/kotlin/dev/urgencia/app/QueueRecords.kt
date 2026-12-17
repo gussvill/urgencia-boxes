@@ -71,8 +71,11 @@ data class QueueRecords(
     val corrections: List<CorrectionRecord> = emptyList(),
 )
 
-/** What a run is: its mode, and for an imported file the digest of its bytes. A run without a profile is live. */
-data class RunProfile(val mode: RunMode, val source: String?, val inputSha256: String?)
+/**
+ * What a run is: its mode and, for an imported file, where it came from, the digest of its bytes and how many lines
+ * it had. A run without a profile is live.
+ */
+data class RunProfile(val mode: RunMode, val source: String?, val inputSha256: String?, val lines: Int?)
 
 /**
  * Storage of what the queue decided. Calls run inside the transaction of the [EventStore] they accompany, so a

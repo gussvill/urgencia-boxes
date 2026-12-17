@@ -1,10 +1,14 @@
 package dev.urgencia.app
 
+import java.security.MessageDigest
 import java.time.Clock
+import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.HexFormat
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
+import tools.jackson.databind.json.JsonMapper
 
 /** The readings of the queue and the alerts of a run, and the advance of its clock. */
 @Component
@@ -17,18 +21,61 @@ class QueueService(
     constructor(store: EventStore, queue: ObjectProvider<QueueRecorder>, clocks: ObjectProvider<Clock>) :
         this(store, queue.getIfAvailable { QueueRecorder.NONE }, clocks.getIfAvailable { Clock.systemUTC() })
 
+    private val json = JsonMapper()
+
     /** The queue of the run at its last revision. A read stores nothing. */
     fun queue(runId: String): Map<String, Any?> = store.transaction {
-        val state = store.run(runId, clock.instant().truncatedTo(ChronoUnit.MICROS))
-        linkedMapOf("runId" to state.runId, "revision" to state.revision, "items" to emptyList<Any?>())
+        val state = store.run(runId, now())
+        QueueView.queue(state, store.events(runId, state.receipts), queue.records(runId), queue.mode(runId))
     }
 
     /** The alerts the run emitted up to its last revision, each one once. */
     fun alerts(runId: String): Map<String, Any?> = store.transaction {
-        val state = store.run(runId, clock.instant().truncatedTo(ChronoUnit.MICROS))
-        linkedMapOf("runId" to state.runId, "revision" to state.revision, "items" to emptyList<Any?>())
+        QueueView.alerts(store.run(runId, now()), queue.records(runId), queue.mode(runId))
     }
 
-    /** Moves the clock of a live run by [seconds] and processes every threshold crossed on the way. */
-    fun advance(runId: String, key: String, seconds: Long?): Reply = Reply(501, """{"code":"not_implemented"}""")
+    /**
+     * Moves the clock of a live run by [seconds], from one to a day, and records every threshold crossed on the way
+     * even if no event falls in between. The answer is stored under [key], refusals of the limits too, so a retry
+     * answers the same and changes nothing. A request that is not a whole number of seconds leaves its key free.
+     */
+    fun advance(runId: String, key: String, seconds: Long?): Reply = store.transaction {
+        if (queue.mode(runId) == RunMode.REPLAY) return@transaction failure(409, "replay_read_only")
+        if (seconds == null || seconds < 1) return@transaction failure(422, "invalid_seconds")
+        val now = now()
+        val run = store.lock(runId, now)
+        val digest = digest(seconds)
+        val earlier = store.action(runId, key)
+        if (earlier != null) {
+            return@transaction if (earlier.digest == digest) Reply(earlier.status, earlier.body) else failure(409, "idempotency_conflict")
+        }
+        val tooLong = seconds > RunClock.MAX_ADVANCE.seconds
+        val target = if (tooLong) run.clock else run.clock.plusSeconds(seconds)
+        val refused = when {
+            tooLong -> "clock_advance_exceeded"
+            target > RunClock.ORIGIN + RunClock.HORIZON -> "clock_horizon_exceeded"
+            else -> null
+        }
+        if (refused != null) {
+            val refusal = failure(422, refused)
+            store.record(runId, key, StoredReply(digest, refusal.status, refusal.body))
+            return@transaction refusal
+        }
+        val session = queue.session(run) { store.events(runId, run.receipts) }
+        session.before(target, run.receipts, Place.CLOCK)
+        session.after()
+        val revision = run.revision + 1
+        store.save(RunState(runId, revision, target, now, run.receipts, session.last))
+        val reply = Reply(200, json.writeValueAsString(linkedMapOf("now" to HistoryView.wire(target), "revision" to revision)))
+        store.record(runId, key, StoredReply(digest, reply.status, reply.body))
+        reply
+    }
+
+    private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
+
+    private fun failure(status: Int, code: String) = Reply(status, json.writeValueAsString(mapOf("code" to code)))
+
+    private fun digest(seconds: Long): String = HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest("POST /api/v1/clock/advance {\"seconds\":$seconds}".toByteArray()),
+    )
 }
