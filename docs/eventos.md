@@ -18,7 +18,18 @@ Un `inicio_atencion` aceptado nunca se descarta por el box. Si el box no está e
 
 ## Reloj virtual
 
-El reloj de un turno nace a las 00:00 de `America/Santiago` del 16-12-2026. Cada evento aceptado lo lleva al máximo entre el reloj y su `fecha_hora`; uno aceptado con fecha anterior no lo retrocede. Un evento aceptable que adelantaría el reloj más de 86 400 segundos, o más de 48 horas desde el origen, se responde con 422 (`clock_advance_exceeded` o `clock_horizon_exceeded`) sin aplicar nada. Un evento rechazado no mueve el reloj y por eso no está sujeto a esos límites.
+El reloj de un turno nace a las 00:00 de `America/Santiago` del 16-12-2026. Cada evento aceptado lo lleva al máximo entre el reloj y su `fecha_hora`; uno aceptado con fecha anterior no lo retrocede. Un evento aceptable que adelantaría el reloj más de 86 400 segundos, o más de 48 horas desde el origen, se responde con 422 (`clock_advance_exceeded` o `clock_horizon_exceeded`) sin cambiar nada del turno: no crea fila, ni revisión, ni mueve el reloj. La respuesta sí queda guardada bajo la `Idempotency-Key`, igual que las demás: reenviar la misma petición devuelve el mismo 422 aunque el reloj ya haya avanzado, y la misma clave con otro contenido responde 409. Para que el evento se evalúe de nuevo hay que usar otra clave. Un evento rechazado no mueve el reloj y por eso no está sujeto a esos límites.
+
+## Cortes del historial
+
+Un corte (por ejemplo el de las 12:00 de los ejemplos oficiales) es el prefijo de los eventos recibidos hasta una hora. Sigue la convención del comparador de la especificación:
+
+- Las filas se recorren en el orden de recepción, no de fecha, con el máximo acumulado de sus marcas de tiempo.
+- Cuenta toda fila recibida con una marca de tiempo válida, sea cual sea su resultado: aceptada, duplicada o rechazada por la visita. Las peticiones que el esquema descarta (400, 413, 415 y 422 `invalid_event`) y los 422 del reloj no son filas y no cierran nada.
+- El prefijo se cierra en la primera fila cuyo máximo acumulado supera la hora del corte. Esa fila y las siguientes quedan fuera.
+- Una fila posterior con fecha anterior no reabre ni cambia un corte ya cerrado: recalcularlo después de recibir más eventos da el mismo resultado.
+
+Por ejemplo, tras una llegada a las 11:00, un alta rechazada fechada a las 13:30 y dos llegadas aceptadas a las 11:30 y 11:45, el corte de las 12:00 contiene solo la primera llegada, aunque las dos últimas lleven fecha anterior a las 12:00. Esta regla no es la del reloj virtual: un rechazo no mueve el reloj, pero sí puede cerrar un corte. En el archivo oficial las fechas crecen de principio a fin, así que sus cifras (161 registros a las 12:00) no dependen de esta distinción.
 
 ## HTTP
 
@@ -36,9 +47,9 @@ El reloj de un turno nace a las 00:00 de `America/Santiago` del 16-12-2026. Cada
 | 422 | `clock_advance_exceeded`, `clock_horizon_exceeded` | Límites del reloj |
 | 503 | `storage_unavailable` | La base de datos no responde; no se publica su detalle |
 
-Con éxito responde 200 y `{"outcome": "accepted" | "duplicate" | "rejected", "reason": ...}`. Reenviar la misma clave con el mismo contenido, también después de un reinicio, devuelve la primera respuesta y no cambia nada. Los errores de validación no consumen la clave.
+Con éxito responde 200 y `{"outcome": "accepted" | "duplicate" | "rejected", "reason": ...}`. Reenviar la misma clave con el mismo contenido, también después de un reinicio, devuelve la primera respuesta y no cambia nada. Los errores 400, 413 y 415, el 422 `invalid_event` y el 503 no consumen la clave. Los 422 del reloj sí la consumen, como se explica en el reloj virtual.
 
-`GET /api/v1/history` devuelve el historial coherente del turno: revisión, hora del servidor, reloj simulado, elementos (`rejected`, `duplicate`, `box_overlap`), transiciones (secuencia creciente, visita, instante con zona, estados, motivo y correlación por evento) y métricas.
+`GET /api/v1/history` devuelve el historial coherente del turno: revisión, hora del servidor, reloj simulado, elementos (`rejected`, `duplicate`, `box_overlap`), transiciones (secuencia creciente, visita, instante con zona, estados, motivo y correlación por evento) y métricas. Una lectura nunca escribe: el historial de un turno que aún no recibió eventos se responde en su origen, con revisión 0, y no crea ninguna fila.
 
 ## Turno de la petición
 
@@ -64,4 +75,12 @@ Las pruebas se identifican por escenario:
 
 `PostgresEventProcessorTest` repite todos los escenarios sobre PostgreSQL y añade las carreras entre escritores simultáneos y los rechazos de los índices únicos. `PostgresApplicationTest` arranca la aplicación completa dos veces sobre el mismo esquema, vacío al principio.
 
-Límites conocidos: el reinicio que se prueba es el de la aplicación sobre los mismos datos, no el de los contenedores del stack. La suite del stack completo con sesiones se añade cuando la capa de sesiones esté integrada.
+Si la imagen no está descargada, `postgresTest` falla enseguida sin descargarla ni dejar contenedores.
+
+Una prueba opcional, `OfficialPackageContrastTest`, contrasta el motor con el día oficial. Lee las rutas de los dos archivos de las variables `URGENCY_OFFICIAL_EVENTS` (el JSONL de eventos) y `URGENCY_OFFICIAL_EXAMPLES` (los ejemplos de aceptación), pasa cada línea por el adaptador y el procesador, y compara recuentos e identificadores (161 registros, 152 aceptados, 5 duplicados y 4 rechazados a las 12:00; 311, 298, 9 y 4 en la jornada). Sin las dos variables se omite, y el repositorio no guarda nada del paquete.
+
+Límites conocidos:
+
+- El reinicio que se prueba es el de la aplicación sobre los mismos datos, no el de los contenedores del stack. La suite del stack completo con sesiones se añade cuando la capa de sesiones esté integrada.
+- Las métricas `overdueVisits` y `excessSeconds` del historial valen siempre 0, igual que `attempts` y `retries`: este procesador no modela esperas vencidas ni exceso sobre el objetivo. Se calculan cuando la cola y los tiempos objetivo lo permitan.
+- La importación del JSONL no está conectada al procesador: el adaptador normaliza cada línea y quien quiera aplicarla debe enviarla a `POST /api/v1/events`.

@@ -82,6 +82,8 @@ class OfficialPackageContrastTest {
         val before = linesUpTo(day.lines, cutoff)
         assertEquals(before.size, cut.size)
         assertEquals(repeatsIn(before), ids(cut, Outcome.DUPLICATE))
+        // The README records 15 overlaps of a box until noon, and 41 in the whole day below.
+        assertEquals(15, cut.count { it.holder == false })
     }
 
     @Test
@@ -99,6 +101,7 @@ class OfficialPackageContrastTest {
         assertEquals(4, ids(all, Outcome.REJECTED).size)
         // No later rejection: the four of the example are all there is in the day.
         assertEquals(day.example["rechazados"], ids(all, Outcome.REJECTED))
+        assertEquals(41, all.count { it.holder == false })
         assertEquals(day.lines.map { (JsonlEventAdapter.normalizeLine(it)!!["event_id"] as String) }, all.map { it.eventId })
     }
 }

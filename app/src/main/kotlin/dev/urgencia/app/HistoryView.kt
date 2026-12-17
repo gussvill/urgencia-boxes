@@ -57,8 +57,10 @@ object HistoryView {
     }
 
     /**
-     * The events received before the first one dated after [cutoff]. The prefix closes there: a later event with an
-     * earlier date does not reopen it, and the order of the dates never changes which events came first.
+     * The events received before the first one dated after [cutoff]. Every received row counts for this, whatever
+     * became of it: a rejected or repeated event carries a valid date like any other and closes the prefix too. The
+     * prefix closes there: a later event with an earlier date does not reopen it, and the order of the dates never
+     * changes which events came first.
      */
     fun cut(events: List<StoredEvent>, cutoff: Instant): List<StoredEvent> = events.takeWhile { it.at <= cutoff }
 }
