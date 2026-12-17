@@ -1,6 +1,7 @@
 package dev.urgencia.app
 
 import java.io.ByteArrayInputStream
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -15,9 +16,13 @@ import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
@@ -58,8 +63,10 @@ class SessionBoundaryTest(
 
         override fun instant(): Instant = now
 
-        fun advance(seconds: Long) {
-            now = now.plusSeconds(seconds)
+        fun advance(seconds: Long) = advance(Duration.ofSeconds(seconds))
+
+        fun advance(time: Duration) {
+            now += time
         }
     }
 
@@ -98,8 +105,21 @@ class SessionBoundaryTest(
         return response
     }
 
-    private fun get(path: String, status: Int, session: Session? = null, extra: Map<String, String> = emptyMap()) =
-        send("GET", path, status, headers = extra + ("Cookie" to session?.cookie))
+    private fun assertDeclared(method: String, path: String, status: Int) {
+        val operation = "$method /api/v1/" + path.replace(Regex("^runs/[^/]+"), "runs/{runId}")
+        if (operation !in PublicContract.operations) return
+        assertNotNull(PublicContract.answer(operation, status), "The contract does not declare $status in $operation")
+    }
+
+    private fun get(
+        path: String,
+        status: Int,
+        session: Session? = null,
+        extra: Map<String, String> = emptyMap(),
+    ): HttpResponse<String> {
+        assertDeclared("GET", path, status)
+        return send("GET", path, status, headers = extra + ("Cookie" to session?.cookie))
+    }
 
     private fun post(
         path: String,
@@ -110,13 +130,14 @@ class SessionBoundaryTest(
         body: String = "{}",
         type: String = "application/json",
         key: String? = UUID.randomUUID().toString(),
-    ) = send(
-        "POST", path, status, BodyPublishers.ofString(body),
-        mapOf(
+    ): HttpResponse<String> {
+        assertDeclared("POST", path, status)
+        val headers = mapOf(
             "Cookie" to session?.cookie, "X-CSRF-Token" to csrf, "Origin" to origin, "Content-Type" to type,
             "Idempotency-Key" to key,
-        ),
-    )
+        )
+        return send("POST", path, status, BodyPublishers.ofString(body), headers)
+    }
 
     private fun scenario(
         session: Session?,
@@ -127,6 +148,17 @@ class SessionBoundaryTest(
         body: String = EMPTY,
         type: String = "application/json",
     ) = post("scenarios", status, session, csrf, origin, body, type, key)
+
+    private fun HttpResponse<String>.retryAfter(): String? = headers().firstValue("Retry-After").orElse(null)
+
+    private fun withoutStorage(requests: () -> Unit) {
+        store.available = false
+        try {
+            requests()
+        } finally {
+            store.available = true
+        }
+    }
 
     private fun HttpResponse<String>.json(): JsonNode = json.readTree(body())
 
@@ -215,6 +247,37 @@ class SessionBoundaryTest(
     }
 
     @Test
+    fun rejectedRequestsNeverReachTheStorage() {
+        val session = open()
+        val expired = opening()
+        clock.advance(300)
+        val valid = opening()
+        withoutStorage {
+            for (token in listOf(null, "", "1.2.3", valid + "x", expired)) post("sessions", 403, csrf = token)
+            post("sessions", 403, session, valid + "x")
+            post("sessions", 403, csrf = valid, origin = null)
+            scenario(null, 401)
+            get("queue", 401)
+            post("sessions", 503, csrf = valid)
+        }
+        open(valid)
+    }
+
+    @Test
+    fun theOpeningKeyIsReadUntilItIsKnown() {
+        val empty = MemorySessionStore().apply { available = false }
+        val sessions = Sessions(empty, clock, limits)
+        assertThrows(DataAccessResourceFailureException::class.java) { sessions.bootstrap(null) }
+        empty.available = true
+        val token = sessions.bootstrap(null).csrfToken
+        empty.available = false
+        assertNotEquals(token, assertDoesNotThrow { sessions.bootstrap(null) }.csrfToken)
+        empty.available = true
+        sessions.open(null, token)
+        assertEquals(1, empty.state.sessions.size)
+    }
+
+    @Test
     fun openingWithAnActiveSessionReplacesIt() {
         val previous = open()
         scenario(previous)
@@ -273,12 +336,14 @@ class SessionBoundaryTest(
         val key = UUID.randomUUID().toString()
         val run = scenario(busy, key = key).text("runId")
         repeat(limits.writesPerMinute - 1) { scenario(busy, key = key) }
-        assertEquals("60", scenario(busy, 429, key = key).headers().firstValue("Retry-After").orElse(null))
+        assertEquals("60", scenario(busy, 429, key = key).retryAfter())
         assertActive(busy, run)
         scenario(calm)
-        clock.advance(59)
-        scenario(busy, 429, key = key)
-        clock.advance(1)
+        clock.advance(Duration.ofMillis(20_500))
+        assertEquals("40", scenario(busy, 429, key = key).retryAfter())
+        clock.advance(Duration.ofMillis(39_499))
+        assertEquals("1", scenario(busy, 429, key = key).retryAfter())
+        clock.advance(Duration.ofMillis(1))
         scenario(busy, key = key)
     }
 
@@ -286,7 +351,9 @@ class SessionBoundaryTest(
     fun runsOfASessionAreLimited() {
         val session = open()
         val last = (2..limits.runsPerSession).map { scenario(session).text("runId") }.last()
-        assertEquals("""{"code":"run_quota"}""", scenario(session, 429).body())
+        val rejected = scenario(session, 429)
+        assertEquals("""{"code":"run_quota"}""", rejected.body())
+        assertNull(rejected.retryAfter())
         clock.advance(60)
         scenario(session, 429)
         assertActive(session, last)
@@ -298,9 +365,12 @@ class SessionBoundaryTest(
         val session = open()
         repeat(limits.openingsPerMinute - 1) { open() }
         val token = opening()
-        assertEquals("""{"code":"session_quota"}""", post("sessions", 429, csrf = token).body())
+        clock.advance(15)
+        val rejected = post("sessions", 429, csrf = token)
+        assertEquals("""{"code":"session_quota"}""", rejected.body())
+        assertEquals("45", rejected.retryAfter())
         scenario(session)
-        clock.advance(60)
+        clock.advance(45)
         open(token)
     }
 
@@ -327,7 +397,6 @@ class SessionBoundaryTest(
             scenario(session, 422, body = body)
         }
         scenario(session, 415, type = "text/plain")
-        scenario(session, 413, body = """{"scenario":"${"x".repeat(limits.body.toBytes().toInt())}"}""")
         val chunked = BodyPublishers.ofInputStream { ByteArrayInputStream(EMPTY.toByteArray()) }
         val headers = mapOf("Cookie" to session.cookie, "X-CSRF-Token" to session.csrf, "Origin" to ORIGIN)
         send("POST", "scenarios", 413, chunked, headers)
@@ -337,12 +406,35 @@ class SessionBoundaryTest(
     }
 
     @Test
+    fun theBodyLimitIsExactAndBelongsToTheRoute() {
+        val session = open()
+        scenario(session, body = EMPTY.padEnd(16_384))
+        assertEquals("""{"code":"payload_too_large"}""", scenario(session, 413, body = EMPTY.padEnd(16_385)).body())
+
+        // Imports do not exist yet: 404 means that the size was accepted.
+        val request = PublicContract.operations.getValue("POST /api/v1/imports")
+        val most = PublicContract.at(request, "requestBody", "content", "application/x-ndjson", "schema", "x-max-bytes")
+        val headers = mapOf("Cookie" to session.cookie, "X-CSRF-Token" to session.csrf, "Origin" to ORIGIN)
+        for (size in listOf(16_385, most as Int)) {
+            send("POST", "imports", 404, BodyPublishers.ofByteArray(ByteArray(size)), headers)
+        }
+        // Only the declared size travels, because the answer does not wait for the body.
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 10_000
+            val lines = listOf("POST /api/v1/imports HTTP/1.1", "Host: 127.0.0.1", "Content-Length: ${most + 1}") +
+                headers.map { (name, value) -> "$name: $value" }
+            socket.getOutputStream().write(lines.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray())
+            assertEquals("HTTP/1.1 413", socket.getInputStream().bufferedReader().readLine().take(12))
+        }
+    }
+
+    @Test
     fun storageFailureIsReportedWithoutDetails() {
-        store.available = false
-        try {
-            assertEquals("""{"code":"storage_unavailable"}""", get("bootstrap", 503).body())
-        } finally {
-            store.available = true
+        val session = open()
+        withoutStorage {
+            assertEquals("""{"code":"storage_unavailable"}""", get("bootstrap", 503, session).body())
+            get("runs/${session.run}/evidence", 503, session)
+            scenario(session, 503)
         }
     }
 

@@ -48,7 +48,7 @@ class ApplicationTest {
                 AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC)
                 val unavailable = client.send(request, HttpResponse.BodyHandlers.ofString())
                 assertEquals(503, unavailable.statusCode())
-                assertEquals("", unavailable.body())
+                assertEquals("""{"code":"not_ready"}""", unavailable.body())
             } finally {
                 AvailabilityChangeEvent.publish(context, ReadinessState.ACCEPTING_TRAFFIC)
             }

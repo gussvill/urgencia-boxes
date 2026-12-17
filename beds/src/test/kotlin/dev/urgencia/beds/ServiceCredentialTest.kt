@@ -44,6 +44,7 @@ class ServiceCredentialTest(@Value("\${local.server.port}") private val port: In
     fun theCredentialOfThisServiceReachesRouting() {
         val response = get("/internal/unknown", own)
         assertEquals(404, response.statusCode())
+        assertEquals("""{"code":"not_found"}""", response.body())
     }
 
     companion object {

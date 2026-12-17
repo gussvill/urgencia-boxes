@@ -5,7 +5,8 @@ Sessions, runs and credentials are disposable. Assertions on tokens never print 
 
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection
+from email import message_from_string
+from http.client import HTTPConnection, HTTPMessage
 from http.cookies import SimpleCookie
 import json
 import os
@@ -26,6 +27,8 @@ EMPTY = b'{"scenario":"empty"}'
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}")
 INTERNALS = (b"jdbc", b"postgres", b"sql", b"exception", b"java", b"kotlin", b"spring", b"tomcat", b"/run/secrets")
 WRITES_PER_MINUTE = 60
+MOST_OPENINGS_PER_CLIENT = 30  # Half of the 60 per minute that all clients share.
+IMPORT_BYTES = 2 * 1024 * 1024
 
 Reply = namedtuple("Reply", "status body headers")
 Session = namedtuple("Session", "cookie csrf run")
@@ -47,8 +50,30 @@ class SecurityTest(unittest.TestCase):
         stack.up()
         stack.check_keys()
 
+    def published(self, method, path, headers, body):
+        client = HTTPConnection("127.0.0.1", 8080, timeout=10)
+        try:
+            client.request(method, path, body=body, headers=headers)
+            response = client.getresponse()
+            return response.status, response.read(65536), response.headers
+        finally:
+            client.close()
+
+    def inside(self, source, method, path, headers, body):
+        # The container is another client address. From web the request goes straight to the service.
+        target = "app" if source == "web" else "web"
+        lines = {"Host": "127.0.0.1:8080", **headers}
+        data = ["--data-binary", body.decode()] if body else []
+        output = self.stack.command(
+            "docker", "compose", "exec", "-T", source, "curl", "-sS", "-i", "--max-time", "20", "-X", method,
+            "--header", "@-", *data, f"http://{target}:8080{path}",
+            data="".join(f"{name}: {value}\n" for name, value in lines.items())).stdout
+        head, _, text = output.partition("\n\n")
+        status, _, fields = head.partition("\n")
+        return int(status.split()[1]), text.encode(), message_from_string(fields, HTTPMessage)
+
     def call(self, method, path, expected, *, cookie=None, csrf=None, origin=ORIGIN, body=None, key=None,
-             content=JSON, extra=None):
+             content=JSON, extra=None, source=None):
         headers = {"Accept": JSON, **(extra or {})}
         if method == "POST":
             headers.update({name: value for name, value in (
@@ -56,15 +81,11 @@ class SecurityTest(unittest.TestCase):
             ) if value is not None})
         if cookie:
             headers["Cookie"] = "URGENCY_SESSION=" + cookie
-        client = HTTPConnection("127.0.0.1", 8080, timeout=10)
-        try:
-            client.request(method, "/api/v1/" + path, body=body, headers=headers)
-            response = client.getresponse()
-            raw, status, metadata = response.read(65536), response.status, response.headers
-        finally:
-            client.close()
+        address = path if path.startswith("/") else "/api/v1/" + path
+        status, raw, metadata = (self.inside(source, method, address, headers, body) if source
+                                 else self.published(method, address, headers, body))
         allowed = expected if isinstance(expected, tuple) else (expected,)
-        self.assertIn(status, allowed, f"{method} /api/v1/{path.split('/')[0]}")
+        self.assertIn(status, allowed, f"{method} {path.split('/')[0]}")
         self.assertEqual(metadata.get_content_type(), JSON)
         self.assertIn("no-store", metadata.get("Cache-Control", ""))
         self.assertIsNone(metadata.get("Access-Control-Allow-Origin"))
@@ -96,9 +117,13 @@ class SecurityTest(unittest.TestCase):
         self.assertGreaterEqual(len(item.value), 43, "At least 256 random bits")
         return Session(item.value, reply.body["csrfToken"], reply.body["runId"])
 
+    def post_session(self, token, expected=201, *, cookie=None, source="web"):
+        # By default without the proxy, which limits the sessions that one address can open.
+        return self.call("POST", "sessions", expected, cookie=cookie, csrf=token, body=b"{}", source=source)
+
     def open(self, cookie=None):
         token = self.bootstrap(cookie)["csrfToken"]
-        session = self.accept(self.call("POST", "sessions", 201, cookie=cookie, csrf=token, body=b"{}"))
+        session = self.accept(self.post_session(token, cookie=cookie))
         self.assertFalse(session.csrf == token, "The token must rotate with the session")
         return session
 
@@ -176,11 +201,53 @@ class SecurityTest(unittest.TestCase):
         with ThreadPoolExecutor(len(actions)) as pool:
             return [task.result() for task in [pool.submit(release, action) for action in actions]]
 
-    def test_opening_token_is_consumed_once_under_concurrency(self):
-        token = self.bootstrap()["csrfToken"]
-        replies = self.together(*[lambda: self.call("POST", "sessions", (201, 403), csrf=token, body=b"{}")] * 4)
-        self.assertEqual(sorted(reply.status for reply in replies), [201, 403, 403, 403])
-        self.assert_current(self.accept(next(reply for reply in replies if reply.status == 201)))
+    def test_openings_wait_at_the_gate_and_use_their_token_once(self):
+        # A transaction holds the gate until every request waits for it, so all of them compete for certain.
+        session, token = self.open(), self.bootstrap()["csrfToken"]
+        waiting = "(SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock')"
+        holder = f"""BEGIN;
+            UPDATE opening_gate SET window_started_at = now(), window_used = 0;
+            DO $$ BEGIN
+                FOR attempt IN 1..150 LOOP
+                    PERFORM pg_stat_clear_snapshot();
+                    EXIT WHEN {waiting} = 5;
+                    PERFORM pg_sleep(0.1);
+                END LOOP;
+            END $$;
+            SELECT 'waiting', {waiting};
+            SELECT 'session', 'free' FROM web_session WHERE digest =
+                (SELECT session_digest FROM run WHERE run_id = '{session.run}') FOR UPDATE SKIP LOCKED;
+            COMMIT;"""
+        sleeping = "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep';"
+        with ThreadPoolExecutor(6) as pool:
+            held = pool.submit(self.stack.sql, "urgency", holder)
+            while self.stack.sql("urgency", sleeping) == ["0"]:
+                self.assertFalse(held.done(), "The gate was never held")
+            same = [pool.submit(self.post_session, token, (201, 403)) for _ in range(4)]
+            rotated = pool.submit(self.post_session, session.csrf, (201, 403), cookie=session.cookie)
+            state = held.result()
+            same, rotated = sorted(reply.result().status for reply in same), rotated.result().status
+        with self.subTest("Every opening waits at the gate, before it locks any session"):
+            self.assertEqual(state, ["waiting|5", "session|free"])
+        with self.subTest("One token opens one session"):
+            self.assertEqual((same, rotated), ([201, 403, 403, 403], 201))
+        with self.subTest("No opening is lost from the shared budget"):
+            self.assertEqual(self.stack.sql("urgency", "SELECT window_used FROM opening_gate;"), ["2"])
+
+    def test_one_client_cannot_use_the_whole_opening_budget(self):
+        accepted, rejected = 0, None
+        while rejected is None:
+            reply = self.post_session(self.bootstrap()["csrfToken"], (201, 429), source=None)
+            if reply.status == 429:
+                rejected = reply
+            else:
+                self.accept(reply)
+                accepted += 1
+                self.assertLessEqual(accepted, MOST_OPENINGS_PER_CLIENT, "One address can spend the shared budget")
+        self.assertEqual((rejected.body, rejected.headers.get("Retry-After")), ({"code": "session_quota"}, "3"))
+        # Another address still opens its session through the same proxy.
+        token = self.call("GET", "bootstrap", 200, source="app").body["csrfToken"]
+        self.accept(self.post_session(token, source="app"))
 
     def test_concurrent_scenarios_are_serialized_by_session(self):
         session, key = self.open(), secrets.token_hex(16)
@@ -223,7 +290,7 @@ class SecurityTest(unittest.TestCase):
         for _ in range(WRITES_PER_MINUTE - 1):
             self.start(busy, key=key)
         reply = self.start(busy, 429, key=key)
-        self.assertEqual(reply.headers.get("Retry-After"), "60")
+        self.assertIn(int(reply.headers.get("Retry-After")), range(1, 61))
         self.assert_current(busy, created)
         self.start(calm)
 
@@ -231,12 +298,16 @@ class SecurityTest(unittest.TestCase):
         session = self.open()
         created = self.start(session).body["runId"]
         token = self.bootstrap()["csrfToken"]
-        self.stack.command("docker", "compose", "up", "-d", "--no-deps", "--force-recreate",
-                           "--wait", "--wait-timeout", "120", "app", timeout=150)
+        self.stack.command("docker", "compose", "stop", "app", timeout=60)
+        try:
+            self.assertEqual(self.call("GET", "bootstrap", (502, 504)).body, {"code": "service_unavailable"})
+        finally:
+            self.stack.command("docker", "compose", "up", "-d", "--no-deps", "--force-recreate",
+                               "--wait", "--wait-timeout", "120", "app", timeout=150)
         self.wait_for_proxy()
         self.assert_current(session, created)
         self.evidence(session, session.run, 200)
-        self.accept(self.call("POST", "sessions", 201, csrf=token, body=b"{}"))
+        self.accept(self.post_session(token))
 
     def wait_for_proxy(self):
         # The proxy caches the address of the replaced container for a few seconds.
@@ -260,6 +331,7 @@ class SecurityTest(unittest.TestCase):
         for source, target, url, scope, accepted in (
             ("assignments", "app", "http://app:8080/internal/v1/operations/unknown/eligibility?runId=unknown", "", 404),
             ("app", "assignments", "http://assignments:8082/internal/v1/assignments/unknown?runId=unknown", "", 404),
+            ("assignments", "beds", "http://beds:8081/internal/v1/reservations/unknown?runId=unknown", "", 404),
             ("assignments", "beds", "http://beds:8081/estado", f"X-Run-Id: {startup.RUN}\n", 200),
         ):
             lines = {name: f"X-Service-Token: {self.stack.keys[name + '-token']}\n" for name in services}
@@ -267,11 +339,10 @@ class SecurityTest(unittest.TestCase):
                         *(lines[name] for name in services if name != target)]
             for credential in rejected:
                 body = self.stack.http(source, url, 403, headers=scope + credential)
-                if target != "beds":
+                if accepted == 404:
                     self.assertEqual(json.loads(body), {"code": "forbidden"})
             body = json.loads(self.stack.http(source, url, accepted, headers=scope + lines[target]))
-            if accepted == 404:
-                self.assertEqual(body, {"code": "not_found"})
+            self.assertEqual(body, {"code": "not_found"} if accepted == 404 else [])
 
         # Unlisted private routes are closed too, and the proxy publishes none of them.
         for source, url in (("assignments", "http://beds:8081/internal/v1/reservations/unknown?runId=unknown"),
@@ -297,9 +368,44 @@ class SecurityTest(unittest.TestCase):
             self.assertNotIn(marker, json.dumps(reply.body))
         self.assert_current(session)
 
+    def test_proxy_errors_of_the_api_have_a_code(self):
+        oversized = {"body": b"x" * (IMPORT_BYTES + 1), "content": "application/x-ndjson"}
+        for method, path, status, code, options in (
+            ("GET", "unknown", 404, "not_found", {}),
+            ("DELETE", "health", 404, "not_found", {}),
+            ("GET", "/api/unknown", 404, "not_found", {}),
+            ("GET", "bootstrap", 421, "misdirected_request", {"extra": {"Host": "rebind.example:8080"}}),
+            ("POST", "imports", 413, "payload_too_large", oversized),
+        ):
+            with self.subTest(method=method, path=path, status=status):
+                self.assertEqual(self.call(method, path, status, **options).body, {"code": code})
+        # A body of exactly the import limit crosses the proxy and the service: only the session is missing.
+        most = self.call("POST", "imports", 401, body=b"x" * IMPORT_BYTES, content="application/x-ndjson")
+        self.assertEqual(most.body, {"code": "session_required"})
+
+    def test_requests_rejected_before_any_route_have_no_code(self):
+        health = "/api/v1/health"
+        for method, path, status, host in (("GET", health, 400, None), ("TRACE", health, 405, "127.0.0.1:8080"),
+                                           ("GET", health + "?" + "x" * 9000, 414, "127.0.0.1:8080"),
+                                           ("GET", health + "?x=|", 400, "127.0.0.1:8080")):
+            client = HTTPConnection("127.0.0.1", 8080, timeout=10)
+            try:
+                client.putrequest(method, path, skip_host=True)
+                if host:
+                    client.putheader("Host", host)
+                client.endheaders()
+                response = client.getresponse()
+                raw = response.read(65536).lower()
+            finally:
+                client.close()
+            with self.subTest(method=method, status=status, host=host):
+                self.assertEqual(response.status, status)
+                self.assertNotIn(b'"code"', raw)
+                self.assertFalse([word for word in INTERNALS if word in raw], "Internal detail in an error")
+
     def test_logs_and_database_hold_no_session_material(self):
         opening = self.bootstrap()["csrfToken"]
-        session = self.accept(self.call("POST", "sessions", 201, csrf=opening, body=b"{}"))
+        session = self.accept(self.post_session(opening))
         self.start(session)
         self.start(session, 403, csrf=None)
         self.start(session, 400, body=b'{"scenario":')
