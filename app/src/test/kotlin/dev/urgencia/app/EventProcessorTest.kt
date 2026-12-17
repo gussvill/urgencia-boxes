@@ -51,10 +51,10 @@ class EventProcessorTest : EventScenariosTest() {
             states[state.runId] = state
         }
 
-        override fun action(runId: String, key: String): StoredReply? = actions[runId to key]
+        override fun action(session: String, key: String): StoredReply? = actions[session to key]
 
-        override fun record(runId: String, key: String, action: StoredReply) {
-            actions[runId to key] = action
+        override fun record(session: String, key: String, run: RunRef, revision: Int, reply: StoredReply) {
+            actions[session to key] = reply
         }
 
         override fun original(runId: String, eventId: String): StoredEvent? =

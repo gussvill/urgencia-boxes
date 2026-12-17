@@ -29,9 +29,15 @@ interface EventStore {
 
     fun save(state: RunState)
 
-    fun action(runId: String, key: String): StoredReply?
+    /**
+     * What the session recorded first under [key], in whichever of its runs. The key is shared by every action of the
+     * session, so one that started a scenario has no reply here: it is answered with status 0, which no request
+     * matches.
+     */
+    fun action(session: String, key: String): StoredReply?
 
-    fun record(runId: String, key: String, action: StoredReply)
+    /** Records [reply] under the key of the session, with the run it was applied to and that run's revision after it. */
+    fun record(session: String, key: String, run: RunRef, revision: Int, reply: StoredReply)
 
     /** The first event received under this identifier, whatever became of it. */
     fun original(runId: String, eventId: String): StoredEvent?

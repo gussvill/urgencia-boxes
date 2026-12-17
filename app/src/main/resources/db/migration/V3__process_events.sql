@@ -46,12 +46,13 @@ CREATE UNIQUE INDEX received_event_step ON received_event (run_id, visit_id, to_
 CREATE UNIQUE INDEX received_event_holder ON received_event (run_id, box) WHERE holder AND released_by IS NULL;
 CREATE INDEX received_event_patient ON received_event (run_id, patient_id, receipt DESC) WHERE outcome = 'accepted';
 
--- The reply to each HTTP action, so a retry returns it again.
-CREATE TABLE event_action (
-    run_id text NOT NULL REFERENCES run_state ON DELETE CASCADE,
-    action_key text NOT NULL CHECK (char_length(action_key) BETWEEN 1 AND 256),
-    request_digest text NOT NULL CHECK (char_length(request_digest) = 64),
+-- The reply to each events request, so a retry returns it again. The key itself is the action that the session
+-- records in session_action, shared with the other actions of the session, and the reply goes with it.
+CREATE TABLE event_reply (
+    session_digest text NOT NULL,
+    action_key text NOT NULL,
     status smallint NOT NULL,
     body text NOT NULL,
-    PRIMARY KEY (run_id, action_key)
+    PRIMARY KEY (session_digest, action_key),
+    FOREIGN KEY (session_digest, action_key) REFERENCES session_action ON DELETE CASCADE
 );

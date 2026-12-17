@@ -33,13 +33,15 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
     /** Applies [event] to the active run of [session]. Without a session there is no run, so nothing is applied. */
     fun record(session: String, key: String, event: IncomingEvent): Reply = store.transaction {
         val now = now()
-        val active = (if (store.lockSession(session)) store.activeRun(session) else null)
-            ?: return@transaction failure(401, "session_required")
-        val run = store.lock(active.runId, now)
+        if (!store.lockSession(session)) return@transaction failure(401, "session_required")
         val digest = digest(event)
-        val earlier = store.action(run.runId, key)
+        // The key is looked up before the run is: a retry is answered from the record whichever run is active now.
+        val earlier = store.action(session, key)
         when {
-            earlier == null -> receive(run, key, digest, event, now)
+            earlier == null -> {
+                val active = store.activeRun(session) ?: return@transaction failure(401, "session_required")
+                receive(session, active, store.lock(active.runId, now), key, digest, event, now)
+            }
             earlier.digest == digest -> Reply(earlier.status, earlier.body)
             else -> failure(409, "idempotency_conflict")
         }
@@ -62,7 +64,15 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         HistoryView.cut(store.events(runId, state.receipts), cutoff)
     }
 
-    private fun receive(run: RunState, key: String, digest: String, event: IncomingEvent, now: Instant): Reply {
+    private fun receive(
+        session: String,
+        active: RunRef,
+        run: RunState,
+        key: String,
+        digest: String,
+        event: IncomingEvent,
+        now: Instant,
+    ): Reply {
         val runId = run.runId
         val original = store.original(runId, event.eventId)
         val verdict = when {
@@ -76,7 +86,7 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         if (admitted != null) {
             limit(run, event.at)?.let { code ->
                 val refusal = failure(422, code)
-                store.record(runId, key, StoredReply(digest, refusal.status, refusal.body))
+                store.record(session, key, active, run.revision, StoredReply(digest, refusal.status, refusal.body))
                 return refusal
             }
         }
@@ -104,7 +114,7 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         val clockAfter = if (admitted != null) maxOf(run.clock, event.at) else run.clock
         store.save(RunState(runId, run.revision + 1, clockAfter, now, receipt, sequence ?: run.sequence))
         val reply = Reply(200, json.writeValueAsString(linkedMapOf("outcome" to outcome.wire, "reason" to reason)))
-        store.record(runId, key, StoredReply(digest, reply.status, reply.body))
+        store.record(session, key, active, run.revision + 1, StoredReply(digest, reply.status, reply.body))
         return reply
     }
 

@@ -248,7 +248,7 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         assertEquals(0, empty["revision"])
         assertEquals(0L, countIn("run_state"))
         assertEquals(0L, countIn("received_event"))
-        assertEquals(0L, countIn("event_action"))
+        assertEquals(0L, countOf("session_action", "session_digest", session))
         send(arrival("EV-1", "PAC-1", "10:00"))
         assertEquals(1, history()["revision"])
         assertEquals(1L, countIn("run_state"))
@@ -260,9 +260,9 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         val failing = object : EventStore by real {
             var failures = 1
 
-            override fun record(runId: String, key: String, action: StoredReply) {
+            override fun record(session: String, key: String, run: RunRef, revision: Int, reply: StoredReply) {
                 if (failures-- > 0) throw IllegalStateException("simulated failure")
-                real.record(runId, key, action)
+                real.record(session, key, run, revision, reply)
             }
         }
         val broken = EventProcessor(failing, clock)
@@ -272,13 +272,14 @@ class PostgresEventProcessorTest : EventScenariosTest() {
 
         assertEquals(0L, countIn("run_state"))
         assertEquals(0L, countIn("received_event"))
-        assertEquals(0L, countIn("event_action"))
+        assertEquals(0L, countOf("session_action", "session_digest", session))
+        assertEquals(0L, countOf("event_reply", "session_digest", session))
         assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
         assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
         val history = history()
         assertEquals(1, history["revision"])
         assertEquals(1, rows(history, "transitions").size)
-        assertEquals(1L, countIn("event_action"))
+        assertEquals(1L, countOf("event_reply", "session_digest", session))
     }
 
     private fun race(workers: Int, work: (Int) -> Reply): List<Reply> {

@@ -66,15 +66,24 @@ class JdbcEventStore(
         state.revision, state.clock, state.confirmedAt, state.receipts, state.sequence, state.runId,
     )
 
-    override fun action(runId: String, key: String): StoredReply? =
-        sql("SELECT request_digest, status, body FROM event_action WHERE run_id = ? AND action_key = ?", runId, key)
-            .query(RowMapper { row, _ -> StoredReply(row.getString(1), row.getInt(2), row.getString(3)) })
+    // The reply is a join away because other actions of the session, which have none, share the key.
+    override fun action(session: String, key: String): StoredReply? =
+        sql(
+            """SELECT a.request_digest, r.status, r.body
+               FROM session_action a LEFT JOIN event_reply r
+                 ON r.session_digest = a.session_digest AND r.action_key = a.action_key
+               WHERE a.session_digest = ? AND a.action_key = ?""",
+            session, key,
+        ).query(RowMapper { row, _ -> StoredReply(row.getString(1), row.getInt(2), row.getString(3).orEmpty()) })
             .optional().getOrNull()
 
-    override fun record(runId: String, key: String, action: StoredReply) = change(
-        "INSERT INTO event_action (run_id, action_key, request_digest, status, body) VALUES (?, ?, ?, ?, ?)",
-        runId, key, action.digest, action.status, action.body,
-    )
+    override fun record(session: String, key: String, run: RunRef, revision: Int, reply: StoredReply) {
+        change(
+            "INSERT INTO session_action (session_digest, action_key, request_digest, run_ordinal, revision) VALUES (?, ?, ?, ?, ?)",
+            session, key, reply.digest, run.ordinal, revision,
+        )
+        change("INSERT INTO event_reply (session_digest, action_key, status, body) VALUES (?, ?, ?, ?)", session, key, reply.status, reply.body)
+    }
 
     override fun original(runId: String, eventId: String): StoredEvent? =
         sql("SELECT * FROM received_event WHERE run_id = ? AND event_id = ? AND original", runId, eventId)

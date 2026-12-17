@@ -46,7 +46,13 @@ Por ejemplo, tras una llegada a las 11:00, un alta rechazada fechada a las 13:30
 | 422 | `clock_advance_exceeded`, `clock_horizon_exceeded` | Límites del reloj |
 | 503 | `storage_unavailable` | La base de datos no responde; no se publica su detalle |
 
-Con éxito responde 200 y `{"outcome": "accepted" | "duplicate" | "rejected", "reason": ...}`. Reenviar la misma clave con el mismo contenido, también después de un reinicio, devuelve la primera respuesta y no cambia nada. Los errores 400, 413 y 415, el 422 `invalid_event` y el 503 no consumen la clave. Los 422 del reloj sí la consumen, como se explica en el reloj virtual.
+Con éxito responde 200 y `{"outcome": "accepted" | "duplicate" | "rejected", "reason": ...}`. Reenviar la misma clave con el mismo contenido, también después de un reinicio, devuelve la primera respuesta y no cambia nada.
+
+La clave pertenece a la sesión, no al turno que estaba activo cuando se usó por primera vez, y es la misma para todas las acciones de la sesión (eventos y escenarios), como pide el contrato: «comparar método, ruta y contenido por sesión». Por eso:
+
+- Reenviar un evento después de que la sesión empezó otro turno devuelve la respuesta guardada y no aplica nada al turno activo.
+- La misma clave con otro evento responde 409, y también si antes se usó para iniciar un escenario; y una clave usada por un evento responde 409 si se reutiliza para iniciar un escenario.
+- Otra sesión puede usar la misma clave sin que nada se comparta. Los errores 400, 413 y 415, el 422 `invalid_event` y el 503 no consumen la clave. Los 422 del reloj sí la consumen, como se explica en el reloj virtual.
 
 `GET /api/v1/history` devuelve el historial coherente del turno: revisión, hora del servidor, reloj simulado, elementos (`rejected`, `duplicate`, `box_overlap`), transiciones (secuencia creciente, visita, instante con zona, estados, motivo y correlación por evento) y métricas. Una lectura nunca escribe: el historial de un turno que aún no recibió eventos se responde en su origen, con revisión 0, y no crea ninguna fila.
 
@@ -56,7 +62,7 @@ El turno nunca sale de la petición: es el turno activo de la sesión que el gua
 
 ## Almacenamiento
 
-La migración `V3__process_events.sql` crea `run_state` (revisión, reloj y contadores), `received_event` (una fila por evento recibido, en orden de recepción; una fila aceptada es también la transición) y `event_action` (la respuesta de cada clave). Cada petición se aplica en una sola transacción que bloquea la fila del turno, así que los escritores de un turno se serializan. Los índices únicos parciales impiden que la base acepte un segundo original por `event_id`, una segunda entrada de una visita a un estado y un segundo titular por box.
+La migración `V3__process_events.sql` crea `run_state` (reloj y contadores), `received_event` (una fila por evento recibido, en orden de recepción; una fila aceptada es también la transición) y `event_reply` (la respuesta de cada clave). La clave misma es una fila de `session_action`, la tabla de acciones de la sesión que ya usan los escenarios, y `event_reply` cuelga de ella. Cada petición se aplica en una sola transacción que bloquea la fila del turno, así que los escritores de un turno se serializan. Los índices únicos parciales impiden que la base acepte un segundo original por `event_id`, una segunda entrada de una visita a un estado y un segundo titular por box.
 
 ## Pruebas con PostgreSQL
 
