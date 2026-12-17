@@ -1,7 +1,7 @@
--- Events of a run in reception order. Every business key is scoped by run_id.
+-- Events of a run in reception order. Every business key is scoped by run_id. The revision of the run is the one in
+-- the run table, which the bootstrap and the evidence report too, so there is a single source for it.
 CREATE TABLE run_state (
     run_id text PRIMARY KEY CHECK (run_id ~ '^[A-Za-z0-9_-]{1,128}$'),
-    revision integer NOT NULL CHECK (revision >= 0),
     clock timestamptz NOT NULL,
     confirmed_at timestamptz NOT NULL,
     receipts bigint NOT NULL CHECK (receipts >= 0),

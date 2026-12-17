@@ -49,22 +49,26 @@ class JdbcEventStore(
 
     override fun lock(runId: String, now: Instant): RunState {
         change(
-            "INSERT INTO run_state (run_id, revision, clock, confirmed_at, receipts, sequence) VALUES (?, 0, ?, ?, 0, 0) " +
-                "ON CONFLICT DO NOTHING",
+            "INSERT INTO run_state (run_id, clock, confirmed_at, receipts, sequence) VALUES (?, ?, ?, 0, 0) ON CONFLICT DO NOTHING",
             runId, RunClock.ORIGIN, now,
         )
-        return select(runId, " FOR UPDATE").single()
+        return select(runId, " FOR UPDATE OF s").single()
     }
 
+    // The revision is the one of the run, which the session layer reports too. Only the state of the run is locked.
     private fun select(runId: String, lock: String) = sql(
-        "SELECT run_id, revision, clock, confirmed_at, receipts, sequence FROM run_state WHERE run_id = ?$lock",
+        """SELECT s.run_id, r.revision, s.clock, s.confirmed_at, s.receipts, s.sequence
+           FROM run_state s JOIN run r ON r.run_id = s.run_id WHERE s.run_id = ?$lock""",
         runId,
     ).query(runRow)
 
-    override fun save(state: RunState) = change(
-        "UPDATE run_state SET revision = ?, clock = ?, confirmed_at = ?, receipts = ?, sequence = ? WHERE run_id = ?",
-        state.revision, state.clock, state.confirmedAt, state.receipts, state.sequence, state.runId,
-    )
+    override fun save(state: RunState) {
+        change("UPDATE run SET revision = ? WHERE run_id = ?", state.revision, state.runId)
+        change(
+            "UPDATE run_state SET clock = ?, confirmed_at = ?, receipts = ?, sequence = ? WHERE run_id = ?",
+            state.clock, state.confirmedAt, state.receipts, state.sequence, state.runId,
+        )
+    }
 
     // The reply is a join away because other actions of the session, which have none, share the key.
     override fun action(session: String, key: String): StoredReply? =

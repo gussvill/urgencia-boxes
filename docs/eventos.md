@@ -62,7 +62,7 @@ El turno nunca sale de la petición: es el turno activo de la sesión que el gua
 
 ## Almacenamiento
 
-La migración `V3__process_events.sql` crea `run_state` (reloj y contadores), `received_event` (una fila por evento recibido, en orden de recepción; una fila aceptada es también la transición) y `event_reply` (la respuesta de cada clave). La clave misma es una fila de `session_action`, la tabla de acciones de la sesión que ya usan los escenarios, y `event_reply` cuelga de ella. Cada petición se aplica en una sola transacción que bloquea la fila del turno, así que los escritores de un turno se serializan. Los índices únicos parciales impiden que la base acepte un segundo original por `event_id`, una segunda entrada de una visita a un estado y un segundo titular por box.
+La migración `V3__process_events.sql` crea `run_state` (reloj y contadores; la revisión del turno no se duplica: es la columna `revision` de `run`, la misma que devuelven `bootstrap` y la evidencia y que mueve cada evento recibido), `received_event` (una fila por evento recibido, en orden de recepción; una fila aceptada es también la transición) y `event_reply` (la respuesta de cada clave). La clave misma es una fila de `session_action`, la tabla de acciones de la sesión que ya usan los escenarios, y `event_reply` cuelga de ella. Cada petición se aplica en una sola transacción que bloquea la fila del turno, así que los escritores de un turno se serializan. Los índices únicos parciales impiden que la base acepte un segundo original por `event_id`, una segunda entrada de una visita a un estado y un segundo titular por box.
 
 ## Pruebas con PostgreSQL
 
