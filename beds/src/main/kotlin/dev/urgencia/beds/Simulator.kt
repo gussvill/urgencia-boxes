@@ -1,5 +1,9 @@
 package dev.urgencia.beds
 
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
 /** Waits are requested through this seam so that tests never sleep for real. */
 fun interface Pause {
     fun sleep(millis: Long)
@@ -40,7 +44,14 @@ sealed interface Assignment {
     data class Conflict(val reason: String) : Assignment
 }
 
-enum class Release { RELEASED, UNKNOWN_KEY, NOT_HOLDER }
+/** The patient and visit a key was first seen with. The key keeps them until a reservation holds it. */
+data class Binding(val patient: String, val visit: String?)
+
+/** What a release did. A downed turn changes nothing and answers [UNAVAILABLE]. */
+enum class Release { RELEASED, UNKNOWN_KEY, NOT_HOLDER, UNAVAILABLE }
+
+/** The state of a turn cannot be read, written or understood. It is an outage of the store, never a client error. */
+class StoreUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 /** Deterministic draws: the failure position of each block of five calls and the wait of each call. */
 internal object Draws {
@@ -66,26 +77,44 @@ internal object Draws {
 }
 
 /**
- * Everything a turn owns: its mode, how many draws it consumed, the attempts per key and the holdings.
- * It is stored as text, one record per line, so that any store can keep it.
+ * Everything a turn owns: its mode, how many draws it consumed, the attempts per key, the keys that are bound to an
+ * identity but hold no box yet, and the holdings. It is stored as text, one record per line, so that any store can
+ * keep it. Keys, patients and visits are percent-encoded, so any text a request may carry survives the round trip.
  */
 class RunState(var mode: SimulationMode, var draws: Long = 0) {
     val attempts = LinkedHashMap<String, Int>()
+    val bindings = LinkedHashMap<String, Binding>()
     val holdings = LinkedHashMap<String, Holding>()
 
     fun format(): String = buildString {
         append("v1\n")
         append("mode ").append(mode.wire).append('\n')
         append("draws ").append(draws).append('\n')
-        attempts.forEach { (key, count) -> append("attempt ").append(key).append(' ').append(count).append('\n') }
+        attempts.forEach { (key, count) -> append("attempt ").append(encode(key)).append(' ').append(count).append('\n') }
+        bindings.forEach { (key, bound) ->
+            append("bind ").append(encode(key)).append(' ').append(encode(bound.patient)).append(' ')
+                .append(bound.visit?.let { encode(it) } ?: ABSENT).append('\n')
+        }
         holdings.forEach { (key, held) ->
-            append("hold ").append(key).append(' ').append(held.patient).append(' ').append(held.visit ?: ABSENT)
-                .append(' ').append(held.box).append(' ').append(if (held.released) '1' else '0').append('\n')
+            append("hold ").append(encode(key)).append(' ').append(encode(held.patient)).append(' ')
+                .append(held.visit?.let { encode(it) } ?: ABSENT).append(' ').append(held.box).append(' ')
+                .append(if (held.released) '1' else '0').append('\n')
         }
     }
 
     companion object {
+        /** Never produced by [encode], which turns a tilde into `%7E`. */
         private const val ABSENT = "~"
+
+        private fun encode(text: String): String = URLEncoder.encode(text, StandardCharsets.UTF_8)
+
+        private fun decode(text: String): String = try {
+            URLDecoder.decode(text, StandardCharsets.UTF_8)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("Invalid encoded text in the stored state", e)
+        }
+
+        private fun decodeVisit(text: String): String? = if (text == ABSENT) null else decode(text)
 
         fun parse(text: String): RunState {
             val lines = text.split('\n').filter { it.isNotEmpty() }
@@ -93,6 +122,7 @@ class RunState(var mode: SimulationMode, var draws: Long = 0) {
             var mode: SimulationMode? = null
             var draws: Long? = null
             val attempts = LinkedHashMap<String, Int>()
+            val bindings = LinkedHashMap<String, Binding>()
             val holdings = LinkedHashMap<String, Holding>()
             for (line in lines.drop(1)) {
                 val fields = line.split(' ')
@@ -106,19 +136,30 @@ class RunState(var mode: SimulationMode, var draws: Long = 0) {
                         draws = checkNotNull(fields[1].toLongOrNull()?.takeIf { it >= 0 }) { "Invalid draws" }
                     }
                     "attempt" -> {
-                        check(fields.size == 3 && fields[1] !in attempts) { "Invalid attempt record" }
-                        attempts[fields[1]] = checkNotNull(fields[2].toIntOrNull()?.takeIf { it > 0 }) { "Invalid attempts" }
+                        check(fields.size == 3) { "Invalid attempt record" }
+                        val key = decode(fields[1])
+                        check(key !in attempts) { "Repeated attempt record" }
+                        attempts[key] = checkNotNull(fields[2].toIntOrNull()?.takeIf { it > 0 }) { "Invalid attempts" }
+                    }
+                    "bind" -> {
+                        check(fields.size == 4) { "Invalid binding record" }
+                        val key = decode(fields[1])
+                        check(key !in bindings && key !in holdings) { "Repeated key" }
+                        bindings[key] = Binding(decode(fields[2]), decodeVisit(fields[3]))
                     }
                     "hold" -> {
-                        check(fields.size == 6 && fields[1] !in holdings) { "Invalid holding record" }
+                        check(fields.size == 6) { "Invalid holding record" }
+                        val key = decode(fields[1])
+                        check(key !in bindings && key !in holdings) { "Repeated key" }
                         check(fields[5] == "0" || fields[5] == "1") { "Invalid holding flag" }
-                        holdings[fields[1]] = Holding(fields[2], fields[3].takeIf { it != ABSENT }, fields[4], fields[5] == "1")
+                        holdings[key] = Holding(decode(fields[2]), decodeVisit(fields[3]), fields[4], fields[5] == "1")
                     }
                     else -> error("Unknown record")
                 }
             }
             val state = RunState(checkNotNull(mode) { "Missing mode" }, checkNotNull(draws) { "Missing draws" })
             state.attempts.putAll(attempts)
+            state.bindings.putAll(bindings)
             state.holdings.putAll(holdings)
             return state
         }
@@ -181,14 +222,17 @@ class BedSimulator(
     }
 
     /**
-     * Frees the box of [key] only for its holder: the visit and the box must be the ones bound to the key. A key
-     * that was already released answers again without touching whoever holds the box now.
+     * Frees the box of [key] only for its holder: the box must be the one of the key and, when the reservation was
+     * made with a visit, so must the visit. A reservation made without one (the public route has no visit) is
+     * released by its key and box, and the caller that names the visit is the one that checked it. A key that was
+     * already released answers again without touching whoever holds the box now. A downed turn changes nothing.
      */
     fun release(run: String, key: String, visit: String, box: String): Release = update(run) { state ->
         val held = state.holdings[key]
         when {
+            state.mode == SimulationMode.OFFLINE -> Release.UNAVAILABLE
             held == null -> Release.UNKNOWN_KEY
-            held.visit == null || held.visit != visit || held.box != box -> Release.NOT_HOLDER
+            held.box != box || (held.visit != null && held.visit != visit) -> Release.NOT_HOLDER
             else -> {
                 state.holdings[key] = held.copy(released = true)
                 Release.RELEASED
@@ -197,9 +241,13 @@ class BedSimulator(
     }
 
     private fun admit(state: RunState, run: String, patient: String, key: String, visit: String?): Admission {
+        // A downed turn answers before it looks at the key, so it discloses nothing about it.
+        if (state.mode == SimulationMode.OFFLINE) return Admission.Done(Assignment.Unavailable)
         conflict(state, patient, key, visit)?.let { return Admission.Done(Assignment.Conflict(it)) }
+        // From its first admitted call a key belongs to one identity, whatever the call ends with.
+        if (key !in state.holdings) state.bindings.putIfAbsent(key, Binding(patient, visit))
         return when (state.mode) {
-            SimulationMode.OFFLINE -> Admission.Done(Assignment.Unavailable)
+            SimulationMode.OFFLINE -> Admission.Done(Assignment.Unavailable) // already answered above
             SimulationMode.SUCCESS, SimulationMode.LOST_REPLY, SimulationMode.NO_CAPACITY ->
                 Admission.Proceed(state.mode, null, false)
             SimulationMode.FAIL_TWICE -> {
@@ -222,19 +270,19 @@ class BedSimulator(
         val box = if (mode == SimulationMode.NO_CAPACITY) null else freeBox(state)
         if (box == null) return Commit(Assignment.NoCapacity, false)
         state.holdings[key] = Holding(patient, visit, box, false)
+        state.bindings.remove(key)
         return Commit(Assignment.Assigned(patient, box), true)
     }
 
-    /** A key is bound for good to one patient and visit, and a patient holds one box at a time. */
+    /**
+     * A key is bound for good to the patient and visit of its first admitted call, and a patient holds one box at a
+     * time. The identity of a key outlives a call that ended in 503 or in lack of capacity, or that is still waiting.
+     */
     private fun conflict(state: RunState, patient: String, key: String, visit: String?): String? {
-        val bound = state.holdings[key]
-        if (bound != null) {
-            return when {
-                bound.patient != patient || bound.visit != visit -> "key_conflict"
-                bound.released -> "key_closed"
-                else -> null
-            }
-        }
+        val holding = state.holdings[key]
+        val owner = if (holding != null) Binding(holding.patient, holding.visit) else state.bindings[key]
+        if (owner != null && owner != Binding(patient, visit)) return "key_conflict"
+        if (holding != null) return if (holding.released) "key_closed" else null
         return if (state.holdings.values.any { !it.released && it.patient == patient }) "patient_conflict" else null
     }
 
@@ -245,16 +293,38 @@ class BedSimulator(
 
     private fun scaled(millis: Long): Long = if (fast) millis / 10 else millis
 
-    private fun load(run: String): RunState = store.load(run)?.let { RunState.parse(it) } ?: RunState(defaultMode)
+    private fun loadText(run: String): String? = try {
+        store.load(run)
+    } catch (e: RuntimeException) {
+        throw StoreUnavailableException("The state of the turn cannot be read", e)
+    }
 
-    private fun <T> read(run: String, block: (RunState) -> T): T = synchronized(lock) { block(load(run)) }
+    private fun parse(text: String?): RunState = if (text == null) {
+        RunState(defaultMode)
+    } else {
+        try {
+            RunState.parse(text)
+        } catch (e: IllegalStateException) {
+            throw StoreUnavailableException("The stored state of the turn is not valid", e)
+        }
+    }
+
+    private fun persist(run: String, text: String) {
+        try {
+            store.save(run, text)
+        } catch (e: RuntimeException) {
+            throw StoreUnavailableException("The state of the turn cannot be saved", e)
+        }
+    }
+
+    private fun <T> read(run: String, block: (RunState) -> T): T = synchronized(lock) { block(parse(loadText(run))) }
 
     private fun <T> update(run: String, block: (RunState) -> T): T = synchronized(lock) {
-        val stored = store.load(run)
-        val state = stored?.let { RunState.parse(it) } ?: RunState(defaultMode)
+        val stored = loadText(run)
+        val state = parse(stored)
         val result = block(state)
         val text = state.format()
-        if (text != stored) store.save(run, text)
+        if (text != stored) persist(run, text)
         result
     }
 

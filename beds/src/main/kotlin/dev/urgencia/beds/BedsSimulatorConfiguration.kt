@@ -16,6 +16,7 @@ class BedsSimulatorConfiguration {
     @Bean
     fun bedSimulator(
         dataSource: ObjectProvider<DataSource>,
+        pause: ObjectProvider<Pause>,
         @Value("\${beds.scope:}") scope: String,
         @Value("\${beds.store:}") store: String,
         @Value("\${beds.scenario:}") scenario: String,
@@ -26,7 +27,7 @@ class BedsSimulatorConfiguration {
         val initial = if (scope == "isolated") SimulationMode.parse(scenario) else null
         return BedSimulator(
             selectRunStore(store, dataSource.ifAvailable),
-            Pause.SYSTEM,
+            pause.getIfAvailable { Pause.SYSTEM },
             seed,
             fast,
             capacity,
