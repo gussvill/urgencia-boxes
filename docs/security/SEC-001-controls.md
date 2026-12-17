@@ -4,8 +4,10 @@ Alcance: la frontera pública de `app` (`/api/v1`), las rutas privadas (`/intern
 `assignments` y `beds`, y un recurso mínimo de turno. Las pruebas viven en dos lugares:
 
 - **JVM**: `SessionBoundaryTest`, `PublicErrorContractTest`, `ServiceCredentialTest` y
-  `ServiceCredentialFilterTest`, dentro de `./gradlew check`. Usan un reloj controlado y un almacén en
-  memoria, y comparan cada respuesta con `contracts/urgencia.openapi.yaml`.
+  `ServiceCredentialFilterTest`, dentro de `./gradlew check`. `SessionBoundaryTest` usa un reloj
+  controlado y un almacén en memoria, y comprueba que `contracts/urgencia.openapi.yaml` declare el
+  estado de cada respuesta que recibe de una operación pública. `PublicErrorContractTest` revisa los
+  errores del propio contrato.
 - **Compose**: `qa/tests/security.py`, tarea Gradle `securityTest`. Levanta un proyecto aleatorio con
   PostgreSQL y el proxy, y solo usa datos sintéticos.
 
@@ -64,7 +66,7 @@ Bajo `/api/`, los errores de la aplicación y los del proxy tienen la forma `{"c
 | Origen | Estado y código | Cómo se prueba |
 |---|---|---|
 | Aplicación | los que declara el contrato; 503 `storage_unavailable` si falla la base y 503 `not_ready` en la salud | `SessionBoundaryTest` y `ApplicationTest` comprueban la forma, y el primero también que el contrato declare los estados de cada operación que ejercita |
-| Proxy | 404 `not_found` en una ruta o un método no publicados, 413 `payload_too_large`, 429 `session_quota` y 502 o 504 `service_unavailable` si la aplicación no responde | un caso por estado en `qa/tests/security.py` |
+| Proxy | 404 `not_found` en una ruta o un método no publicados, 413 `payload_too_large`, 429 `session_quota` y 502 o 504 `service_unavailable` si la aplicación no responde | `qa/tests/security.py`: un caso por cada código; el de la aplicación detenida admite 502 o 504 |
 | Proxy, en cualquier ruta | 421 `misdirected_request` si el nombre del sitio no es uno de los publicados | `qa/tests/security.py` |
 
 Excepción: una petición que el proxy o el servidor de la aplicación rechazan antes de elegir una ruta
