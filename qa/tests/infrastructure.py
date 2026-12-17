@@ -518,7 +518,7 @@ class IdentityTest(InfrastructureCase):
                                "logs-" + account, "-".join(["1234"] * 3)),
             "external domain": ("https://intranet." + host + "/x", "HTTPS://INTRANET." + host.upper(), "https://localhost." + host,
                                 "https://127.0.0.1." + host, "https://docs.aws.amazon.com." + host, "https://localhost" + "@" + host,
-                                "https://urgency.internal." + host, "https://github" + ".com/someone", "https://github" + ".com/docker/other"),
+                                "https://urgency.internal." + host, "https://urgency.example." + host, "https://github" + ".com/someone", "https://github" + ".com/docker/other"),
             "legal name": ("Example" + " SpA", "EXAMPLE" + " SPA", "EXAMPLE" + " LTDA", "Example" + " S.A.", "Example, " + "Inc."),
             "host path": ("/ho" + "me/someone/x",), "access key": ("AK" + "IA" + "ABCDEFGH" * 2,),
             "private term 1": ("a Private Term here",)}
@@ -528,11 +528,15 @@ class IdentityTest(InfrastructureCase):
                     found = self.validator.identity_problems({"sample": f"one\n{sample} two"}, ["private term"])
                     self.assertIn(f"sample:2: {kind}", found)
                     self.assertNotIn(sample, " ".join(found), "The report must not repeat what it found")
-        harmless = ("https://docs.aws.amazon.com/x http://127.0.0.1:8080/ http://localhost:8080 "
+        harmless = ("https://docs.aws.amazon.com/x http://127.0.0.1:8080/ http://localhost:8080 https://urgency.example https://other.invalid "
                     "1+x" + "@" + "users.noreply.github.com sha256:" + "1" * 64 + " 550e8400-e29b-41d4-a716-" + "4466" * 3 + " Una vista limitada")
         self.assertEqual(self.validator.identity_problems({"sample": harmless}, []), [])
-        texts = {str(path.relative_to(ROOT)): path.read_text() for path in sorted(INFRA.iterdir()) if path.is_file()}
-        texts.update({name: (ROOT / name).read_text() for name in ("docs/aws.md", "docs/security/OPS-002-controls.md")})
+        # The sources of every module, because the guide stops at the first identity that it finds in any of them.
+        kinds = {".conf", ".json", ".kt", ".md", ".properties", ".py", ".sh", ".sql", ".ts", ".tsx", ".yaml"}
+        texts = {str(path.relative_to(ROOT)): path.read_text()
+                 for folder in ("app/src", "assignments/src", "beds/src", "contracts", "docs", "infra", "qa", "scripts", "web/src", "web/tests")
+                 for path in sorted((ROOT / folder).rglob("*")) if path.suffix in kinds}
+        self.assertLessEqual({"infra/demo.json", "docs/aws.md", "qa/tests/security.py"}, texts.keys())
         self.assertEqual(self.validator.identity_problems(texts, []), [])
 
     def test_scn_015_no_reference_carries_identity(self):
