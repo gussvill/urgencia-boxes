@@ -2,9 +2,9 @@
  * Writes src/api/contract.ts from contracts/urgencia.openapi.yaml: the types, the routes and the input limits that
  * the console uses. Run it with `npm run contract` after a change of the contract; a test detects a stale file.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { argv } from 'node:process'
-import { fileURLToPath, pathToFileURL, URL } from 'node:url'
 import { parseYaml } from './yaml.ts'
 
 export interface Schema {
@@ -47,8 +47,8 @@ const used = [
   'readAlerts', 'advanceClock', 'readEvidence',
 ]
 
-export const contractFile = new URL('../../contracts/urgencia.openapi.yaml', import.meta.url)
-export const generatedFile = new URL('../src/api/contract.ts', import.meta.url)
+export const contractFile = resolve(import.meta.dirname, '../../contracts/urgencia.openapi.yaml')
+export const generatedFile = resolve(import.meta.dirname, '../src/api/contract.ts')
 
 export function readContract(): Contract {
   return parseYaml(readFileSync(contractFile, 'utf8')) as Contract
@@ -167,6 +167,6 @@ function limitsOf(contract: Contract): string {
   return `{\n${text.join('')}}`
 }
 
-if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) {
-  writeFileSync(fileURLToPath(generatedFile), renderContract(readContract()))
+if (argv[1] && import.meta.filename === realpathSync(argv[1])) {
+  writeFileSync(generatedFile, renderContract(readContract()))
 }
