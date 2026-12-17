@@ -1,6 +1,6 @@
 # Urgencia y asignación de boxes
 
-La primera revisión permite compilar y arrancar tres servicios independientes, comprobar sus rutas de salud y probar un formulario React con un identificador ficticio como `DEMO-0001`. Los cuatro documentos OpenAPI de `contracts/` describen las interfaces previstas. La cola de atención y la reproducción del día están descritas en `docs/cola.md`; la asignación de boxes y la simulación de fallos siguen pendientes.
+La primera revisión permite compilar y arrancar tres servicios independientes, comprobar sus rutas de salud y abrir la consola React del turno. Los cuatro documentos OpenAPI de `contracts/` describen las interfaces previstas. La consola opera la cola, los eventos, el reloj y la importación según el contrato, como explica `docs/consola.md`. La cola de atención y la reproducción del día están descritas en `docs/cola.md`; la asignación de boxes y la simulación de fallos siguen pendientes.
 
 ## Verificación local
 
@@ -31,7 +31,7 @@ curl --fail http://127.0.0.1:8082/actuator/health
 cd web && npm ci && npm run dev
 ```
 
-El formulario local usa datos ficticios. Evita ingresar datos personales.
+La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 
 ## Importación de eventos
 
@@ -83,4 +83,4 @@ En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos d
 
 Kotlin y Spring Boot separan los procesos para poder ensayar fallos de camas de forma independiente. La consola utiliza React y TypeScript estricto. Las horas locales del desafío se interpretan en `America/Santiago` solo en el borde de importación.
 
-Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la validación del formulario. Todavía faltan las pruebas funcionales de las asignaciones; las de la cola están en `docs/cola.md`.
+Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la consola con el servicio simulado. Todavía faltan las pruebas funcionales de las asignaciones; las de la cola están en `docs/cola.md`.
