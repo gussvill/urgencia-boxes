@@ -1,0 +1,464 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One machine that runs the Compose project behind one HTTPS address. Closed until it is requested.",
+  "Parameters": {
+    "RetireAt": {
+      "Type": "String",
+      "AllowedPattern": "^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$",
+      "Description": "Approved retirement in UTC, as 2026-12-31T23:00:00. It has no default on purpose"
+    },
+    "Power": {
+      "Type": "String",
+      "AllowedValues": ["on", "off"],
+      "Default": "off",
+      "Description": "off removes the machine and leaves the address closed"
+    },
+    "PublicAccess": {
+      "Type": "String",
+      "AllowedValues": ["enabled", "disabled"],
+      "Default": "disabled",
+      "Description": "Opens the public address"
+    },
+    "OriginLeg": {
+      "Type": "String",
+      "AllowedValues": ["http", "private"],
+      "Description": "How the content network reaches the machine: its filtered public address or a private origin"
+    },
+    "OriginPrefixList": {
+      "Type": "String",
+      "AllowedPattern": "^pl-[0-9a-f]+$",
+      "Description": "Managed list with the addresses that the content network uses towards an origin"
+    },
+    "AvailabilityZone": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "AllowedPattern": "^us-east-1[a-f]$",
+      "Description": "Zone that offers the machine. The access list of the content network only exists in this region"
+    },
+    "MachineImage": {
+      "Type": "AWS::EC2::Image::Id",
+      "AllowedPattern": "^ami-[0-9a-f]+$",
+      "Description": "Amazon Linux 2023 for x86_64. Keep the same value: another one replaces the machine"
+    },
+    "ComposeVersion": {
+      "Type": "String",
+      "AllowedPattern": "^v[0-9]+[.][0-9]+[.][0-9]+$",
+      "Description": "Published version of Docker Compose"
+    },
+    "ComposeSha256": {"Type": "String", "AllowedPattern": "^[0-9a-f]{64}$", "Description": "Published checksum of that version"},
+    "WebDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of web"},
+    "AppDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of app"},
+    "AssignmentsDigest": {
+      "Type": "String",
+      "AllowedPattern": "^sha256:[0-9a-f]{64}$",
+      "Description": "Published image of assignments"
+    },
+    "BedsDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of beds"},
+    "DeployDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of deploy"}
+  },
+  "Rules": {
+    "OpenNeedsMachine": {
+      "RuleCondition": {"Fn::Equals": [{"Ref": "PublicAccess"}, "enabled"]},
+      "Assertions": [
+        {"Assert": {"Fn::Equals": [{"Ref": "Power"}, "on"]}, "AssertDescription": "There is nothing to open without a machine"}
+      ]
+    }
+  },
+  "Conditions": {
+    "On": {"Fn::Equals": [{"Ref": "Power"}, "on"]},
+    "Open": {"Fn::Equals": [{"Ref": "PublicAccess"}, "enabled"]},
+    "PrivateLeg": {
+      "Fn::And": [{"Fn::Equals": [{"Ref": "Power"}, "on"]}, {"Fn::Equals": [{"Ref": "OriginLeg"}, "private"]}]
+    }
+  },
+  "Resources": {
+    "Network": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.20.0.0/24",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Gateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {"Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]}
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {"VpcId": {"Ref": "Network"}, "InternetGatewayId": {"Ref": "Gateway"}}
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Network"},
+        "CidrBlock": "10.20.0.0/24",
+        "AvailabilityZone": {"Ref": "AvailabilityZone"},
+        "MapPublicIpOnLaunch": false,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "RouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {"Ref": "Network"},
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Route": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {"RouteTableId": {"Ref": "RouteTable"}, "DestinationCidrBlock": "0.0.0.0/0", "GatewayId": {"Ref": "Gateway"}}
+    },
+    "SubnetRoutes": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {"SubnetId": {"Ref": "Subnet"}, "RouteTableId": {"Ref": "RouteTable"}}
+    },
+    "MachineGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Web from the content network only",
+        "VpcId": {"Ref": "Network"},
+        "SecurityGroupIngress": [
+          {"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourcePrefixListId": {"Ref": "OriginPrefixList"}}
+        ],
+        "SecurityGroupEgress": [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0"}],
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "MachineRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+        },
+        "Policies": [
+          {
+            "PolicyName": "run-demo",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ssm:GetParameter",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/urgency-demo/release"
+                  }
+                },
+                {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+                {
+                  "Effect": "Allow",
+                  "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                  "Resource": [
+                    {"Fn::ImportValue": "urgency-demo-WebRepositoryArn"},
+                    {"Fn::ImportValue": "urgency-demo-AppRepositoryArn"},
+                    {"Fn::ImportValue": "urgency-demo-AssignmentsRepositoryArn"},
+                    {"Fn::ImportValue": "urgency-demo-BedsRepositoryArn"},
+                    {"Fn::ImportValue": "urgency-demo-DeployRepositoryArn"}
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssm:UpdateInstanceInformation",
+                    "ssmmessages:CreateControlChannel",
+                    "ssmmessages:CreateDataChannel",
+                    "ssmmessages:OpenControlChannel",
+                    "ssmmessages:OpenDataChannel"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "MachineProfile": {"Type": "AWS::IAM::InstanceProfile", "Properties": {"Roles": [{"Ref": "MachineRole"}]}},
+    "MachineDefaults": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateData": {
+          "MetadataOptions": {"HttpEndpoint": "enabled", "HttpTokens": "required", "HttpPutResponseHopLimit": 1}
+        }
+      }
+    },
+    "Machine": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "On",
+      "DependsOn": ["Route", "SubnetRoutes"],
+      "Properties": {
+        "LaunchTemplate": {
+          "LaunchTemplateId": {"Ref": "MachineDefaults"},
+          "Version": {"Fn::GetAtt": ["MachineDefaults", "LatestVersionNumber"]}
+        },
+        "ImageId": {"Ref": "MachineImage"},
+        "InstanceType": "t3a.medium",
+        "CreditSpecification": {"CPUCredits": "standard"},
+        "IamInstanceProfile": {"Ref": "MachineProfile"},
+        "InstanceInitiatedShutdownBehavior": "terminate",
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "SubnetId": {"Ref": "Subnet"},
+            "GroupSet": [{"Ref": "MachineGroup"}],
+            "AssociatePublicIpAddress": true,
+            "DeleteOnTermination": true
+          }
+        ],
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {"VolumeType": "gp3", "VolumeSize": 16, "Encrypted": true, "DeleteOnTermination": true}
+          }
+        ],
+        "PropagateTagsToVolumeOnCreation": true,
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Join": [
+              "\n",
+              [
+                "#!/bin/bash",
+                "# First start of the machine. It carries nothing of a release: a change here would stop the machine.",
+                "set -euo pipefail",
+                "mkdir -p /etc/systemd/system /usr/local/sbin /usr/local/lib/docker/cli-plugins /opt/urgency-demo /var/lib/urgency-demo",
+                "chmod 0700 /var/lib/urgency-demo",
+                "cat > /usr/local/sbin/urgency-sync <<'END'",
+                "#!/bin/bash",
+                "# Read what the stack asks for, retire the machine on its date and hand over to the files of that release.",
+                "set -euo pipefail",
+                "cd /var/lib/urgency-demo",
+                "exec 9> lock",
+                "flock -w 1800 9",
+                "export AWS_DEFAULT_REGION=us-east-1",
+                "if aws ssm get-parameter --name /urgency-demo/release --query Parameter.Value --output text > wanted.new; then mv wanted.new wanted; fi",
+                "[[ -s wanted ]] || { echo \"There is no release yet\"; exit 0; }",
+                "value() { sed -n \"s/^$1=//p\" wanted; }",
+                "if [[ ! $(date -u +%FT%T) < $(value RETIRE_AT) ]]; then shutdown -h now; exit 0; fi",
+                "plugin=/usr/local/lib/docker/cli-plugins/docker-compose",
+                "if ! sha256sum --check --status <<< \"$(value COMPOSE_SHA256)  $plugin\"; then",
+                "  curl -fsSL --retry 3 -o $plugin.new \"https://github.com/docker/compose/releases/download/$(value COMPOSE_VERSION)/docker-compose-linux-x86_64\"",
+                "  sha256sum --check --status <<< \"$(value COMPOSE_SHA256)  $plugin.new\"",
+                "  chmod 0755 $plugin.new",
+                "  mv $plugin.new $plugin",
+                "fi",
+                "aws ecr get-login-password | docker login --username AWS --password-stdin \"$(value REGISTRY)\" || echo \"The registry did not answer\" >&2",
+                "home=/opt/urgency-demo/$(value DEPLOY | cut -d: -f2)",
+                "if [[ ! -d $home ]]; then",
+                "  image=$(value REGISTRY)/urgency-deploy@$(value DEPLOY)",
+                "  docker pull --quiet \"$image\"",
+                "  box=$(docker create \"$image\" none)",
+                "  docker cp \"$box:/urgency\" \"$home.$$\"",
+                "  docker rm \"$box\" > /dev/null",
+                "  mv \"$home.$$\" \"$home\"",
+                "fi",
+                "exec python3 -B \"$home/infra/machine.py\" \"$1\" /var/lib/urgency-demo",
+                "END",
+                "chmod 0755 /usr/local/sbin/urgency-sync",
+                "for task in sync reset; do",
+                "  cat > /etc/systemd/system/urgency-$task.service <<END",
+                "[Unit]",
+                "Wants=network-online.target",
+                "After=network-online.target docker.service",
+                "[Service]",
+                "Type=oneshot",
+                "Environment=HOME=/root",
+                "ExecStart=/usr/local/sbin/urgency-sync $task",
+                "TimeoutStartSec=1h",
+                "END",
+                "done",
+                "cat > /etc/systemd/system/urgency-sync.timer <<'END'",
+                "[Timer]",
+                "OnActiveSec=1s",
+                "OnUnitInactiveSec=5min",
+                "[Install]",
+                "WantedBy=timers.target",
+                "END",
+                "cat > /etc/systemd/system/urgency-reset.timer <<'END'",
+                "[Timer]",
+                "OnCalendar=*-*-* 05:00:00 America/Santiago",
+                "[Install]",
+                "WantedBy=timers.target",
+                "END",
+                "for _ in 1 2 3 4 5; do dnf install -y docker && break; sleep 20; done",
+                "systemctl daemon-reload",
+                "systemctl enable --now docker urgency-sync.timer urgency-reset.timer"
+              ]
+            ]
+          }
+        },
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "RetirementRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "On",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "scheduler.amazonaws.com"},
+              "Action": "sts:AssumeRole",
+              "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "retire-machine",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ec2:TerminateInstances",
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Machine}"}
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Retirement": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Condition": "On",
+      "Properties": {
+        "Name": "urgency-demo-retirement",
+        "State": "ENABLED",
+        "ScheduleExpression": {"Fn::Sub": "at(${RetireAt})"},
+        "ScheduleExpressionTimezone": "UTC",
+        "FlexibleTimeWindow": {"Mode": "OFF"},
+        "Target": {
+          "Arn": "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances",
+          "RoleArn": {"Fn::GetAtt": ["RetirementRole", "Arn"]},
+          "Input": {"Fn::Sub": "{\"InstanceIds\":[\"${Machine}\"]}"}
+        }
+      }
+    },
+    "PrivateOrigin": {
+      "Type": "AWS::CloudFront::VpcOrigin",
+      "Condition": "PrivateLeg",
+      "Properties": {
+        "VpcOriginEndpointConfig": {
+          "Name": "urgency-demo",
+          "Arn": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Machine}"},
+          "HTTPPort": 8080,
+          "HTTPSPort": 443,
+          "OriginProtocolPolicy": "http-only"
+        },
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Firewall": {
+      "Type": "AWS::WAFv2::WebACL",
+      "Properties": {
+        "Name": "urgency-demo",
+        "Scope": "CLOUDFRONT",
+        "DefaultAction": {"Allow": {}},
+        "VisibilityConfig": {"SampledRequestsEnabled": false, "CloudWatchMetricsEnabled": false, "MetricName": "urgency-demo"},
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Distribution": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Properties": {
+        "DistributionConfig": {
+          "Comment": "urgency-demo",
+          "Enabled": {"Fn::If": ["Open", true, false]},
+          "HttpVersion": "http2",
+          "IPV6Enabled": false,
+          "WebACLId": {"Fn::GetAtt": ["Firewall", "Arn"]},
+          "ViewerCertificate": {"CloudFrontDefaultCertificate": true},
+          "Origins": [
+            {
+              "Id": "machine",
+              "DomainName": {
+                "Fn::If": [
+                  "On",
+                  {
+                    "Fn::If": [
+                      "PrivateLeg",
+                      {"Fn::GetAtt": ["Machine", "PrivateDnsName"]},
+                      {"Fn::GetAtt": ["Machine", "PublicDnsName"]}
+                    ]
+                  },
+                  "www.example.com"
+                ]
+              },
+              "VpcOriginConfig": {
+                "Fn::If": ["PrivateLeg", {"VpcOriginId": {"Fn::GetAtt": ["PrivateOrigin", "Id"]}}, {"Ref": "AWS::NoValue"}]
+              },
+              "CustomOriginConfig": {
+                "Fn::If": [
+                  "PrivateLeg",
+                  {"Ref": "AWS::NoValue"},
+                  {"HTTPPort": 8080, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only"}
+                ]
+              }
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "machine",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "Compress": true,
+            "AllowedMethods": ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"],
+            "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+            "OriginRequestPolicyId": "216adef6-5c7f-47e4-b989-5492eafa07d3"
+          },
+          "CacheBehaviors": [
+            {
+              "PathPattern": "/assets/*",
+              "TargetOriginId": "machine",
+              "ViewerProtocolPolicy": "redirect-to-https",
+              "Compress": true,
+              "AllowedMethods": ["GET", "HEAD"],
+              "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+              "OriginRequestPolicyId": "216adef6-5c7f-47e4-b989-5492eafa07d3"
+            }
+          ],
+          "CustomErrorResponses": [
+            {"ErrorCode": 400, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 403, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 404, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 405, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 414, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 500, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 501, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 502, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 503, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 504, "ErrorCachingMinTTL": 0}
+          ]
+        },
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "Release": {
+      "Type": "AWS::SSM::Parameter",
+      "Condition": "On",
+      "Properties": {
+        "Name": "/urgency-demo/release",
+        "Type": "String",
+        "Value": {
+          "Fn::Sub": [
+            "HOST=${Distribution.DomainName}\nREGISTRY=${Registry}\nWEB=${WebDigest}\nAPP=${AppDigest}\nASSIGNMENTS=${AssignmentsDigest}\nBEDS=${BedsDigest}\nDEPLOY=${DeployDigest}\nCOMPOSE_VERSION=${ComposeVersion}\nCOMPOSE_SHA256=${ComposeSha256}\nRETIRE_AT=${RetireAt}",
+            {"Registry": {"Fn::ImportValue": "urgency-demo-Registry"}}
+          ]
+        },
+        "Tags": {"project": "urgency-demo", "retire-at": {"Ref": "RetireAt"}}
+      }
+    }
+  },
+  "Outputs": {
+    "PublicUrl": {"Value": {"Fn::Sub": "https://${Distribution.DomainName}"}},
+    "DistributionArn": {"Value": {"Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"}},
+    "FirewallArn": {"Value": {"Fn::GetAtt": ["Firewall", "Arn"]}},
+    "MachineId": {"Condition": "On", "Value": {"Ref": "Machine"}},
+    "MachineAddress": {"Condition": "On", "Value": {"Fn::GetAtt": ["Machine", "PublicIp"]}}
+  }
+}

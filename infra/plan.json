@@ -1,188 +1,55 @@
 {
   "recordedOn": "2026-12-17",
-  "note": "Nothing here authorizes spending. Prices are public list prices of the reference region written down as assumptions, not consulted on that date. Approvals and confirmed prices stay outside the repository.",
-  "referenceRegion": "us-east-1",
+  "note": "Nothing here authorizes spending. Prices are public list prices of the region written down from memory, not consulted on that date. Approvals and confirmed prices stay outside the repository.",
+  "region": "us-east-1",
+  "machine": "t3a.medium",
   "limitClp": 45000,
-  "clpPerUsd": {"value": 1000, "confirmed": false, "source": "Rounded planning value. Use the rate of the approval day"},
-  "taxPercent": {"value": 19, "confirmed": false, "source": "Chilean VAT on digital services. Check the billing profile"},
+  "lateHours": 24,
+  "clpPerUsd": {"value": 1000, "range": [700, 1400], "confirmed": false, "source": "Rounded planning value. Use the rate of the approval day"},
+  "taxPercent": {"value": 19, "range": [0, 25], "confirmed": false, "source": "Chilean VAT on digital services. Check the billing profile"},
   "phases": {
     "ENT-00": {
-      "purpose": "Connectivity trial with a synthetic answer",
-      "stacks": ["foundation", "network", "probe"],
-      "hours": 4,
-      "limitClp": 5000,
+      "purpose": "Short trial of the same definition, retired by itself",
+      "stacks": ["foundation", "demo"],
+      "hours": 6,
+      "limitClp": 9000,
       "budgetUsd": 5
     },
     "ENT-04": {
-      "purpose": "Full demo for the evaluation",
-      "stacks": ["foundation", "network", "services"],
-      "hours": 120,
-      "limitClp": 40000,
-      "budgetUsd": 40
+      "purpose": "Demo during the evaluation",
+      "stacks": ["foundation", "demo"],
+      "hours": 240,
+      "limitClp": 36000,
+      "budgetUsd": 20
     }
-  },
-  "traffic": {
-    "note": "Limits of each public route. The worst case assumes all of them sustained during the whole phase. The sizes of the answers of the API are an assumption until the load test measures them.",
-    "logKb": 0.5,
-    "routes": {
-      "GET /": {"requestsPerSecond": 0.2, "burst": 10, "requestKb": 1, "responseKb": 1},
-      "GET /assets/{proxy+}": {"requestsPerSecond": 0.2, "burst": 20, "requestKb": 1, "responseKb": 400},
-      "GET /api/v1/{proxy+}": {"requestsPerSecond": 1, "burst": 20, "requestKb": 1, "responseKb": 64},
-      "POST /api/v1/{proxy+}": {"requestsPerSecond": 0.1, "burst": 10, "requestKb": 2048, "responseKb": 64}
-    }
-  },
-  "snapshotDays": 7,
-  "internalNameUsd": {
-    "value": 15,
-    "confirmed": false,
-    "source": "Yearly registration of a common domain. Outside the phases and only if the owner decides to register a name"
   },
   "rates": [
     {
-      "item": "fargate-vcpu",
+      "item": "machine",
       "basis": "hour",
-      "usd": 0.04048,
+      "usd": 0.0376,
       "confirmed": false,
-      "source": "https://aws.amazon.com/fargate/pricing/",
-      "units": {"ENT-00": 0.25, "ENT-04": 1.75}
+      "source": "https://aws.amazon.com/ec2/pricing/on-demand/",
+      "units": {"ENT-00": {"usual": 1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 1}},
+      "control": "One instance of a fixed class with standard credits, retired by two independent mechanisms"
     },
     {
-      "item": "fargate-gb",
+      "item": "public-address",
       "basis": "hour",
-      "usd": 0.004445,
+      "usd": 0.005,
       "confirmed": false,
-      "source": "https://aws.amazon.com/fargate/pricing/",
-      "units": {"ENT-00": 0.5, "ENT-04": 3.5}
+      "source": "https://aws.amazon.com/vpc/pricing/",
+      "units": {"ENT-00": {"usual": 1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 1}},
+      "control": "It belongs to the machine and goes with it"
     },
     {
-      "item": "load-balancer",
-      "basis": "hour",
-      "usd": 0.0225,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/elasticloadbalancing/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1}
-    },
-    {
-      "item": "load-balancer-capacity",
-      "basis": "hour",
-      "usd": 0.008,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/elasticloadbalancing/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1},
-      "note": "One unit is 1 GB per hour"
-    },
-    {
-      "item": "interface-endpoint",
-      "basis": "hour",
-      "usd": 0.01,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/privatelink/pricing/",
-      "units": {"ENT-00": 4, "ENT-04": 4},
-      "note": "One zone, which is the cheaper option"
-    },
-    {
-      "item": "interface-endpoint-gb",
-      "basis": "total",
-      "usd": 0.01,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/privatelink/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 5}
-    },
-    {
-      "item": "database-instance",
-      "basis": "hour",
-      "usd": 0.016,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 1}
-    },
-    {
-      "item": "database-storage-gb",
+      "item": "disk-gb",
       "basis": "month",
-      "usd": 0.115,
+      "usd": 0.08,
       "confirmed": false,
-      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 20}
-    },
-    {
-      "item": "secret",
-      "basis": "month",
-      "usd": 0.4,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/secrets-manager/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 7},
-      "note": "Includes the one managed by the database"
-    },
-    {
-      "item": "snapshot-gb-month",
-      "basis": "total",
-      "usd": 0.095,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 14},
-      "note": "Three copies of the whole storage during snapshotDays"
-    },
-    {
-      "item": "restored-database-hour",
-      "basis": "total",
-      "usd": 0.0192,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 4},
-      "note": "Instance and storage of one restore drill"
-    },
-    {
-      "item": "one-off-task-hour",
-      "basis": "total",
-      "usd": 0.0123,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/fargate/pricing/",
-      "units": {"ENT-00": 0, "ENT-04": 2},
-      "note": "Provision, mark and check"
-    },
-    {
-      "item": "private-dns-zone",
-      "basis": "total",
-      "usd": 0.5,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/route53/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1}
-    },
-    {
-      "item": "certificate-dns-zone",
-      "basis": "total",
-      "usd": 0.5,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/route53/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1},
-      "mayBeZero": true,
-      "note": "Public zone that validates the internal certificate. Zero if the name is managed elsewhere"
-    },
-    {
-      "item": "vpc-link",
-      "basis": "hour",
-      "usd": 0,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/api-gateway/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1},
-      "mayBeZero": true,
-      "note": "Confirm that HTTP APIs do not bill the link by the hour"
-    },
-    {
-      "item": "api-million-requests",
-      "basis": "total",
-      "usd": 1,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/api-gateway/pricing/",
-      "units": {"ENT-00": 0.01, "ENT-04": 0.2}
-    },
-    {
-      "item": "log-gb",
-      "basis": "total",
-      "usd": 0.5,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/cloudwatch/pricing/",
-      "units": {"ENT-00": 0.1, "ENT-04": 1}
+      "source": "https://aws.amazon.com/ebs/pricing/",
+      "units": {"ENT-00": {"usual": 16, "worst": 16}, "ENT-04": {"usual": 16, "worst": 16}},
+      "control": "Deleted with the machine"
     },
     {
       "item": "image-gb",
@@ -190,16 +57,26 @@
       "usd": 0.1,
       "confirmed": false,
       "source": "https://aws.amazon.com/ecr/pricing/",
-      "units": {"ENT-00": 0.2, "ENT-04": 2},
-      "note": "A whole month, because the images outlive each phase"
+      "units": {"ENT-00": {"usual": 0.5, "worst": 1}, "ENT-04": {"usual": 2, "worst": 4}},
+      "control": "A whole month. Only what the owner uploads, one build for each commit"
     },
     {
       "item": "outbound-gb",
       "basis": "total",
       "usd": 0.09,
       "confirmed": false,
-      "source": "https://aws.amazon.com/ec2/pricing/",
-      "units": {"ENT-00": 0.1, "ENT-04": 2}
+      "source": "https://aws.amazon.com/ec2/pricing/on-demand/",
+      "units": {"ENT-00": {"usual": 0.1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 10}},
+      "control": "The containers cannot open connections to the Internet and the answers leave through the content network"
+    },
+    {
+      "item": "firewall-month",
+      "basis": "total",
+      "usd": 5,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/waf/pricing/",
+      "units": {"ENT-00": {"usual": 0, "worst": 1}, "ENT-04": {"usual": 0, "worst": 1}},
+      "control": "Included in the free plan. The worst case pays a month in case the list outlives the plan"
     }
   ],
   "images": {
@@ -231,12 +108,6 @@
       "digest": null,
       "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
     },
-    "provision": {
-      "repository": "urgency-postgres",
-      "context": null,
-      "port": null,
-      "digest": null,
-      "base": ["postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1"]
-    }
+    "deploy": {"repository": "urgency-deploy", "context": "infra", "port": null, "digest": null, "base": ["scratch"]}
   }
 }

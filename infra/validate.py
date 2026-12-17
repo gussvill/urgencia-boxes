@@ -1,10 +1,9 @@
 """Offline review of the cloud definition. It never calls a provider and needs no credentials.
 
-python3 infra/validate.py                          check the templates and the plan
-python3 infra/validate.py --phase ENT-00 --approval FILE --parameters FOLDER
-                                                   also require the approval of that phase and what it approved
-python3 infra/validate.py --release FILE           also require scans and a recorded way back
-python3 infra/validate.py --identity [--terms FILE]  search tracked files and history for private identity
+python3 infra/validate.py                                        check the templates and the plan
+python3 infra/validate.py --phase ENT-00 --stack demo --folder FOLDER
+                                                                 also check what would be applied against its approval and its images
+python3 infra/validate.py --identity [--terms FILE]              search files, history and references for private identity
 """
 
 import argparse
@@ -16,115 +15,43 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATES = ("foundation", "network", "services", "probe", "restore")
-IMAGES = ("web", "app", "assignments", "beds", "provision")
-ROUTES = {"GET /", "GET /assets/{proxy+}", "GET /api/v1/{proxy+}", "POST /api/v1/{proxy+}"}
-PUBLIC_PORT = {"Fn::If": ["InternalHttps", 443, 80]}
-FLOWS = [("Link", "Balancer", PUBLIC_PORT), ("Balancer", "Web", 8080), ("Web", "App", 8080), ("App", "Assignments", 8082),
-         ("Assignments", "App", 8080), ("Assignments", "Beds", 8081), ("App", "Database", 5432),
-         ("Assignments", "Database", 5432), ("Beds", "Database", 5432), ("Provision", "Database", 5432),
-         ("Task", "Endpoint", 443)]
-LOOPBACK_ONLY = [{"IpProtocol": "-1", "CidrIp": "127.0.0.1/32"}]
+REGION, PLATFORM = "us-east-1", "linux/amd64"
+TEMPLATES = ("foundation", "demo")
+IMAGES = ("web", "app", "assignments", "beds", "deploy")
+RATES = {"machine", "public-address", "disk-gb", "image-gb", "outbound-gb", "firewall-month"}
+APPROVAL_DAYS = 7  # Confirmed prices and rates get old.
+DIGEST = "sha256:[0-9a-f]{64}"
 # Each type with its exact properties ("?" marks the optional ones) and the attributes that can be read from it.
-# A type that is absent cannot be used: gateways, public addresses, functions and so on.
+# A type that is absent cannot be used: another machine, a balancer, a database and so on.
 TYPES = {
-    "ApiGatewayV2::Api": ("Name ProtocolType DisableExecuteApiEndpoint Tags",),
-    "ApiGatewayV2::Integration": ("ApiId IntegrationType IntegrationMethod PayloadFormatVersion ConnectionType ConnectionId "
-                                  "IntegrationUri RequestParameters TimeoutInMillis TlsConfig",),
-    "ApiGatewayV2::Route": ("ApiId RouteKey AuthorizationType Target",),
-    "ApiGatewayV2::Stage": ("ApiId StageName AutoDeploy DefaultRouteSettings RouteSettings AccessLogSettings Tags",),
-    "ApiGatewayV2::VpcLink": ("Name SubnetIds SecurityGroupIds Tags",),
     "Budgets::Budget": ("Budget NotificationsWithSubscribers ResourceTags",),
+    "CloudFront::Distribution": ("DistributionConfig Tags", "DomainName"),
+    "CloudFront::VpcOrigin": ("VpcOriginEndpointConfig Tags", "Id"),
+    "EC2::Instance": ("LaunchTemplate ImageId InstanceType CreditSpecification IamInstanceProfile InstanceInitiatedShutdownBehavior "
+                      "NetworkInterfaces BlockDeviceMappings PropagateTagsToVolumeOnCreation UserData Tags",
+                      "PrivateDnsName", "PublicDnsName", "PublicIp"),
+    "EC2::InternetGateway": ("Tags",),
+    "EC2::LaunchTemplate": ("LaunchTemplateData", "LatestVersionNumber"),
+    "EC2::Route": ("RouteTableId DestinationCidrBlock GatewayId",),
     "EC2::RouteTable": ("VpcId Tags",),
-    "EC2::SecurityGroup": ("GroupDescription VpcId SecurityGroupEgress Tags", "GroupId"),
-    "EC2::SecurityGroupEgress": ("GroupId DestinationSecurityGroupId? DestinationPrefixListId? IpProtocol FromPort ToPort",),
-    "EC2::SecurityGroupIngress": ("GroupId SourceSecurityGroupId IpProtocol FromPort ToPort",),
+    "EC2::SecurityGroup": ("GroupDescription VpcId SecurityGroupIngress SecurityGroupEgress Tags",),
     "EC2::Subnet": ("VpcId CidrBlock AvailabilityZone MapPublicIpOnLaunch Tags",),
     "EC2::SubnetRouteTableAssociation": ("SubnetId RouteTableId",),
     "EC2::VPC": ("CidrBlock EnableDnsSupport EnableDnsHostnames Tags",),
-    "EC2::VPCEndpoint": ("VpcId VpcEndpointType ServiceName RouteTableIds? PolicyDocument? PrivateDnsEnabled? SubnetIds? "
-                         "SecurityGroupIds?",),
-    "ECR::Repository": ("RepositoryName ImageTagMutability ImageScanningConfiguration EncryptionConfiguration EmptyOnDelete Tags",
-                        "Arn", "RepositoryUri"),
-    "ECS::Cluster": ("ClusterName ClusterSettings? Tags",),
-    "ECS::Service": ("Cluster ServiceName TaskDefinition LaunchType DesiredCount EnableExecuteCommand PropagateTags "
-                     "DeploymentConfiguration NetworkConfiguration Tags LoadBalancers? HealthCheckGracePeriodSeconds? "
-                     "ServiceRegistries?",),
-    "ECS::TaskDefinition": ("Family RequiresCompatibilities NetworkMode Cpu Memory RuntimePlatform ExecutionRoleArn Volumes "
-                            "ContainerDefinitions Tags",),
-    "ElasticLoadBalancingV2::Listener": ("LoadBalancerArn Port Protocol SslPolicy Certificates DefaultActions",),
-    "ElasticLoadBalancingV2::LoadBalancer": ("Name Type Scheme Subnets SecurityGroups LoadBalancerAttributes Tags", "DNSName"),
-    "ElasticLoadBalancingV2::TargetGroup": ("Name VpcId TargetType Protocol Port HealthCheckPath Matcher TargetGroupAttributes Tags",),
+    "EC2::VPCGatewayAttachment": ("VpcId InternetGatewayId",),
+    "ECR::Repository": ("RepositoryName ImageTagMutability ImageScanningConfiguration EncryptionConfiguration EmptyOnDelete Tags", "Arn"),
+    "IAM::InstanceProfile": ("Roles",),
     "IAM::Role": ("AssumeRolePolicyDocument Policies Tags", "Arn"),
-    "Logs::LogGroup": ("LogGroupName RetentionInDays Tags", "Arn"),
-    "RDS::DBInstance": ("DBSnapshotIdentifier? Engine EngineVersion? DBInstanceClass AllocatedStorage? StorageType StorageEncrypted? "
-                        "PubliclyAccessible MultiAZ AvailabilityZone DBName? MasterUsername? ManageMasterUserPassword? CACertificateIdentifier "
-                        "BackupRetentionPeriod CopyTagsToSnapshot AutoMinorVersionUpgrade DBSubnetGroupName DBParameterGroupName "
-                        "VPCSecurityGroups Tags", "Endpoint.Address", "MasterUserSecret.SecretArn"),
-    "RDS::DBParameterGroup": ("Description Family Parameters Tags",),
-    "RDS::DBSubnetGroup": ("DBSubnetGroupDescription SubnetIds Tags",),
-    "SecretsManager::Secret": ("Description GenerateSecretString Tags",),
-    "ServiceDiscovery::PrivateDnsNamespace": ("Name Vpc Tags", "Id"),
-    "ServiceDiscovery::Service": ("Name NamespaceId DnsConfig HealthCheckCustomConfig Tags", "Arn"),
+    "SSM::Parameter": ("Name Type Value Tags",),
+    "Scheduler::Schedule": ("Name State ScheduleExpression ScheduleExpressionTimezone FlexibleTimeWindow Target",),
+    "WAFv2::WebACL": ("Name Scope DefaultAction VisibilityConfig Tags", "Arn"),
 }
-TRUST = {"Version": "2012-10-17", "Statement": [{
-    "Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole",
-    "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}}]}
-UNTAGGED = {"ApiGatewayV2::Integration", "ApiGatewayV2::Route", "EC2::SecurityGroupEgress", "EC2::SecurityGroupIngress",
-            "EC2::SubnetRouteTableAssociation", "EC2::VPCEndpoint", "ElasticLoadBalancingV2::Listener"}
-NAMES = {"Name", "BudgetName", "ClusterName", "Family", "LogGroupName", "RepositoryName", "ServiceName"}
+UNTAGGED = {"EC2::LaunchTemplate", "EC2::Route", "EC2::SubnetRouteTableAssociation", "EC2::VPCGatewayAttachment", "IAM::InstanceProfile",
+            "Scheduler::Schedule"}
+SINGLE = ("CloudFront::Distribution", "EC2::Instance", "EC2::SecurityGroup", "Scheduler::Schedule")
 SECTIONS = {"AWSTemplateFormatVersion", "Description", "Parameters", "Rules", "Conditions", "Resources", "Outputs"}
-FIELDS = {"Type", "Properties", "Condition", "DependsOn", "DeletionPolicy", "UpdateReplacePolicy"}
-FUNCTIONS = {"Fn::Equals", "Fn::GetAtt", "Fn::If", "Fn::ImportValue", "Fn::Join", "Fn::Not", "Fn::Sub"}
-# Only the databases leave something behind when their stack is deleted.
-KEPT = {("services", "Database"), ("restore", "RestoredDatabase")}
-ENDPOINTS = [("Gateway", "s3"), *(("Interface", service) for service in ("ecr.api", "ecr.dkr", "logs", "secretsmanager"))]
-PLATFORM = {"CpuArchitecture": "X86_64", "OperatingSystemFamily": "LINUX"}
-# Repository of each task.
-OWNERS = {"Web": "Web", "App": "App", "Assignments": "Assignments", "Beds": "Beds", "Provision": "Postgres", "Probe": "Web",
-          "Check": "Postgres"}
-AUTHORITY = 'printf %s "$DATABASE_CA" | base64 -d > /tmp/database-ca.pem'
-DATABASE_HOST = {"Fn::If": ["RestoredDatabase", {"Ref": "RestoredDatabaseHost"}, {"Fn::GetAtt": ["Database", "Endpoint.Address"]}]}
-PUBLIC_NAME = {"Fn::ImportValue": "urgency-demo-PublicHost"}
-# Every variable that a task may receive in clear, with the values reviewed for it: a pattern or the exact expressions.
-CLEAR = {
-    "APP_HOST": "app[.]urgency[.]internal",
-    "ASSIGNMENTS_BASE_URL": "http://assignments[.]urgency[.]internal:8082",
-    "BEDS_BASE_URL": "http://beds[.]urgency[.]internal:8081",
-    "BEDS_SCOPE": "shared",
-    "CHECK_MARK": [{"Ref": "Sentinel"}],
-    "CHECK_MODE": [{"Fn::If": ["SnapshotGiven", "check", "mark"]}],
-    "DATABASE_CA": [{"Ref": "DatabaseCaCertificate"}],
-    "MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE": "readinessState,db",
-    "MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED": "true",
-    "PGDATABASE": "urgency",
-    "PGHOST": [DATABASE_HOST, {"Fn::If": ["SnapshotGiven", {"Fn::GetAtt": ["RestoredDatabase", "Endpoint.Address"]},
-                                          {"Fn::ImportValue": "urgency-demo-DatabaseHost"}]}],
-    "PGSSLMODE": "verify-full",
-    "PGSSLROOTCERT": "/tmp/database-ca[.]pem",
-    "PGUSER": "urgency_admin",
-    "PUBLIC_HOST": [{"Fn::If": ["ObservedHost", {"Ref": "PublicHost"}, PUBLIC_NAME]}],
-    "SERVER_PORT": "808[0-2]",
-    "SPRING_DATASOURCE_URL": [{"Fn::Sub": [f"jdbc:postgresql://${{DatabaseHost}}:5432/urgency?currentSchema={schema}&sslmode=verify-full"
-                                           "&sslrootcert=/tmp/database-ca.pem", {"DatabaseHost": DATABASE_HOST}]}
-                              for schema in ("urgency", "assignments", "beds")],
-    "SPRING_DATASOURCE_USERNAME": "(urgency|assignments|beds)_app",
-    "SPRING_FLYWAY_CREATE_SCHEMAS": "false",
-    "SPRING_FLYWAY_DEFAULT_SCHEMA": "urgency|assignments|beds",
-    "SPRING_FLYWAY_SCHEMAS": "urgency|assignments|beds",
-    "URGENCY_ALLOWED_ORIGINS": [{"Fn::Sub": ["https://${PublicHost}", {"PublicHost": PUBLIC_NAME}]}],
-    "URGENCY_BASE_URL": "http://app[.]urgency[.]internal:8080",
-    "URGENCY_KAFKA_ENABLED": "false",
-}
-SPRING_TLS, CLIENT_TLS = {"DATABASE_CA", "SPRING_DATASOURCE_URL"}, {"DATABASE_CA", "PGSSLMODE", "PGSSLROOTCERT"}
-VERIFIED = {"App": SPRING_TLS, "Assignments": SPRING_TLS, "Beds": SPRING_TLS, "Provision": CLIENT_TLS, "Check": CLIENT_TLS}
-RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity", "interface-endpoint", "interface-endpoint-gb",
-         "database-instance", "database-storage-gb", "secret", "snapshot-gb-month", "restored-database-hour", "one-off-task-hour",
-         "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
-APPROVAL_DAYS = 7  # Confirmed prices and rates get old.
-LOGGED = {"requestId", "routeKey", "status", "responseLatency", "integrationErrorMessage"}
-DIGEST = "sha256:[0-9a-f]{64}"
-HOST = "^([A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?)?$"
+FIELDS = {"Type", "Properties", "Condition", "DependsOn"}
+FUNCTIONS = {"Fn::And", "Fn::Base64", "Fn::Equals", "Fn::GetAtt", "Fn::If", "Fn::ImportValue", "Fn::Join", "Fn::Sub"}
 
 
 def strict(pairs):
@@ -138,8 +65,7 @@ def load(root=ROOT):
     folder = root / "infra"
     bundle = {name: json.loads((folder / f"{name}.json").read_text(), object_pairs_hook=strict) for name in (*TEMPLATES, "plan")}
     bundle["sizes"] = {name: (folder / f"{name}.json").stat().st_size for name in TEMPLATES}
-    bundle["recipes"] = {name: (root / item["context"] / "Dockerfile").read_text()
-                         for name, item in bundle["plan"]["images"].items() if item["context"]}
+    bundle["recipes"] = {name: (root / item["context"] / "Dockerfile").read_text() for name, item in bundle["plan"]["images"].items()}
     return bundle
 
 
@@ -159,12 +85,20 @@ def get(node, *path):
     return node
 
 
-def items(value):
-    return value if isinstance(value, list) else [] if value is None else [value]
-
-
 def typed(template, kind):
     return {name: item.get("Properties") or {} for name, item in template["Resources"].items() if item.get("Type") == "AWS::" + kind}
+
+
+def ref(name):
+    return {"Ref": name}
+
+
+def attribute(name, field):
+    return {"Fn::GetAtt": [name, field]}
+
+
+def when(condition, yes, no):
+    return {"Fn::If": [condition, yes, no]}
 
 
 def references(node):
@@ -184,372 +118,63 @@ def references(node):
 
 
 def structure_problems(bundle):
-    exports, parents = {}, {}
-    for name in TEMPLATES:
-        for output in bundle[name].get("Outputs", {}).values():
-            if "Export" in output:
-                if output["Export"]["Name"] in exports:
-                    yield f"{name}: repeated export {output['Export']['Name']}"
-                exports[output["Export"]["Name"]] = name
+    exports = {}
     for name in TEMPLATES:
         template = bundle[name]
-        parameters, resources = template["Parameters"], template["Resources"]
+        parameters, resources, conditions = template["Parameters"], template["Resources"], template.get("Conditions", {})
+        for section in sorted(template.keys() - SECTIONS):
+            yield f"{name}: the section {section} is not allowed"
+        for repeated in sorted(parameters.keys() & resources.keys()):
+            yield f"{name}: {repeated} names a parameter and a resource"
         for key, item in resources.items():
+            for field in sorted(item.keys() - FIELDS):
+                yield f"{name}: the section {field} of {key} is not allowed"
             kind = item.get("Type", "").removeprefix("AWS::")
             if kind not in TYPES:
                 yield f"{name}: resource type {kind} of {key} is not allowed"
                 continue
-            listed = TYPES[kind][0].split()
-            present = (item.get("Properties") or {}).keys()
-            if not {field for field in listed if field[-1] != "?"} <= present <= {field.rstrip("?") for field in listed}:
-                yield f"{name}: missing or unexpected properties in {key}"
-        used = set()
-        for target, attribute in references(template):
-            used.add(target)
-            if attribute:
+            listed, present = TYPES[kind][0].split(), (item.get("Properties") or {}).keys()
+            for field in sorted(set(listed) - present):
+                yield f"{name}: {key} has no {field}"
+            for field in sorted(present - set(listed)):
+                yield f"{name}: {key} has an unexpected {field}"
+        for kind in SINGLE:
+            if name == "demo" and len(typed(template, kind)) != 1:
+                yield f"demo: there must be exactly one {kind}"
+        for target, field in references(template):
+            if field:
                 kind = get(resources, target, "Type") or ""
-                if attribute not in TYPES.get(kind.removeprefix("AWS::"), ())[1:]:
-                    yield f"{name}: unknown attribute {target}.{attribute}"
+                if field not in TYPES.get(kind.removeprefix("AWS::"), ())[1:]:
+                    yield f"{name}: unknown attribute {target}.{field}"
             elif target not in parameters and target not in resources and not target.startswith("AWS::"):
                 yield f"{name}: unknown reference {target}"
-        # Rules and conditions refer to parameters in the same way as resources.
-        for parameter in parameters.keys() - used - {"MonthlyLimitUsd"}:
+        for parameter in sorted(parameters.keys() - {target for target, _ in references(template)}):
             yield f"{name}: unused parameter {parameter}"
-        conditions = template.get("Conditions", {})
-        for key, item in (*resources.items(), *template.get("Outputs", {}).items()):
-            if item.get("Condition", next(iter(conditions), None)) not in (*conditions, None):
-                yield f"{name}: unknown condition of {key}"
-        for item in walk(template):
-            if isinstance(item, dict):
-                if "Fn::If" in item and item["Fn::If"][0] not in conditions:
-                    yield f"{name}: unknown condition {item['Fn::If'][0]}"
-                if "Fn::ImportValue" in item:
-                    owner = exports.get(item["Fn::ImportValue"])
-                    if owner is None or owner == name:
-                        yield f"{name}: missing export {item['Fn::ImportValue']}"
-                    else:
-                        parents.setdefault(name, set()).add(owner)
+        for node in walk(template):
+            if isinstance(node, str) and "{{resolve:" in node:
+                yield f"{name}: a dynamic reference hides its value from this review"
+            for function in sorted(key for key in node if key.startswith("Fn::") and key not in FUNCTIONS) if isinstance(node, dict) else ():
+                yield f"{name}: the function {function} is not allowed"
+            used = node.get("Fn::If", [None])[0] if isinstance(node, dict) else None
+            if used is not None and used not in conditions:
+                yield f"{name}: unknown condition {used}"
+            if isinstance(node, dict) and "Fn::ImportValue" in node and node["Fn::ImportValue"] not in exports:
+                yield f"{name}: missing export {node['Fn::ImportValue']}"
         pending = {key: {target for target, _ in references(item) if target in resources} for key, item in resources.items()}
         while ready := [key for key, needed in pending.items() if not needed & pending.keys()]:
             for key in ready:
                 del pending[key]
         if pending:
             yield f"{name}: circular references between {', '.join(sorted(pending))}"
-    for phase, item in bundle["plan"]["phases"].items():
-        for position, name in enumerate(item["stacks"]):
-            if not parents.get(name, set()) <= set(item["stacks"][:position]):
-                yield f"plan: {phase} creates {name} before the stacks it needs"
-
-
-def closure_problems(bundle):
-    """Reject what could change or add resources out of sight of the other checks."""
-    for name in TEMPLATES:
-        template = bundle[name]
-        for section in sorted(template.keys() - SECTIONS):
-            yield f"{name}: the section {section} is not allowed"
-        for node in walk(template):
-            for function in sorted(key for key in node if key.startswith("Fn::") and key not in FUNCTIONS) if isinstance(node, dict) else ():
-                yield f"{name}: the function {function} is not allowed"
-            if isinstance(node, str) and "{{resolve:" in node:
-                yield f"{name}: a dynamic reference hides its value from this review"
-        for key, item in template["Resources"].items():
-            for field in sorted(item.keys() - FIELDS):
-                yield f"{name}: the section {field} of {key} is not allowed"
-            if item.keys() & {"DeletionPolicy", "UpdateReplacePolicy"} and (name, key) not in KEPT:
-                yield f"{name}: {key} would be left behind when the stack is deleted"
-            for other in items(item.get("DependsOn")):
-                if other not in template["Resources"]:
-                    yield f"{name}: unknown reference {other}"
+        for item in template["Outputs"].values():
+            if "Export" in item:
+                exports[item["Export"]["Name"]] = name
         if bundle["sizes"][name] > 51200:
             yield f"{name}: the template is too large to be sent without an intermediate bucket"
-    services = sorted((item.get("VpcEndpointType"), json.dumps(item.get("ServiceName"))) for name in TEMPLATES
-                      for item in typed(bundle[name], "EC2::VPCEndpoint").values())
-    if services != sorted((kind, json.dumps({"Fn::Sub": "com.amazonaws.${AWS::Region}." + service})) for kind, service in ENDPOINTS):
-        yield "network: the private endpoints differ from the reviewed list"
-
-
-def exposure_problems(bundle):
-    network = bundle["network"]
-    apis = [(name, key, item) for name in TEMPLATES for key, item in typed(bundle[name], "ApiGatewayV2::Api").items()]
-    if [(name, key) for name, key, _ in apis] != [("network", "Api")]:
-        yield "network: there must be a single public API"
-    for _, _, api in apis:
-        if api.get("ProtocolType") != "HTTP" or "CorsConfiguration" in api:
-            yield "network: cross-origin access or another protocol on the public API"
-        if (api.get("DisableExecuteApiEndpoint") != {"Fn::If": ["PublicAccessEnabled", False, True]}
-                or get(network, "Parameters", "PublicAccess", "Default") != "disabled"
-                or get(network, "Conditions", "PublicAccessEnabled") != {"Fn::Equals": [{"Ref": "PublicAccess"}, "enabled"]}):
-            yield "network: public access must be disabled until it is requested"
-    routes = typed(network, "ApiGatewayV2::Route").values()
-    if {item.get("RouteKey") for item in routes} != ROUTES or len(routes) != len(ROUTES):
-        yield "network: unexpected public routes"
-    for item in typed(network, "ApiGatewayV2::Integration").values():
-        if item.get("ConnectionType") != "VPC_LINK" or item.get("IntegrationUri") != {"Ref": "Listener"}:
-            yield "network: the public API must reach only the private listener"
-        if item.get("TlsConfig") != {"Fn::If": ["InternalHttps", {"ServerNameToVerify": {"Ref": "InternalServerName"}},
-                                                {"Ref": "AWS::NoValue"}]}:
-            yield "network: the name in the private certificate is not verified"
-    planned = {key: {"ThrottlingRateLimit": item["requestsPerSecond"], "ThrottlingBurstLimit": item["burst"], "DetailedMetricsEnabled": False}
-               for key, item in bundle["plan"]["traffic"]["routes"].items()}
-    for key, item in typed(network, "ApiGatewayV2::Stage").items():
-        # The provider rejects the settings of a route that does not exist yet.
-        order = items(get(network, "Resources", key, "DependsOn"))
-        if (planned.keys() != ROUTES or item.get("RouteSettings") != planned or set(order) != typed(network, "ApiGatewayV2::Route").keys()
-                or item.get("DefaultRouteSettings") != {"ThrottlingRateLimit": 1, "ThrottlingBurstLimit": 1, "DetailedMetricsEnabled": False}):
-            yield "network: the throttling of each route differs from the one in the plan"
-        text = get(item, "AccessLogSettings", "Format") or ""
-        if not text or set(re.findall(r"\$context\.([A-Za-z.]+)", text)) - LOGGED:
-            yield "network: the access log carries personal or unexpected fields"
-    for name in TEMPLATES:
-        for item in typed(bundle[name], "ElasticLoadBalancingV2::LoadBalancer").values():
-            if item.get("Scheme") != "internal":
-                yield f"{name}: only an internal balancer is allowed"
-            if {"Key": "routing.http.preserve_host_header.enabled", "Value": "true"} not in items(item.get("LoadBalancerAttributes")):
-                yield f"{name}: the balancer must keep the published name for web"
-    if (get(network, "Parameters", "InternalTransport", "Default") != "https"
-            or get(network, "Conditions", "InternalHttps") != {"Fn::Equals": [{"Ref": "InternalTransport"}, "https"]}):
-        yield "network: internal HTTPS must be the default"
-    rules = [rule for rule in network.get("Rules", {}).values()
-             if rule.get("RuleCondition") == {"Fn::Equals": [{"Ref": "InternalTransport"}, "https"]}]
-    required = {json.dumps(item["Assert"]) for rule in rules for item in rule["Assertions"]}
-    for parameter in ("InternalCertificateArn", "InternalServerName"):
-        if json.dumps({"Fn::Not": [{"Fn::Equals": [{"Ref": parameter}, ""]}]}) not in required:
-            yield f"network: {parameter} is not required together with the private certificate"
-    for item in typed(network, "ElasticLoadBalancingV2::Listener").values():
-        certificates = {"Fn::If": ["InternalHttps", [{"CertificateArn": {"Ref": "InternalCertificateArn"}}], {"Ref": "AWS::NoValue"}]}
-        if (item.get("Port") != PUBLIC_PORT or item.get("Protocol") != {"Fn::If": ["InternalHttps", "HTTPS", "HTTP"]}
-                or item.get("Certificates") != certificates
-                or not str(get(item, "SslPolicy", "Fn::If", 1)).startswith("ELBSecurityPolicy-TLS13-1-2-")):
-            yield "network: the private listener must present its certificate with a current policy"
-    layers = {"Version": "2012-10-17", "Statement": [{
-        "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
-        "Resource": {"Fn::Sub": "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*"}}]}
-    if [item["PolicyDocument"] for item in typed(network, "EC2::VPCEndpoint").values() if "PolicyDocument" in item] != [layers]:
-        yield "network: the storage endpoint must only read image layers"
-    yield from flow_problems(bundle)
-    yield from attachment_problems(bundle)
-
-
-def flow_problems(bundle):
-    expected = {(source, target, json.dumps(port)) for source, target, port in FLOWS}
-    found = {"Ingress": [], "Egress": []}
-    for name in TEMPLATES:
-        template = bundle[name]
-        for key, item in typed(template, "EC2::SecurityGroup").items():
-            egress = [{field: value for field, value in rule.items() if field != "Description"}
-                      for rule in items(item.get("SecurityGroupEgress"))]
-            if egress != LOOPBACK_ONLY:
-                yield f"{name}: {key} keeps the default egress"
-            if "SecurityGroupIngress" in item:
-                yield f"{name}: {key} has an open rule outside the reviewed flows"
-        for direction, peer in (("Ingress", "SourceSecurityGroupId"), ("Egress", "DestinationSecurityGroupId")):
-            for key, item in typed(template, "EC2::SecurityGroup" + direction).items():
-                if item.keys() & {"CidrIp", "CidrIpv6", "SourcePrefixListId"}:
-                    yield f"{name}: {key} is an open rule"
-                if item.get("DestinationPrefixListId") == {"Ref": "StoragePrefixListId"} and item.get("ToPort") == 443:
-                    continue
-                own, other = (str(get(item, field, "Fn::GetAtt", 0)).removesuffix("Group") for field in ("GroupId", peer))
-                ends = (other, own) if direction == "Ingress" else (own, other)
-                if item.get("IpProtocol") != "tcp" or item.get("FromPort") != item.get("ToPort"):
-                    yield f"{name}: {key} opens more than one port"
-                found[direction].append((*ends, json.dumps(item.get("ToPort"))))
-        for key, item in typed(template, "EC2::Subnet").items():
-            if item.get("MapPublicIpOnLaunch") is not False:
-                yield f"{name}: {key} assigns a public address"
-    for direction, flows in found.items():
-        if len(flows) != len(expected) or set(flows) != expected:
-            yield f"network: {direction.lower()} flow differs from the reviewed list: {sorted(set(flows) ^ expected)}"
-
-
-def attachment_problems(bundle):
-    """The reviewed flows only hold if every component carries its own security group."""
-    network = bundle["network"]
-
-    def local(group):
-        return {"Fn::GetAtt": [group + "Group", "GroupId"]}
-
-    def shared(group):
-        return {"Fn::ImportValue": f"urgency-demo-{group}Group"}
-    expected = [("network", "LoadBalancer", "SecurityGroups", [local("Balancer")]), ("network", "Link", "SecurityGroupIds", [local("Link")])]
-    expected += [("network", key, "SecurityGroupIds", [local("Endpoint")]) for key, item in typed(network, "EC2::VPCEndpoint").items()
-                 if item.get("VpcEndpointType") == "Interface"]
-    expected += [(name, key, "VPCSecurityGroups", [shared("Database")]) for name in TEMPLATES
-                 for key in typed(bundle[name], "RDS::DBInstance")]
-    for output, item in network["Outputs"].items():
-        if output.endswith("Group") and item["Value"] != {"Fn::GetAtt": [output, "GroupId"]}:
-            yield f"network: the output {output} names another security group"
-    for name, key, field, value in expected:
-        if get(bundle, name, "Resources", key, "Properties", field) != value:
-            yield f"{name}: {key} does not use its own security group"
-    for name in TEMPLATES:
-        for key, item in typed(bundle[name], "ECS::Service").items():
-            own = "Web" if name == "probe" else key.removesuffix("Service")
-            placement = get(item, "NetworkConfiguration", "AwsvpcConfiguration") or {}
-            if placement.get("SecurityGroups") != [shared("Task"), shared(own)]:
-                yield f"{name}: {key} does not use its own security group"
-            if ("LoadBalancers" in item) != (own == "Web"):
-                yield f"{name}: only web can be a target of the balancer, not {key}"
-
-
-def host_problems(bundle):
-    """Web answers only to the published name and to the health check, which uses an address of the private network."""
-    services, parameter = bundle["services"], get(bundle["services"], "Parameters", "PublicHost") or {}
-    if (parameter.get("Default") != "" or parameter.get("AllowedPattern") != HOST
-            or get(services, "Conditions", "ObservedHost") != {"Fn::Not": [{"Fn::Equals": [{"Ref": "PublicHost"}, ""]}]}):
-        yield "services: the published name must default to the public address and accept only a host"
-    network = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\.0/24", get(bundle["network"], "Resources", "Vpc", "Properties", "CidrBlock") or "")
-    command = get(services, "Resources", "WebTaskDefinition", "Properties", "ContainerDefinitions", 1, "Command", 0, "Fn::Join", 1)
-    if not network or "~^" + "[.]".join(network.groups()) + "[.][0-9]+:8080" not in "\n".join(items(command)):
-        yield "services: the health check of the balancer comes from another network"
-
-
-def zone_problems(bundle):
-    """The traffic between zones is billed, and the private endpoints are in one zone only."""
-    network, zone = bundle["network"], {"Ref": "AvailabilityZoneA"}
-    if (get(network, "Outputs", "SubnetA", "Value") != {"Ref": "SubnetA"} or get(network, "Outputs", "ZoneA", "Value") != zone
-            or get(network, "Resources", "SubnetA", "Properties", "AvailabilityZone") != zone):
-        yield "network: the tasks and the database must share one zone"
-    for name in TEMPLATES:
-        for key, item in typed(bundle[name], "ECS::Service").items():
-            if get(item, "NetworkConfiguration", "AwsvpcConfiguration", "Subnets") != [{"Fn::ImportValue": "urgency-demo-SubnetA"}]:
-                yield f"{name}: {key} must stay in one zone"
-        for key, item in typed(bundle[name], "RDS::DBInstance").items():
-            if item.get("AvailabilityZone") != {"Fn::ImportValue": "urgency-demo-ZoneA"}:
-                yield f"{name}: {key} must stay in one zone"
-
-
-def workload_problems(bundle):
-    for name in TEMPLATES:
-        template = bundle[name]
-        for key, item in typed(template, "ECS::Service").items():
-            if get(item, "NetworkConfiguration", "AwsvpcConfiguration", "AssignPublicIp") != "DISABLED":
-                yield f"{name}: {key} asks for a public address"
-            deployment = item.get("DeploymentConfiguration") or {}
-            if (deployment.get("DeploymentCircuitBreaker") != {"Enable": True, "Rollback": True}
-                    or deployment.get("MinimumHealthyPercent") != 100):
-                yield f"{name}: {key} has no automatic rollback"
-            if item.get("EnableExecuteCommand") is not False:
-                yield f"{name}: {key} allows a remote shell"
-        if name == "services" and (get(template, "Parameters", "DesiredCount", "Default") != 0 or any(
-                item.get("DesiredCount") != {"Ref": "DesiredCount"} for item in typed(template, "ECS::Service").values())):
-            yield "services: the services must be stopped by default"
-        for key, item in typed(template, "ECS::TaskDefinition").items():
-            yield from (f"{name}: {key} {text}" for text in task_problems(template, key.removesuffix("TaskDefinition"), item))
-        for key, item in typed(template, "Logs::LogGroup").items():
-            if not 0 < (item.get("RetentionInDays") or 0) <= 14:
-                yield f"{name}: {key} has no short log retention"
-        for key, item in typed(template, "IAM::Role").items():
-            if item.get("AssumeRolePolicyDocument") != TRUST:
-                yield f"{name}: {key} can be assumed by something other than the tasks"
-            if not least_privilege(template, key.removesuffix("ExecutionRole"), item.get("Policies")):
-                yield f"{name}: {key} breaks least privilege"
-        for key, item in typed(template, "SecretsManager::Secret").items():
-            if "SecretString" in item or get(item, "GenerateSecretString", "PasswordLength") is None:
-                yield f"{name}: {key} must be generated by the provider"
-        yield from database_problems(name, template)
-        for key, item in typed(template, "ECR::Repository").items():
-            if get(item, "ImageScanningConfiguration", "ScanOnPush") is not True:
-                yield f"{name}: {key} has no scan on push"
-            if item.get("ImageTagMutability") != "IMMUTABLE":
-                yield f"{name}: {key} must have immutable tags"
-
-
-def least_privilege(template, own, policies):
-    """Compare the whole policy, so that no other way of writing a permission can pass."""
-    statements = [
-        {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
-        {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
-         "Resource": {"Fn::ImportValue": f"urgency-demo-{OWNERS.get(own)}RepositoryArn"}},
-        {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Resource": {"Fn::GetAtt": [own + "Logs", "Arn"]}}]
-    secrets = get(policies, 0, "PolicyDocument", "Statement", 3, "Resource")
-    if secrets is not None:
-        allowed = [{"Ref": name} for name in typed(template, "SecretsManager::Secret")]
-        if own == "Check":
-            allowed = [{"Fn::ImportValue": f"urgency-demo-{name}DatabaseSecret"} for name in ("App", "Assignments", "Beds")]
-        if own == "Provision":
-            allowed.append({"Fn::Sub": "${Database.MasterUserSecret.SecretArn}"})
-        if not isinstance(secrets, list) or not secrets or any(secret not in allowed for secret in secrets):
-            return False
-        statements.append({"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secrets})
-    return policies == [{"PolicyName": "start-task", "PolicyDocument": {"Version": "2012-10-17", "Statement": statements}}]
-
-
-def reviewed(name, value):
-    known = CLEAR[name]
-    return value in known if isinstance(known, list) else isinstance(value, str) and re.fullmatch(known, value) is not None
-
-
-def task_problems(template, own, task):
-    if "TaskRoleArn" in task:
-        yield "grants cloud permissions to the process"
-    if task.get("RuntimePlatform") != PLATFORM:
-        yield "needs the platform of the published images"
-    containers = items(task.get("ContainerDefinitions"))
-    digest = get(template, "Parameters", own + "ImageDigest") or {}
-    image = {"Fn::Sub": [f"${{Repository}}@${{{own}ImageDigest}}",
-                         {"Repository": {"Fn::ImportValue": f"urgency-demo-{OWNERS.get(own)}Repository"}}]}
-    main = containers[-1]
-    clear = {variable["Name"]: variable["Value"] for variable in items(main.get("Environment"))}
-    if not all(name in clear and reviewed(name, clear[name]) for name in VERIFIED.get(own, ())) or \
-            own in VERIFIED and get(main, "Command", 0, "Fn::Join", 1, 0) != AUTHORITY:
-        yield "does not verify the server in the database TLS"
-    for item in containers:
-        if item.get("Image") != image or digest.get("AllowedPattern") != f"^{DIGEST}$" or "Default" in digest:
-            yield "does not select its image by digest from its own repository"
-        prepare = item.get("Name") == "prepare" and item.get("Essential") is False and \
-            (item.get("EntryPoint"), item.get("Command")) == (["chmod"], ["1777", "/tmp"])
-        if item.get("User") != ("0:0" if prepare else "10001:10001") or item.get("Privileged"):
-            yield "must run unprivileged"
-        if item.get("ReadonlyRootFilesystem") is not True:
-            yield "must have a read-only root"
-        if get(item, "LinuxParameters", "Capabilities") != {"Drop": ["ALL"]}:
-            yield "must drop all capabilities"
-        names = [variable["Name"] for variable in items(item.get("Environment"))]
-        if len(names) != len(set(names)):
-            yield "repeats a variable"
-        for variable in items(item.get("Environment")):
-            if variable["Name"] not in CLEAR:
-                yield f"passes {variable['Name']} in clear and it may be a credential"
-            elif not reviewed(variable["Name"], variable["Value"]):
-                yield f"gives {variable['Name']} a value that was not reviewed"
-    wanted = {json.dumps(item["ValueFrom"]).replace(":password::", "") for entry in containers for item in items(entry.get("Secrets"))}
-    owner = get(task, "ExecutionRoleArn", "Fn::GetAtt", 0)
-    granted = {json.dumps(resource) for policy in items(get(template, "Resources", owner, "Properties", "Policies"))
-               for statement in policy["PolicyDocument"]["Statement"] if statement.get("Action") == "secretsmanager:GetSecretValue"
-               for resource in items(statement["Resource"])}
-    if wanted != granted:
-        yield "has a secret access that differs from the secrets it uses"
-
-
-def database_problems(name, template):
-    for key, database in typed(template, "RDS::DBInstance").items():
-        restored = "DBSnapshotIdentifier" in database
-        if restored != (name == "restore"):
-            yield f"{name}: only the restore drill starts from a snapshot, not {key}"
-        if database.get("PubliclyAccessible") is not False:
-            yield f"{name}: {key} must be a private database"
-        if (database.get("DBInstanceClass"), database.get("MultiAZ")) != ("db.t4g.micro", False):
-            yield f"{name}: {key} is not the priced instance"
-        if not restored and database.get("StorageEncrypted") is not True:
-            yield f"{name}: {key} must be encrypted"
-        if "MasterUserPassword" in database or not restored and database.get("ManageMasterUserPassword") is not True:
-            yield f"{name}: the password of {key} must be generated by the provider"
-        if not 1 <= (database.get("BackupRetentionPeriod") or 0) <= 35:
-            yield f"{name}: {key} has no backups"
-        if database.get("DBParameterGroupName") not in ({"Ref": "DatabaseParameters"},
-                                                        {"Fn::ImportValue": "urgency-demo-DatabaseParameters"}):
-            yield f"{name}: {key} does not require database TLS"
-        if {template["Resources"][key].get(policy) for policy in ("DeletionPolicy", "UpdateReplacePolicy")} != {"Snapshot"}:
-            yield f"{name}: {key} must leave a final snapshot"
-        if restored and template["Resources"][key].get("Condition") != "SnapshotGiven":
-            yield f"{name}: {key} must wait for a snapshot"
-    for key, item in typed(template, "RDS::DBParameterGroup").items():
-        if get(item, "Parameters", "rds.force_ssl") != "1":
-            yield f"{name}: {key} does not require database TLS"
 
 
 def label_problems(bundle):
-    expected = {"project": "urgency-demo", "retire-by": {"Ref": "RetireBy"}}
+    expected = {"project": "urgency-demo", "retire-at": ref("RetireAt")}
     for name in TEMPLATES:
         for key, item in bundle[name]["Resources"].items():
             kind, properties = item.get("Type", "").removeprefix("AWS::"), item.get("Properties") or {}
@@ -558,74 +183,171 @@ def label_problems(bundle):
                 tags = {tag["Key"]: tag["Value"] for tag in tags}
             if tags != (None if kind in UNTAGGED else expected):
                 yield f"{name}: {key} must carry exactly the reviewed tags"
-            names = {**properties, **(get(properties, "Budget") or {})}
-            for field in NAMES & names.keys() - ({"Family"} if kind == "RDS::DBParameterGroup" else set()):
-                if isinstance(names[field], str) and not re.fullmatch(r"/?(urgency[-./a-z]*|app|assignments|beds)", names[field]):
+            labels = [properties.get("Name"), properties.get("RepositoryName"), get(properties, "Budget", "BudgetName"),
+                      get(properties, "VpcOriginEndpointConfig", "Name"), get(properties, "DistributionConfig", "Comment"),
+                      get(properties, "VisibilityConfig", "MetricName")]
+            for label in filter(None, labels):
+                if not re.fullmatch(r"/?urgency-[-/a-z]+", label):
                     yield f"{name}: {key} needs a neutral name"
 
 
-def usage(bundle, phase):
-    """Count in the templates what is billed by the hour or by the month."""
-    found = dict.fromkeys(("fargate-vcpu", "fargate-gb", "load-balancer", "interface-endpoint", "database-instance",
-                           "database-storage-gb", "secret", "snapshot-gb-month"), 0)
-    for name in bundle["plan"]["phases"][phase]["stacks"]:
-        template = bundle[name]
-        for service in typed(template, "ECS::Service").values():
-            task = get(template, "Resources", get(service, "TaskDefinition", "Ref"), "Properties") or {}
-            found["fargate-vcpu"] += int(task.get("Cpu", 0)) / 1024
-            found["fargate-gb"] += int(task.get("Memory", 0)) / 1024
-        found["load-balancer"] += len(typed(template, "ElasticLoadBalancingV2::LoadBalancer"))
-        found["interface-endpoint"] += sum(len(items(item.get("SubnetIds"))) for item in typed(template, "EC2::VPCEndpoint").values()
-                                           if item.get("VpcEndpointType") == "Interface")
-        found["secret"] += len(typed(template, "SecretsManager::Secret"))
-        for database in typed(template, "RDS::DBInstance").values():
-            found["database-instance"] += 1
-            found["database-storage-gb"] += int(database.get("AllocatedStorage", 0))
-            found["secret"] += database.get("ManageMasterUserPassword") is True
-            # The copy before an update, the final one and that of the restored instance are billed until they are deleted.
-            found["snapshot-gb-month"] += 3 * int(database.get("AllocatedStorage", 0)) * bundle["plan"]["snapshotDays"] / 30
-    return found
+def exposure_problems(bundle):
+    demo = bundle["demo"]
+    resources, conditions = demo["Resources"], demo["Conditions"]
+    if (get(demo, "Parameters", "PublicAccess", "Default") != "disabled" or get(demo, "Parameters", "Power", "Default") != "off"
+            or conditions != {"On": equals("Power", "on"), "Open": equals("PublicAccess", "enabled"),
+                              "PrivateLeg": {"Fn::And": [equals("Power", "on"), equals("OriginLeg", "private")]}}):
+        yield "demo: the machine and its public address must be off until they are requested"
+    if "Default" in demo["Parameters"]["OriginLeg"] or demo["Parameters"]["OriginLeg"].get("AllowedValues") != ["http", "private"]:
+        yield "demo: how the content network reaches the machine must be decided, not assumed"
+    rules = {name: (rule.get("RuleCondition"), [item["Assert"] for item in rule["Assertions"]]) for name, rule in demo.get("Rules", {}).items()}
+    if rules != {"OpenNeedsMachine": (equals("PublicAccess", "enabled"), [equals("Power", "on")])}:
+        yield "demo: the rule of the public address differs from the reviewed one"
+    group = resources["MachineGroup"]["Properties"]
+    if group.get("SecurityGroupIngress") != [{"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourcePrefixListId": ref("OriginPrefixList")}]:
+        yield "demo: only the content network may reach the machine, and only on port 8080"
+    if group.get("SecurityGroupEgress") != [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0"}]:
+        yield "demo: the machine may only start HTTPS connections"
+    if get(resources, "Subnet", "Properties", "MapPublicIpOnLaunch") is not False:
+        yield "demo: the subnet gives public addresses by itself"
+    config = resources["Distribution"]["Properties"]["DistributionConfig"]
+    if config.get("Enabled") != when("Open", True, False):
+        yield "demo: the public address must be closed until it is requested"
+    if config.get("IPV6Enabled") is not False or config.get("ViewerCertificate") != {"CloudFrontDefaultCertificate": True} or "Aliases" in config:
+        yield "demo: the public address must be the one of the provider, with its certificate"
+    if config.get("WebACLId") != attribute("Firewall", "Arn") or get(resources, "Firewall", "Properties", "Scope") != "CLOUDFRONT":
+        yield "demo: the free plan requires the access list of the address"
+    if config.keys() & {"Logging"}:
+        yield "demo: the visits must not be logged with their addresses"
+    everything = get(config, "DefaultCacheBehavior") or {}
+    files = get(config, "CacheBehaviors") or []
+    if {item.get("ViewerProtocolPolicy") for item in (everything, *files)} != {"redirect-to-https"}:
+        yield "demo: the visitors must use HTTPS"
+    # Identifiers of the managed policies: nothing cached, cached by path, and every header of the visitor towards the machine.
+    cached = [(item.get("PathPattern"), item.get("CachePolicyId")) for item in (everything, *files)]
+    if cached != [(None, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"), ("/assets/*", "658327ea-f89d-4fab-a63d-7e88639e58f6")]:
+        yield "demo: only the static files can be cached"
+    if {item.get("OriginRequestPolicyId") for item in (everything, *files)} != {"216adef6-5c7f-47e4-b989-5492eafa07d3"}:
+        yield "demo: web needs the published name and the session of each visitor"
+    kept = {item.get("ErrorCode") for item in config.get("CustomErrorResponses") or [] if item.get("ErrorCachingMinTTL") == 0}
+    if kept != {400, 403, 404, 405, 414, 500, 501, 502, 503, 504}:
+        yield "demo: the error of one visitor would be shown to the others"
+    leg = {"HTTPPort": 8080, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only"}
+    nothing = ref("AWS::NoValue")
+    if config.get("Origins") != [{
+            "Id": "machine",
+            "DomainName": when("On", when("PrivateLeg", attribute("Machine", "PrivateDnsName"), attribute("Machine", "PublicDnsName")), "www.example.com"),
+            "VpcOriginConfig": when("PrivateLeg", {"VpcOriginId": attribute("PrivateOrigin", "Id")}, nothing),
+            "CustomOriginConfig": when("PrivateLeg", nothing, leg)}]:
+        yield "demo: the content network must reach only the machine, in the decided way"
+    private = get(resources, "PrivateOrigin", "Properties", "VpcOriginEndpointConfig") or {}
+    if private != {"Name": "urgency-demo", "Arn": machine_arn(), **leg} or get(resources, "PrivateOrigin", "Condition") != "PrivateLeg":
+        yield "demo: the private origin must be the machine, and only when it was decided"
 
 
-def traffic_units(plan, phase):
-    """What is billed when every public route is called at its limit during the whole phase."""
-    hours, calls, metered, sent, received = plan["phases"][phase]["hours"], 0, 0, 0, 0
-    for route in plan["traffic"]["routes"].values():
-        number = route["requestsPerSecond"] * hours * 3600 + route["burst"]
-        calls += number
-        metered += number * max(1, *(math.ceil(route[field] / 512) for field in ("requestKb", "responseKb")))
-        sent += number * route["responseKb"] / 1e6
-        received += number * route["requestKb"] / 1e6
-    usual = {rate["item"]: rate["units"][phase] for rate in plan["rates"]}["log-gb"]
-    return {"api-million-requests": metered / 1e6, "outbound-gb": sent, "log-gb": usual + calls * plan["traffic"]["logKb"] / 1e6,
-            "load-balancer-capacity": max(1, (sent + received) / hours)}
+def equals(name, value):
+    return {"Fn::Equals": [ref(name), value]}
 
 
-def estimate_clp(plan, phase, units=None):
-    hours = plan["phases"][phase]["hours"]
+def machine_arn():
+    return {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Machine}"}
+
+
+def machine_problems(bundle):
+    demo, plan = bundle["demo"], bundle["plan"]
+    resources = demo["Resources"]
+    machine = resources["Machine"]["Properties"]
+    for name in ("Machine", "Retirement", "RetirementRole", "Release"):
+        if resources[name].get("Condition") != "On":
+            yield f"demo: {name} must exist only while the machine is on"
+    if machine.get("InstanceType") != plan["machine"]:
+        yield "demo: the machine is not the priced one"
+    if machine.get("CreditSpecification") != {"CPUCredits": "standard"}:
+        yield "demo: without standard credits a busy processor has no spending limit"
+    if machine.get("InstanceInitiatedShutdownBehavior") != "terminate":
+        yield "demo: the machine must disappear when it shuts itself down"
+    if get(resources, "MachineDefaults", "Properties", "LaunchTemplateData") != {
+            "MetadataOptions": {"HttpEndpoint": "enabled", "HttpTokens": "required", "HttpPutResponseHopLimit": 1}} or machine.get("LaunchTemplate") != {
+            "LaunchTemplateId": ref("MachineDefaults"), "Version": attribute("MachineDefaults", "LatestVersionNumber")}:
+        yield "demo: the containers could read the credentials of the machine"
+    if machine.get("NetworkInterfaces") != [{"DeviceIndex": "0", "SubnetId": ref("Subnet"), "GroupSet": [ref("MachineGroup")],
+                                             "AssociatePublicIpAddress": True, "DeleteOnTermination": True}]:
+        yield "demo: the machine must use only the reviewed network interface"
+    size = next((rate["units"]["ENT-04"]["usual"] for rate in plan["rates"] if rate["item"] == "disk-gb"), None)
+    if machine.get("BlockDeviceMappings") != [{"DeviceName": "/dev/xvda", "Ebs": {
+            "VolumeType": "gp3", "VolumeSize": size, "Encrypted": True, "DeleteOnTermination": True}}]:
+        yield "demo: the disk must be encrypted, priced and deleted with the machine"
+    lines = get(machine, "UserData", "Fn::Base64", "Fn::Join", 1)
+    if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines) or len("\n".join(lines)) > 16384:
+        yield "demo: the start of the machine must be a fixed text: a change of its data stops it"
+    target = {"Arn": "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances", "RoleArn": attribute("RetirementRole", "Arn"),
+              "Input": {"Fn::Sub": '{"InstanceIds":["${Machine}"]}'}}
+    if resources["Retirement"]["Properties"] != {
+            "Name": "urgency-demo-retirement", "State": "ENABLED", "ScheduleExpression": {"Fn::Sub": "at(${RetireAt})"},
+            "ScheduleExpressionTimezone": "UTC", "FlexibleTimeWindow": {"Mode": "OFF"}, "Target": target}:
+        yield "demo: the machine must be deleted on the approved date without anyone"
+    if any("Default" in bundle[name]["Parameters"]["RetireAt"] for name in TEMPLATES):
+        yield "demo: the retirement needs an explicit date"
+    arguments = [f"{name.upper()}=${{{name.capitalize()}Digest}}" for name in IMAGES]
+    released = "\n".join(["HOST=${Distribution.DomainName}", "REGISTRY=${Registry}", *arguments, "COMPOSE_VERSION=${ComposeVersion}",
+                          "COMPOSE_SHA256=${ComposeSha256}", "RETIRE_AT=${RetireAt}"])
+    if resources["Release"]["Properties"].get("Value") != {"Fn::Sub": [released, {"Registry": {"Fn::ImportValue": "urgency-demo-Registry"}}]}:
+        yield "demo: the machine must receive its release from the parameters of the stack"
+    for name in IMAGES:
+        digest = demo["Parameters"].get(name.capitalize() + "Digest") or {}
+        if digest.get("AllowedPattern") != f"^{DIGEST}$" or "Default" in digest:
+            yield f"demo: {name} must be chosen by digest"
+
+
+def permission_problems(bundle):
+    """Compare each role whole, so that no other way of writing a permission can pass."""
+    def allow(action, resource):
+        return {"Effect": "Allow", "Action": action, "Resource": resource}
+
+    def role(service, name, *statements, **guard):
+        return {"AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
+                    {"Effect": "Allow", "Principal": {"Service": service}, "Action": "sts:AssumeRole", **guard}]},
+                "Policies": [{"PolicyName": name, "PolicyDocument": {"Version": "2012-10-17", "Statement": list(statements)}}]}
+    expected = {
+        "MachineRole": role("ec2.amazonaws.com", "run-demo",
+            allow("ssm:GetParameter", {"Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/urgency-demo/release"}),
+            allow("ecr:GetAuthorizationToken", "*"),
+            allow(["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                  [{"Fn::ImportValue": f"urgency-demo-{name.capitalize()}RepositoryArn"} for name in IMAGES]),
+            allow(["ssm:UpdateInstanceInformation", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+                   "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"], "*")),
+        "RetirementRole": role("scheduler.amazonaws.com", "retire-machine", allow("ec2:TerminateInstances", machine_arn()),
+            Condition={"StringEquals": {"aws:SourceAccount": ref("AWS::AccountId")}})}
+    found = {key: {field: value for field, value in item.items() if field != "Tags"} for name in TEMPLATES
+             for key, item in typed(bundle[name], "IAM::Role").items()}
+    for name in sorted(expected.keys() | found.keys()):
+        if found.get(name) != expected.get(name):
+            yield f"demo: the permissions of {name} differ from the reviewed ones"
+    if get(bundle["demo"], "Resources", "MachineProfile", "Properties", "Roles") != [ref("MachineRole")]:
+        yield "demo: the machine must use only its own role"
+
+
+def amount_clp(plan, phase, case, hours=None):
+    """Cost with tax. The worst case adds the hours of a late retirement."""
+    hours = (hours or plan["phases"][phase]["hours"]) + (plan["lateHours"] if case == "worst" else 0)
     factor = {"hour": hours, "month": hours / 730, "total": 1}
-    usd = sum(rate["usd"] * (units or {}).get(rate["item"], rate["units"][phase]) * factor[rate["basis"]] for rate in plan["rates"])
+    usd = sum(rate["usd"] * rate["units"][phase][case] * factor[rate["basis"]] for rate in plan["rates"])
     return usd * (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
-
-
-def worst_clp(plan, phase):
-    return estimate_clp(plan, phase, traffic_units(plan, phase))
 
 
 def cost_problems(bundle):
     plan, foundation = bundle["plan"], bundle["foundation"]
-    rates = {rate["item"]: rate for rate in plan["rates"]}
-    for name in sorted(RATES ^ rates.keys()):
+    if plan["phases"].keys() != {"ENT-00", "ENT-04"} or any(item["stacks"] != list(TEMPLATES) for item in plan["phases"].values()):
+        yield "plan: the phases or their stacks differ from the reviewed ones"
+    if plan["lateHours"] < 24:
+        yield "plan: the worst case must include a day of late retirement"
+    for name in sorted(RATES ^ {rate["item"] for rate in plan["rates"]}):
         yield f"plan: the estimate leaves out or adds {name}"
-    if not plan["phases"]:
-        yield "plan: there are no phases"
+    for rate in plan["rates"]:
+        if any(units["worst"] < units["usual"] for units in rate["units"].values()) or not rate.get("control"):
+            yield f"plan: the worst case of {rate['item']} must be bounded by something"
     for phase, item in plan["phases"].items():
-        for name, amount in usage(bundle, phase).items():
-            if get(rates, name, "units", phase) != amount:
-                yield f"plan: {phase} usage of {name} is {amount} in the templates"
-        if not 0 < estimate_clp(plan, phase) <= item["limitClp"]:
-            yield f"plan: the estimate of {phase} exceeds its limit"
-        if RATES <= rates.keys() and worst_clp(plan, phase) > item["limitClp"]:
+        if amount_clp(plan, phase, "worst") > item["limitClp"]:
             yield f"plan: the worst case of {phase} exceeds its limit"
         if not 0 < item["budgetUsd"] * plan["clpPerUsd"]["value"] <= item["limitClp"]:
             yield f"plan: the budget of {phase} exceeds its limit"
@@ -635,48 +357,43 @@ def cost_problems(bundle):
     if "Default" in limit or limit["MaxValue"] != max(item["budgetUsd"] for item in plan["phases"].values()):
         yield "foundation: the budget must be chosen for the approved phase and never exceed the largest one"
     budgets = list(typed(foundation, "Budgets::Budget").values())
-    if [get(item, "Budget", "BudgetLimit") for item in budgets] != [{"Amount": {"Ref": "MonthlyLimitUsd"}, "Unit": "USD"}]:
+    if [get(item, "Budget", "BudgetLimit") for item in budgets] != [{"Amount": ref("MonthlyLimitUsd"), "Unit": "USD"}]:
         yield "foundation: there must be one budget with the approved limit"
-    alarms = {(get(entry, "Notification", "NotificationType"), get(entry, "Notification", "Threshold"))
-              for item in budgets for entry in items(item.get("NotificationsWithSubscribers")) if entry.get("Subscribers")}
-    if not {("ACTUAL", 50), ("ACTUAL", 80), ("ACTUAL", 100), ("FORECASTED", 100)} <= alarms:
-        yield "foundation: missing budget alarm"
+    alarms = {(get(entry, "Notification", "NotificationType"), get(entry, "Notification", "Threshold")) for item in budgets
+              for entry in item.get("NotificationsWithSubscribers") or []
+              if entry.get("Subscribers") == [{"SubscriptionType": "EMAIL", "Address": ref("AlertAddress")}]}
+    for kind, level in (("ACTUAL", 50), ("ACTUAL", 80), ("ACTUAL", 100), ("FORECASTED", 100)):
+        if (kind, level) not in alarms:
+            yield f"foundation: missing the {kind.lower()} alarm at {level} %"
 
 
 def image_problems(bundle):
     images = bundle["plan"]["images"]
     if tuple(images) != IMAGES:
         yield "plan: unexpected image inventory"
-    repositories = {item.get("RepositoryName") for item in typed(bundle["foundation"], "ECR::Repository").values()}
-    if {item["repository"] for item in images.values()} != repositories:
+    repositories = typed(bundle["foundation"], "ECR::Repository")
+    if sorted(item["repository"] for item in images.values()) != sorted(item.get("RepositoryName") for item in repositories.values()):
         yield "plan: the inventory and the repositories differ"
+    for key, item in repositories.items():
+        if get(item, "ImageScanningConfiguration", "ScanOnPush") is not True:
+            yield f"foundation: {key} has no scan on push"
+        if item.get("ImageTagMutability") != "IMMUTABLE":
+            yield f"foundation: {key} must have immutable tags"
     for name, item in images.items():
-        if not item["base"] or not all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"]):
+        recipe = bundle["recipes"][name]
+        if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
             yield f"plan: {name} needs a base image with version and digest"
+        if re.findall(r"^FROM (\S+)", recipe, re.M) != item["base"]:
+            yield f"plan: the base image of {name} differs from its Dockerfile"
+        if re.findall(r"^EXPOSE (\d+)$", recipe, re.M) != ([str(item["port"])] if item["port"] else []):
+            yield f"plan: the port of {name} differs from its Dockerfile"
         if item["digest"] is not None:
             yield f"plan: {name} declares a published digest. Keep it in the release record"
-        if item["context"]:
-            recipe = bundle["recipes"][name]
-            if re.findall(r"^FROM (\S+)", recipe, re.M) != item["base"]:
-                yield f"plan: the base image of {name} differs from its Dockerfile"
-            if f"EXPOSE {item['port']}\n" not in recipe:
-                yield f"plan: the port of {name} differs from its Dockerfile"
-            task = get(bundle["services"], "Resources", name.capitalize() + "TaskDefinition", "Properties", "ContainerDefinitions", 1) or {}
-            lines = items(get(task, "Command", 0, "Fn::Join", 1))
-            start = re.findall(r"^ENTRYPOINT (.*)$", recipe, re.M)
-            if name == "web":
-                same = start == ['["nginx", "-g", "daemon off;"]'] and lines[-1:] == ['exec nginx -c /tmp/nginx.conf -g "daemon off;"']
-            else:
-                words = json.loads(start[0]) if len(start) == 1 and re.fullmatch(r'\["java", .*\]', start[0]) else None
-                same = words is not None and lines == [AUTHORITY, "exec " + " ".join(words)]
-            if not same or task.get("EntryPoint") != ["sh", "-ec"]:
-                yield f"services: {name} does not start with the command of its image"
 
 
 def problems(bundle):
-    checks = (structure_problems, closure_problems, exposure_problems, host_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
     found = []
-    for check in checks:
+    for check in (structure_problems, label_problems, exposure_problems, machine_problems, permission_problems, cost_problems, image_problems):
         try:
             found += check(bundle)
         except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as error:
@@ -697,18 +414,25 @@ def moment(value):
     return found if found.tzinfo else None
 
 
-def approval_problems(plan, approval):
-    """The form of an approval, before its figures are compared with anything."""
+def approval_problems(plan, phase, approval):
+    """The form of an approval and its figures, before it is compared with anything that would be applied."""
+    if not isinstance(approval, dict) or approval.get("phase") != phase:
+        yield f"{phase} is not authorized"
+        return
     prices = approval.get("usd") if isinstance(approval.get("usd"), dict) else {}
-    for name in ("limitClp", "budgetUsd", "clpPerUsd"):
+    for name in ("limitClp", "budgetUsd"):
         if not positive(approval.get(name)):
             yield f"approval: {name} must be a positive number"
-    if not positive(approval.get("taxPercent")) and (type(approval.get("taxPercent")) is not int or approval["taxPercent"] != 0):
-        yield "approval: taxPercent must be zero or a positive number"
+    for name in ("clpPerUsd", "taxPercent"):
+        low, high = plan[name]["range"]
+        if type(approval.get(name)) not in (int, float) or not low <= approval[name] <= high:
+            yield f"approval: {name} must be a number between {low} and {high}"
     for rate in plan["rates"]:
-        price = prices.get(rate["item"])
-        if not positive(price) and not (rate.get("mayBeZero") and type(price) in (int, float) and price == 0):
-            yield f"approval: the confirmed price of {rate['item']} must be a positive number"
+        low, high = rate["usd"] / 2, rate["usd"] * 2
+        if not positive(prices.get(rate["item"])) or not low <= prices[rate["item"]] <= high:
+            yield f"approval: the confirmed price of {rate['item']} must be a number between {low:g} and {high:g}. Outside it, review the plan"
+    for name in sorted(prices.keys() - {rate["item"] for rate in plan["rates"]}):
+        yield f"approval: unknown price {name}"
     for name in ("startsAt", "retireAt"):
         if moment(approval.get(name)) is None:
             yield f"approval: {name} must be a date and time with its offset"
@@ -716,45 +440,61 @@ def approval_problems(plan, approval):
         date.fromisoformat(approval.get("approvedOn"))
     except (TypeError, ValueError):
         yield "approval: approvedOn must be a date"
-    if approval.get("internalName") not in ("owned", "registered", "http"):
-        yield "approval: internalName must record the decision about the private certificate: owned, registered or http"
-    if approval.get("internalName") == "registered" and not positive(approval.get("registrationClp")):
-        yield "approval: registrationClp must record the amount approved to register the name, outside the limit of the phase"
+    if approval.get("originLeg") not in ("http", "private"):
+        yield "approval: originLeg must record how the content network reaches the machine: http or private"
 
 
-def phase_problems(bundle, phase, approval, parameters=None, now=None):
+def approved_values(phase, approval):
+    """The parameters that only repeat what was approved."""
+    found = list(approval_problems(load()["plan"], phase, approval))
+    if found:
+        raise SystemExit("\n".join(found))
+    retirement = utc(approval["retireAt"])
+    return {"foundation": {"MonthlyLimitUsd": str(approval["budgetUsd"]), "RetireAt": retirement},
+            "demo": {"RetireAt": retirement, "OriginLeg": approval["originLeg"]}}
+
+
+def utc(text):
+    return moment(text).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def phase_problems(plan, phase, approval, now=None):
     """Each phase needs its own approval, with the prices confirmed for it. One never opens the other."""
-    plan, now = bundle["plan"], now or datetime.now(timezone.utc)
-    item = plan["phases"][phase]
-    if not isinstance(approval, dict) or approval.get("phase") != phase:
-        return [f"{phase} is not authorized"]
-    found = list(approval_problems(plan, approval))
+    found = list(approval_problems(plan, phase, approval))
     if found:
         return found
+    item, now = plan["phases"][phase], now or datetime.now(timezone.utc)
     confirmed = {**plan, "rates": [{**rate, "usd": approval["usd"][rate["item"]]} for rate in plan["rates"]],
                  **{name: {"value": approval[name]} for name in ("clpPerUsd", "taxPercent")}}
-    if not worst_clp(confirmed, phase) <= approval["limitClp"] <= item["limitClp"]:
-        found.append(f"{phase}: the approved limit does not cover the worst case or exceeds the planned limit")
-    if approval["budgetUsd"] * approval["clpPerUsd"] > approval["limitClp"]:
-        found.append(f"{phase}: the budget exceeds the approved limit at the confirmed rate")
     approved, start, end = date.fromisoformat(approval["approvedOn"]), moment(approval["startsAt"]), moment(approval["retireAt"])
+    hours = (end - start).total_seconds() / 3600
+    if not 0 < hours <= item["hours"]:
+        return [f"{phase}: the retirement must follow the approved start within {item['hours']} hours"]
+    if approval["limitClp"] > item["limitClp"]:
+        found.append(f"{phase}: the approved limit exceeds the planned one")
+    if amount_clp(confirmed, phase, "worst", hours) > approval["limitClp"]:
+        found.append(f"{phase}: the approved limit does not cover the worst case")
+    first, last = (value.astimezone(timezone.utc) for value in (start, end))
+    months = (last.year - first.year) * 12 + last.month - first.month + 1
+    if approval["budgetUsd"] * months * approval["clpPerUsd"] > approval["limitClp"]:
+        found.append(f"{phase}: the budget starts again each month and {months} of them exceed the approved limit")
     if not approved <= now.astimezone(start.tzinfo).date() or now > end or not approved <= start.date() <= approved + timedelta(days=APPROVAL_DAYS):
         found.append(f"{phase}: the approval is not valid now: it lasts until the retirement and must start within {APPROVAL_DAYS} days")
-    if not start < end or (end - start).total_seconds() > item["hours"] * 3600:
-        found.append(f"{phase}: the retirement must follow the approved start within {item['hours']} hours")
-    if parameters is None:
-        return [*found, f"{phase}: the parameters to apply are missing"]
-    return found + [line for stack in item["stacks"] for line in parameter_problems(bundle, stack, approval, parameters.get(stack))]
+    return found
 
 
-def parameter_problems(bundle, stack, approval, listed):
-    """What is applied must be what was approved. The values are never shown."""
+def values_of(listed):
+    return {item["ParameterKey"]: item["ParameterValue"] for item in listed}
+
+
+def parameter_problems(bundle, stack, listed):
+    """What the template itself would refuse. The values are never shown."""
     if not isinstance(listed, list) or not all(
             isinstance(item, dict) and item.keys() == {"ParameterKey", "ParameterValue"} and all(isinstance(value, str) for value in item.values())
             for item in listed):
         yield f"{stack}: the parameters must be a list of ParameterKey and ParameterValue texts"
         return
-    declared, values = bundle[stack]["Parameters"], {item["ParameterKey"]: item["ParameterValue"] for item in listed}
+    declared, values = bundle[stack]["Parameters"], values_of(listed)
     if len(values) != len(listed):
         yield f"{stack}: repeated parameter"
     for name in sorted(values.keys() - declared.keys()):
@@ -763,24 +503,49 @@ def parameter_problems(bundle, stack, approval, listed):
         if name not in values:
             if "Default" not in rules:
                 yield f"{stack}: missing parameter {name}"
-        elif (not re.fullmatch(rules.get("AllowedPattern", ".*"), values[name], re.S)
-                or values[name] not in map(str, rules.get("AllowedValues", [values[name]]))):
+            continue
+        accepted = re.fullmatch(rules.get("AllowedPattern", ".*"), values[name], re.S) and values[name] in rules.get("AllowedValues", [values[name]])
+        if accepted and rules["Type"] == "Number":
+            accepted = re.fullmatch("[0-9]+([.][0-9]+)?", values[name]) and rules["MinValue"] <= float(values[name]) <= rules["MaxValue"]
+        if not accepted:
             yield f"{stack}: the value of {name} is not accepted by the template"
-    if values.get("RetireBy") != moment(approval["retireAt"]).date().isoformat():
-        yield f"{stack}: RetireBy differs from the approved retirement"
-    if stack == "foundation" and values.get("MonthlyLimitUsd") != str(approval["budgetUsd"]):
-        yield "foundation: MonthlyLimitUsd differs from the approved budget"
-    if stack == "network" and (values.get("InternalTransport") == "http") != (approval["internalName"] == "http"):
-        yield "network: InternalTransport differs from the approved decision"
+        elif values[name] == "sha256:" + "0" * 64:
+            yield f"{stack}: {name} does not name a published image"
+
+
+def change_problems(bundle, phase, stack, documents, now=None):
+    """Everything that must be true before a change is applied: its parameters, its approval and its images."""
+    plan = bundle["plan"]
+    found = list(parameter_problems(bundle, stack, documents.get(stack)))
+    values = values_of(documents[stack]) if not found else {}
+    running = values.get("Power", "off") == "on"
+    if stack == "demo" and not found:
+        if values.get("PublicAccess") == "enabled" and not running:
+            found.append("demo: the public address cannot be open without a machine")
+        elif not running:
+            return found  # Removing the machine never needs an approval, even after its date.
+    approval = documents.get(phase)
+    listed = phase_problems(plan, phase, approval, now)
+    if listed or found:
+        return found + listed
+    approved = approved_values(phase, approval)[stack]
+    found += [f"{stack}: {name} differs from the approved value" for name in approved if values[name] != approved[name]]
+    if stack == "demo":
+        release = documents.get("release")
+        found += release_problems(release)
+        if not found:
+            found += [f"demo: {name.capitalize()}Digest is not the recorded image of {name}" for name in IMAGES
+                      if values[name.capitalize() + "Digest"] != release["images"][name]["digest"]]
+    return found
 
 
 def release_problems(release):
-    """A release record names what is published, its scans and the revision to go back to."""
+    """A release record names what is published, its scans and the images to go back to."""
     def table(value):
         return value if isinstance(value, dict) else {}
 
     def matches(pattern, value):
-        return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+        return isinstance(value, str) and re.fullmatch(pattern, value) is not None and value != "sha256:" + "0" * 64
     release = table(release)
     found, images = [], table(release.get("images"))
     digests = [get(images, name, "digest") for name in IMAGES]
@@ -790,29 +555,30 @@ def release_problems(release):
         found.append("release: the images must be exactly those of the inventory")
     if not all(matches(DIGEST, digest) for digest in digests) or len(set(digests)) != len(IMAGES):
         found.append("release: each image needs its own digest")
-    for name, image in images.items():
-        image = table(image)
+    for name in (name for name in IMAGES if name in images):
+        image = table(images[name])
+        if image.get("platform") != PLATFORM:
+            found.append(f"release: {name} needs the platform {PLATFORM}, the one of the machine")
+        if name == "deploy":  # Four text files of this repository. The scanner does not read it.
+            continue
         scan = table(image.get("scan"))
-        if image.get("platform") != "linux/amd64":
-            found.append(f"release: {name} needs the platform linux/amd64, the one of the tasks")
         if scan.get("status") != "COMPLETE":
             found.append(f"release: the scan of {name} is not complete")
         for level in ("critical", "high", "medium"):
             count = scan.get(level)
             if type(count) is not int or count < 0:
                 found.append(f"release: the scan of {name} has no count of {level} findings")
-            elif count and (level == "critical" or scan.get(level + "Accepted") is not True):
-                found.append(f"release: {name} has {level} findings" + ("" if level == "critical" else " without a recorded decision"))
+            elif count and level == "critical":
+                found.append(f"release: {name} has critical findings")
+            elif count and scan.get(level + "Accepted") is not True:
+                found.append(f"release: {name} has {level} findings without a recorded decision")
     previous = release.get("previous")
     if not previous:
-        return found + ([] if release.get("first") is True else ["release: missing previous revision to go back to"])
-    previous = table(previous)
-    stable = table(previous.get("images"))
+        return found + ([] if release.get("first") is True else ["release: missing previous images to go back to"])
+    stable = table(table(previous).get("images"))
     if (set(stable) != set(IMAGES) or not all(matches(DIGEST, digest) for digest in stable.values())
-            or not matches("[0-9a-f]{40}", previous.get("commit")) or previous["commit"] == release.get("commit")):
-        found.append("release: the previous revision is incomplete")
-    if not matches("[A-Za-z][A-Za-z0-9-]+", previous.get("snapshot")):
-        found.append("release: missing database snapshot taken before the update")
+            or not matches("[0-9a-f]{40}", table(previous).get("commit")) or previous["commit"] == release.get("commit")):
+        found.append("release: the previous images are incomplete")
     return found
 
 
@@ -829,6 +595,8 @@ IDENTITY = {
 # Compared with the whole host, so that a longer name with an allowed beginning is reported.
 NEUTRAL = {"email address": {"users.noreply.github.com"},
            "external domain": {"aws.amazon.com", "docs.aws.amazon.com", "127.0.0.1", "urgency.internal"}}
+# Compared with its path, because the host alone also serves personal pages.
+TOOLS = "https://github.com/docker/compose/releases/"
 # Generated by build tools, with many legitimate addresses. The other patterns still apply to them.
 THIRD_PARTY = ("gradlew", "gradlew.bat", "web/package-lock.json")
 # Earlier versions are never rewritten. This one holds an invented name, the sample of a negative case.
@@ -840,6 +608,7 @@ def identity_problems(texts, terms=()):
     patterns = {**IDENTITY, **{f"private term {number}": "(?i)" + re.escape(term) for number, term in enumerate(terms, 1)}}
     found = []
     for name, text in texts.items():
+        text = text.replace(TOOLS, "")
         for kind, pattern in patterns.items():
             if kind == "external domain" and name.split(" ")[-1] in THIRD_PARTY:
                 continue
@@ -852,7 +621,7 @@ def identity_problems(texts, terms=()):
 
 
 def published_texts(root=ROOT):
-    """Everything that a push would show: files, their earlier versions, paths, messages and authors."""
+    """Everything that a push of any reference would show: files, earlier versions, paths, names, messages and authors."""
     def git(*arguments, data=None):
         return subprocess.run(["git", "-C", str(root), *arguments], input=data, capture_output=True, check=True).stdout
     tracked = {}
@@ -860,7 +629,7 @@ def published_texts(root=ROOT):
         fields, name = entry.split(b"\t", 1)
         tracked[name.decode("utf-8", "replace")] = fields.split()[1]
     texts = {name: (root / name).read_text("utf-8", "replace") for name in tracked if (root / name).is_file()}
-    objects = dict(line.split(b" ", 1) for line in git("rev-list", "--objects", "HEAD").splitlines() if b" " in line)
+    objects = dict(line.split(b" ", 1) for line in git("rev-list", "--objects", "--all", "HEAD").splitlines() if b" " in line)
     texts["paths"] = "\n".join(sorted({*tracked, *(name.decode("utf-8", "replace") for name in objects.values())}))
     earlier = [key for key in objects if key not in tracked.values()]
     answer, position = git("cat-file", "--batch", data=b"\n".join(earlier) + b"\n") if earlier else b"", 0
@@ -868,10 +637,11 @@ def published_texts(root=ROOT):
         line = answer.index(b"\n", position)
         kind, size = answer[position:line].split()[1:]
         position = line + 1 + int(size) + 1
-        if kind == b"blob":
+        if kind in (b"blob", b"tag"):
             name = f"{key[:12].decode()} {objects[key].decode('utf-8', 'replace')}"
             texts[name] = answer[line + 1:position - 1].decode("utf-8", "replace")
-    for entry in git("log", "-z", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B").decode("utf-8", "replace").split("\0"):
+    texts["references"] = git("for-each-ref", "--format=%(refname)").decode("utf-8", "replace")
+    for entry in git("log", "-z", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", "--all", "HEAD").decode("utf-8", "replace").split("\0"):
         texts["commit " + entry[:12]] = entry[41:]
     return texts
 
@@ -879,35 +649,31 @@ def published_texts(root=ROOT):
 def read(path, name):
     try:
         return json.loads(path.read_text("utf-8"), object_pairs_hook=strict)
-    except (OSError, ValueError) as error:
+    except (OSError, RecursionError, ValueError) as error:
         raise SystemExit(f"{name}: the document cannot be read, {type(error).__name__}") from None
 
 
 def main():
     parser = argparse.ArgumentParser(description="Offline review of the cloud definition")
     parser.add_argument("--phase", choices=("ENT-00", "ENT-04"))
-    parser.add_argument("--approval", type=Path, help="approval of that phase, kept outside the repository")
-    parser.add_argument("--parameters", type=Path, help="folder with the parameters to apply, one file per stack")
-    parser.add_argument("--release", type=Path)
+    parser.add_argument("--stack", choices=TEMPLATES)
+    parser.add_argument("--folder", type=Path, help="private folder with the approval, the parameters and the release record")
     parser.add_argument("--identity", action="store_true")
     parser.add_argument("--terms", type=Path, help="private list, one term per line, kept outside the repository")
     options = parser.parse_args()
-    if (options.approval or options.parameters) and not options.phase:
-        parser.error("--approval and --parameters need --phase")
+    if len({bool(options.phase), bool(options.stack), bool(options.folder)}) != 1:
+        parser.error("--phase, --stack and --folder go together")
     if options.terms and not options.identity:
         parser.error("--terms needs --identity")
     bundle = load()
-    found = problems(bundle)
+    plan, found = bundle["plan"], problems(bundle)
     if not found:
-        for phase, item in bundle["plan"]["phases"].items():
-            print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, worst case "
-                  f"{round(worst_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP, MonthlyLimitUsd {item['budgetUsd']}")
+        for phase, item in plan["phases"].items():
+            print(f"{phase}: {item['hours']} hours, estimate {round(amount_clp(plan, phase, 'usual'))} CLP, "
+                  f"worst case {round(amount_clp(plan, phase, 'worst'))} CLP, limit {item['limitClp']} CLP")
     if options.phase:
-        stacks = bundle["plan"]["phases"][options.phase]["stacks"]
-        parameters = options.parameters and {stack: read(options.parameters / f"{stack}.json", f"parameters of {stack}") for stack in stacks}
-        found += phase_problems(bundle, options.phase, options.approval and read(options.approval, "approval"), parameters)
-    if options.release:
-        found += release_problems(read(options.release, "release"))
+        documents = {path.stem: read(path, path.stem) for path in sorted(options.folder.glob("*.json"))}
+        found += change_problems(bundle, options.phase, options.stack, documents)
     if options.identity:
         try:
             terms = options.terms.read_text("utf-8").splitlines() if options.terms else []
