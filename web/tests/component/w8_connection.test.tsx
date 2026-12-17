@@ -1,0 +1,131 @@
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { App } from '../../src/App'
+import { announced, column, fill, goTo, lastResult, openConsole } from '../support/console'
+import { answer, LostAnswer, refusal, Service } from '../support/service'
+import { example, shift } from '../support/shift'
+
+describe('W8 · slow answers and lost connection', () => {
+  it('keeps the data, the draft and the focus while the service is away, and says since which revision', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-9')
+    const field = screen.getByRole('textbox', { name: 'Paciente' })
+    service.on('readQueue', () => { throw new LostAnswer() })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await screen.findByText('Sin conexión con el servicio. Los datos son de la revisión 9.')
+    expect(document.activeElement).toBe(field)
+    await user.keyboard('01')
+    expect((field as HTMLInputElement).value).toBe('PAC-901')
+    expect(announced().filter((text) => text?.startsWith('Sin conexión'))).toHaveLength(1)
+
+    service.on('readQueue', () => answer(200, example.oneSecondLater.queue))
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await waitFor(() => expect(announced()).toContain('Conexión restablecida.'))
+    expect(document.activeElement).toBe(field)
+    expect(column('Cola de espera', 'Espera')[0]).toBe('40 min 1 s')
+  })
+
+  it('reads every two seconds while the page is visible and waits longer after each failure', async () => {
+    vi.useFakeTimers()
+    const service = new Service(example.atTheLimit)
+    render(<App />)
+    const pass = (milliseconds: number) => act(async () => {
+      await vi.advanceTimersByTimeAsync(milliseconds)
+      // The answers that those timers asked for arrive without more time passing.
+      for (let turn = 0; turn < 10; turn += 1) await vi.advanceTimersByTimeAsync(0)
+    })
+    await pass(0)
+    const reads = () => service.requests('readQueue').length
+    expect(reads()).toBe(1)
+    await pass(2000)
+    expect(reads()).toBe(2)
+    // The details are read once per revision.
+    expect(service.requests('readAlerts')).toHaveLength(1)
+
+    service.on('readQueue', () => refusal(503, 'storage_unavailable'))
+    await pass(2000)
+    expect(reads()).toBe(3)
+    await pass(3999)
+    expect(reads()).toBe(3)
+    await pass(1)
+    expect(reads()).toBe(4)
+    await pass(8000)
+    expect(reads()).toBe(5)
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await pass(120_000)
+    expect(reads()).toBe(5)
+    visibility.mockRestore()
+  })
+
+  it('shows that an action is waiting and ignores a second click', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('advanceClock', () => {
+      service.shift = example.oneSecondLater
+      return answer(200, { now: example.oneSecondLater.queue.simulatedAt, revision: 10 })
+    })
+    const release = service.hold('advanceClock')
+    await goTo(user, 'Reloj y alertas')
+    const button = screen.getByRole('button', { name: 'Avanzar 1 segundo' })
+    await user.click(button)
+    await screen.findByText('Enviando. El servicio todavía no confirma la acción.')
+    await user.click(button)
+    release()
+    await screen.findByText('El reloj del turno marca 16-12-2026 11:00:01.')
+    expect(service.requests('advanceClock')).toHaveLength(1)
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('checks the clock before repeating an advance whose answer was lost', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('advanceClock', () => {
+      service.shift = example.oneSecondLater
+      throw new LostAnswer()
+    })
+    await goTo(user, 'Reloj y alertas')
+    await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    expect(await screen.findByText(/^El reloj marcaba 16-12-2026 11:00:00 y ahora marca 16-12-2026 11:00:01\./)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Dar por terminada' }))
+    expect(screen.queryByRole('button', { name: 'Reenviar la misma acción' })).toBeNull()
+    expect(service.requests('advanceClock')).toHaveLength(1)
+  })
+
+  it('renews the token of the page after a refusal and lets the person confirm again', async () => {
+    const { service, user } = await openConsole(shift(0))
+    service.csrfToken = 'csrf-renewed'
+    service.on('recordEvent', ({ csrfToken }) =>
+      csrfToken === 'csrf-renewed' ? answer(200, { outcome: 'accepted', reason: null }) : refusal(403, 'csrf_rejected'))
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    await screen.findByText('La autorización de esta página venció y ya se renovó. La acción no se aplicó: confírmala de nuevo.')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    expect(await lastResult().findByText('Aceptado: llegada de PAC-901.')).toBeTruthy()
+  })
+
+  it.each([
+    ['write_quota', '12', 'Se alcanzó el límite de acciones de la sesión. Vuelve a intentarlo en 12 s.'],
+    ['run_quota', undefined, 'Se alcanzó el límite de turnos de la sesión. La acción no se aplicó.'],
+  ])('explains the limit %s', async (code, seconds, expected) => {
+    const { service, user } = await openConsole(shift(0))
+    service.on('recordEvent', () => answer(429, { code }, seconds ? { 'Retry-After': seconds } : {}))
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    expect(await screen.findByText(expected)).toBeTruthy()
+  })
+
+  it('offers to retry when the service does not answer at the start', async () => {
+    const service = new Service(example.atTheLimit)
+    service.on('getBootstrap', () => refusal(502, 'service_unavailable'))
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('El servicio no está disponible.')
+    service.on('getBootstrap', () => answer(200, { csrfToken: 'csrf', runId: 'run-1', revision: 9 }))
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByRole('table', { name: 'Cola de espera' })).toBeTruthy()
+  })
+})

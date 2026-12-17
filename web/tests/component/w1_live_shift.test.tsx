@@ -1,0 +1,145 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { App } from '../../src/App'
+import type { HistoryTransition, InCare } from '../../src/api/contract'
+import { column, facts, fill, goTo, lastResult, openConsole, rows } from '../support/console'
+import { answer, refusal, Service, type Shift } from '../support/service'
+import { at, shift, transition, waiting } from '../support/shift'
+
+interface SentEvent {
+  event_id: string
+  tipo: 'llegada' | 'triage' | 'inicio_atencion' | 'alta' | 'hospitalizacion'
+}
+
+describe('W1 · from an empty queue to the end of the care', () => {
+  const inCare: InCare = {
+    visitId: 'visit-1', patientId: 'PAC-901', originalCategory: 2, category: 2, triageAt: at('00:05:00'), startedAt: at('00:20:00'),
+    targetSeconds: 600, waitSeconds: 900, excessSeconds: 300, box: 'BOX-01', conflict: false,
+    escalated: false, escalatedAt: null, escalationReason: null,
+  }
+
+  it.each([
+    ['alta', 'Alta'],
+    ['hospitalizacion', 'Hospitalización'],
+  ] as const)('completes arrival, triage, care and %s', async (closing, label) => {
+    const service = new Service(undefined)
+    const user = userEvent.setup()
+    render(<App />)
+    const open = await screen.findByRole('button', { name: 'Abrir turno' })
+    // Reading the page opens nothing.
+    expect(service.received.map((call) => call.operation)).toEqual(['getBootstrap'])
+    service.on('createSession', () => {
+      service.shift = shift(0)
+      return answer(201, { runId: 'run-1', revision: 0, csrfToken: service.csrfToken })
+    })
+    await user.click(open)
+    await screen.findByText('La cola está vacía.')
+    expect(service.requests('createSession')[0]).toMatchObject({ body: {}, csrfToken: 'csrf-to-open' })
+
+    const transitions: HistoryTransition[] = []
+    const cuts: Partial<Record<SentEvent['tipo'], (revision: number) => Shift>> = {
+      llegada: (revision) => shift(revision, { transitions, waitingTriage: [{ visitId: 'visit-1', patientId: 'PAC-901', arrivedAt: at('00:00:00') }] }),
+      triage: (revision) => shift(revision, { transitions, time: '00:05:00', items: [waiting('PAC-901', 2, '00:05:00', 0, 0, { visitId: 'visit-1' })] }),
+      inicio_atencion: (revision) => shift(revision, { transitions, time: '00:20:00', inCare: [inCare] }),
+      [closing]: (revision: number) => shift(revision, { transitions, time: '00:40:00' }),
+    }
+    service.on('recordEvent', ({ body }) => {
+      const event = body as SentEvent
+      transitions.push(transition(transitions.length + 1, 'visit-1', event.tipo, '00:00:00', event.event_id))
+      service.shift = cuts[event.tipo]?.(transitions.length)
+      return answer(200, { outcome: 'accepted', reason: null })
+    })
+
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    expect(await lastResult().findByText('Sin visita → Esperando triage')).toBeTruthy()
+
+    await goTo(user, 'Cola')
+    await user.click(screen.getByRole('button', { name: 'Preparar triage de PAC-901' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-901')
+    // The draft changes twice and the service only hears about the confirmed one.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), 'C4')
+    await fill(user, 'Fecha y hora del turno', '2026-12-16 00:05:00')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), 'C2')
+    expect(service.requests('recordEvent')).toHaveLength(1)
+    await goTo(user, 'Cola')
+    expect(screen.getByText('La cola está vacía.')).toBeTruthy()
+    await goTo(user, 'Eventos')
+    await user.click(screen.getByRole('button', { name: 'Confirmar triage' }))
+    expect(await lastResult().findByText('Esperando triage → En cola')).toBeTruthy()
+    expect(service.requests('recordEvent')[1]?.body).toMatchObject({ tipo: 'triage', categoria: 2, fecha_hora: at('00:05:00') })
+
+    await goTo(user, 'Cola')
+    expect(column('Cola de espera', 'Prioridad')).toEqual(['C2'])
+    await user.click(screen.getByRole('button', { name: 'PAC-901' }))
+    await user.click(screen.getByRole('button', { name: 'Preparar inicio de atención' }))
+    await fill(user, 'Box', 'BOX-01')
+    await fill(user, 'Fecha y hora del turno', '2026-12-16 00:20:00')
+    await user.click(screen.getByRole('button', { name: 'Confirmar inicio de atención' }))
+    expect(await lastResult().findByText('En cola → En atención')).toBeTruthy()
+    expect(facts(screen.getByRole('region', { name: 'Último resultado' }))).toMatchObject({ 'Espera final': '15 min', Exceso: '+5 min', Box: 'BOX-01' })
+
+    await goTo(user, 'Cola')
+    expect(rows('En atención')).toEqual([['PAC-901', 'C2', '15 min', '+5 min', 'BOX-01', '16-12-2026 00:20:00', expect.any(String)]])
+    await user.click(screen.getByRole('button', { name: `Preparar ${label.toLowerCase()} de PAC-901` }))
+    await fill(user, 'Fecha y hora del turno', '2026-12-16 00:40:00')
+    await user.click(screen.getByRole('button', { name: `Confirmar ${label.toLowerCase()}` }))
+    expect(await lastResult().findByText(`En atención → ${label}`)).toBeTruthy()
+    await goTo(user, 'Cola')
+    expect(screen.getByText('No hay atenciones en curso.')).toBeTruthy()
+    const identifiers = service.requests('recordEvent').map((request) => (request.body as SentEvent).event_id)
+    expect(new Set(identifiers).size).toBe(4)
+  })
+
+  it('explains every invalid field next to it, goes to the first one and sends nothing', async () => {
+    const { service, user } = await openConsole(shift(0))
+    await goTo(user, 'Eventos')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Triage')
+    await fill(user, 'Paciente', 'PAC 901')
+    await fill(user, 'Fecha y hora del turno', '2026-02-30 10:00:00')
+    await user.click(screen.getByRole('button', { name: 'Confirmar triage' }))
+    const patient = screen.getByRole('textbox', { name: 'Paciente' })
+    await waitFor(() => expect(patient.getAttribute('aria-invalid')).toBe('true'))
+    expect(document.activeElement).toBe(patient)
+    const errorOf = (field: HTMLElement) => document.getElementById(field.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent
+    expect(errorOf(patient)).toBe('Usa solo letras sin tilde, números, guion y guion bajo.')
+    expect(errorOf(screen.getByRole('combobox', { name: 'Categoría' }))).toBe('Elige la categoría del triage.')
+    expect(errorOf(screen.getByRole('textbox', { name: 'Fecha y hora del turno' }))).toBe('Escribe una fecha y hora existentes, como 2026-12-16 11:00:01.')
+    expect(service.requests('recordEvent')).toHaveLength(0)
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Inicio de atención')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar inicio de atención' }))
+    await waitFor(() => expect(errorOf(screen.getByRole('textbox', { name: 'Box' }))).toBe('Escribe el box donde empieza la atención.'))
+  })
+
+  it('keeps the draft when the service refuses its data and shows no internal detail', async () => {
+    const { service, user } = await openConsole(shift(0))
+    service.on('recordEvent', () => refusal(422, 'clock_advance_exceeded', { traceId: 'trace-77' }))
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-901')
+    await fill(user, 'Fecha y hora del turno', '2026-12-19 10:00:00')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    expect(await screen.findByText('El servicio rechazó los datos. El turno no cambió.')).toBeTruthy()
+    expect(screen.getByText('Código clock_advance_exceeded · Referencia trace-77')).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-901')
+  })
+
+  it('asks before replacing a draft that has changes', async () => {
+    const { user } = await openConsole(shift(1, { waitingTriage: [{ visitId: 'visit-1', patientId: 'PAC-901', arrivedAt: at('00:00:00') }] }))
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-777')
+    await goTo(user, 'Cola')
+    await user.click(screen.getByRole('button', { name: 'Preparar triage de PAC-901' }))
+    const patient = screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' })
+    expect(patient.value).toBe('PAC-777')
+    await user.click(screen.getByRole('button', { name: 'Conservar mi borrador' }))
+    expect(patient.value).toBe('PAC-777')
+    await goTo(user, 'Cola')
+    await user.click(screen.getByRole('button', { name: 'Preparar triage de PAC-901' }))
+    await user.click(screen.getByRole('button', { name: 'Reemplazar el borrador' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-901')
+  })
+})

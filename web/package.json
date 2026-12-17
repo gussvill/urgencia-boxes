@@ -13,6 +13,7 @@
     "build": "vite build",
     "contract": "node scripts/contract.ts",
     "test": "vitest run",
+    "test:component": "vitest run tests/component",
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {

@@ -75,6 +75,14 @@ val webCheck = tasks.register<Exec>("webCheck") {
     commandLine("sh", "-ec", "npm run lint && npm run typecheck && npm run build")
 }
 
+tasks.register<Exec>("componentTest") {
+    group = "verification"
+    description = "Verify the scenarios of the console against the contract, with the service simulated at the HTTP boundary"
+    dependsOn(webInstall)
+    workingDir("web")
+    commandLine("npm", "run", "test:component")
+}
+
 tasks.register("inputContractTest") {
     dependsOn(":app:test")
 }
