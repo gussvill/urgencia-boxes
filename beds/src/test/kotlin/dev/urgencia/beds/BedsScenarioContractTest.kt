@@ -157,6 +157,10 @@ class BedsScenarioContractTest {
         assertEquals("ñandú \u0001 ~ % +", read("ñandú \u0001 ~ % +"))
         assertEquals("pair \ud83d\ude00 kept", read("pair \ud83d\ude00 kept"))
         assertEquals("k".repeat(256), read("k".repeat(256)))
+        // The limit of the schema counts characters, not UTF-16 units: a supplementary character is one of them.
+        val smile = "\ud83d\ude00"
+        assertEquals(smile.repeat(256), read(smile.repeat(256)))
+        assertEquals(null, read(smile.repeat(257)))
         assertEquals(null, read(""))
         assertEquals(null, read("k".repeat(257)))
         assertEquals(null, read("lone \ud800 surrogate"))

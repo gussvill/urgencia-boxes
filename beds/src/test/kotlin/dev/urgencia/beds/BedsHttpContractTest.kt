@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
         "beds.scope=shared",
-        "beds.test-run-id=run-a,run-b,run-c,run-d,run-e,run-f,run-g,run-h,run-i,run-j,run-k,run-l,run-m,run-n,ops-startup",
+        "beds.test-run-id=run-a,run-b,run-c,run-d,run-e,run-f,run-g,run-h,run-i,run-j,run-k,run-l,run-m,run-n,run-o,run-p,ops-startup",
         "beds.fast-mode=true",
         "beds.capacity=50",
         "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration," +
@@ -349,6 +349,61 @@ class BedsHttpContractTest {
 
     @Test
     @Tag("SCN-021")
+    fun scn_021_one_key_and_patient_are_one_reservation_through_both_interfaces() {
+        val run = "run-o"
+        fun reserve(visit: String, key: String, patient: String) = call(
+            "POST", "/internal/v1/reservations",
+            """{"runId":"$run","visitId":"$visit","operationId":"$key","patientId":"$patient"}""",
+            extra = listOf("Idempotency-Key" to key),
+        )
+
+        mode(run, "success")
+        // Reserved by the extension, repeated by the official route, which cannot name a visit.
+        val internal = reserve("visit-1", "op-61", "PAC-161")
+        assertEquals(200, internal.status, internal.body)
+        val repeated = assign(run, "PAC-161", "op-61")
+        assertEquals(200, repeated.status, repeated.body)
+        assertEquals(map(internal)["box"], map(repeated)["box"])
+        assertEquals(409, assign(run, "PAC-162", "op-61").status)
+        assertEquals(409, reserve("visit-2", "op-61", "PAC-161").status)
+
+        // Reserved by the official route, repeated by the extension: the visit it names is the first one for the key.
+        val official = assign(run, "PAC-163", "op-62")
+        assertEquals(200, official.status, official.body)
+        val completed = reserve("visit-3", "op-62", "PAC-163")
+        assertEquals(200, completed.status, completed.body)
+        assertEquals(map(official)["box"], map(completed)["box"])
+        assertEquals(200, assign(run, "PAC-163", "op-62").status)
+        assertEquals(409, reserve("visit-4", "op-62", "PAC-163").status)
+        assertEquals(2, list(status(run)).size)
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_an_unreadable_content_type_is_judged_after_the_credential_like_any_other_wrong_type() {
+        val body = """{"runId":"run-p","mode":"success"}"""
+        val routes = listOf("/internal/v1/simulation", "/internal/v1/reservations", "/internal/v1/reservations/op-1/release")
+        for (type in listOf("foo", "json", "application/", "application/json;charset=no-such-charset")) {
+            for (path in routes) {
+                val denied = call("POST", path, body, token = null, type = type)
+                assertEquals(403, denied.status, "$path $type")
+                assertEquals(mapOf("code" to "forbidden"), map(denied), "$path $type")
+                val refused = call("POST", path, body, type = type)
+                assertEquals(415, refused.status, "$path $type")
+                assertEquals(mapOf("code" to "unsupported_media_type"), map(refused), "$path $type")
+            }
+            val unauthorized = call("POST", "/asignar", request("PAC-103", "op-1"), "run-p", token = null, type = type)
+            assertEquals(403, unauthorized.status, type)
+            assertEquals("", unauthorized.body, type)
+            val refused = call("POST", "/asignar", request("PAC-103", "op-1"), "run-p", type = type)
+            assertEquals(415, refused.status, type)
+            assertEquals("", refused.body, type)
+        }
+        assertEquals("[]", status("run-p").body)
+    }
+
+    @Test
+    @Tag("SCN-021")
     fun scn_021_the_lack_of_capacity_is_a_409_with_its_own_code_and_not_an_outage() {
         mode("run-i", "no_capacity")
         val refused = assign("run-i", "PAC-103", "op-21")
@@ -440,6 +495,8 @@ class BedsHttpContractTest {
 
         assertEquals(409, release("op-31", "visit-2", box).status)
         assertEquals(409, release("op-31", "visit-1", "BOX-49").status)
+        // The box is any text of the schema (1 to 256 characters): a wrong one is not the holder, not a malformed request.
+        assertEquals(409, release("op-31", "visit-1", "BOX 9").status)
         assertEquals(404, release("op-99", "visit-1", box).status)
         assertEquals(422, call("POST", "/internal/v1/reservations/op-31/release", """{"runId":"$run","visitId":"visit-1"}""").status)
         assertEquals(204, release("op-31", "visit-1", box).status)

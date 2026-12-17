@@ -187,7 +187,8 @@ class BedSimulatorContractTest {
         val before = simulator.status("run-a")
         assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21", "visit-1"))
         assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21", "visit-2"))
-        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21"))
+        // The public route cannot name a visit: the same patient and key is the same reservation, not another visit.
+        assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21"))
         assertEquals(before, simulator.status("run-a"))
         assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
         assertTrue(waits.isEmpty())
@@ -467,11 +468,76 @@ class BedSimulatorContractTest {
         val simulator = simulator(mode = SimulationMode.FAIL_TWICE)
         assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-21"))
         assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21"))
-        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21", "visit-1"))
         // The rejected calls consumed no attempt: the owner still needs one more failure before its box.
         assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-21"))
         assertEquals("PAC-103", assigned(simulator.assign("run-a", "PAC-103", "op-21")).patient)
         assertEquals(listOf("PAC-103"), simulator.status("run-a")!!.map { it.patient })
+    }
+
+    // ---------------------------------------------------------------- the two interfaces share one identity per key
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_call_without_a_visit_repeats_a_reservation_made_with_one() {
+        val simulator = simulator(mode = SimulationMode.SUCCESS)
+        val first = assigned(simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        // The visit of the reservation still binds every call that names one, and the patient binds all of them.
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21", "visit-2"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21"))
+        assertEquals(listOf("PAC-103" to first.box), boxes(simulator, "run-a"))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_visit_named_later_completes_the_identity_of_a_key_that_had_none() {
+        val simulator = simulator(mode = SimulationMode.SUCCESS)
+        val first = assigned(simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        assertEquals(first, simulator.assign("run-a", "PAC-103", "op-21"))
+        // From then on the key belongs to that visit, as if it had been reserved with it.
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21", "visit-2"))
+        assertEquals(Release.NOT_HOLDER, simulator.release("run-a", "op-21", "visit-2", first.box))
+        assertEquals(Release.RELEASED, simulator.release("run-a", "op-21", "visit-1", first.box))
+        assertEquals(Assignment.Conflict("key_closed"), simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals(emptyList<Pair<String, String>>(), boxes(simulator, "run-a"))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_visit_named_while_the_first_call_is_waiting_completes_the_identity_of_the_key() {
+        val waiting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        val simulator = simulator(
+            pause = Pause {
+                if (first.compareAndSet(true, false)) {
+                    waiting.countDown()
+                    resume.await(10, TimeUnit.SECONDS)
+                }
+            },
+            seed = BedSimulator.DEFAULT_SEED,
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        val named = try {
+            val owner = executor.submit(Callable { simulator.assign("ops-startup", "PAC-103", "op-21") })
+            assertTrue(waiting.await(10, TimeUnit.SECONDS))
+            // The visit is named while the call without one is still in flight: both are the same identity.
+            val result = simulator.assign("ops-startup", "PAC-103", "op-21", "visit-1")
+            assertTrue(result is Assignment.Assigned, result.toString())
+            assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("ops-startup", "PAC-103", "op-21", "visit-2"))
+            resume.countDown()
+            assertEquals(result, owner.get(10, TimeUnit.SECONDS))
+            result
+        } finally {
+            resume.countDown()
+            executor.shutdownNow()
+        }
+        assertEquals(listOf("PAC-103"), simulator.status("ops-startup")!!.map { it.patient })
+        assertEquals(Release.NOT_HOLDER, simulator.release("ops-startup", "op-21", "visit-2", assigned(named).box))
+        assertEquals(Release.RELEASED, simulator.release("ops-startup", "op-21", "visit-1", assigned(named).box))
     }
 
     @Test
