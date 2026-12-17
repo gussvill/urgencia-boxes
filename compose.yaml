@@ -116,6 +116,9 @@ services:
       SERVER_PORT: "8081"
       BEDS_SCOPE: shared
       BEDS_TEST_RUN_ID: "${BEDS_TEST_RUN_ID:-}"
+      BEDS_SEED: "${BEDS_SEED:-20261216}"
+      BEDS_FAST_MODE: "${BEDS_FAST_MODE:-false}"
+      BEDS_CAPACITY: "${BEDS_CAPACITY:-10}"
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/urgency?currentSchema=beds
       SPRING_DATASOURCE_USERNAME: beds_app
       SPRING_FLYWAY_DEFAULT_SCHEMA: beds
@@ -139,11 +142,15 @@ services:
       BEDS_SCOPE: isolated
       SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration
       BEDS_STORE: ephemeral
-      BEDS_SCENARIO: success
+      BEDS_SCENARIO: "${BEDS_SCENARIO:-success}"
+      BEDS_SEED: "${BEDS_SEED:-20261216}"
+      BEDS_FAST_MODE: "${BEDS_FAST_MODE:-false}"
+      BEDS_CAPACITY: "${BEDS_CAPACITY:-10}"
     networks: [official_qa]
     healthcheck:
       <<: *health
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/estado"]
+      # Readiness, not /estado: a scenario that is offline answers 503 there and the instance is still up.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/actuator/health/readiness"]
 
   kafka:
     image: apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69
