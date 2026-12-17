@@ -12,6 +12,23 @@ Se probó con JDK 21, Gradle 9.8.2 mediante el Wrapper, Node.js 26.15 y npm 12.2
 
 Gradle compila Kotlin, ejecuta JUnit y las pruebas HTTP con puertos efímeros. El control web instala las versiones de `package-lock.json`, ejecuta Vitest, ESLint y TypeScript estricto y construye la aplicación con Vite. Los mínimos de líneas y ramas son del 80 % por capa. Los informes se generan en `build/reports/kover/report.xml` y `web/coverage/coverage-summary.json`.
 
+`./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo. Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre y dos piezas que no son dependencias del proyecto. Si falta alguna, la suite falla y no se omite.
+
+| Pieza | Variable | Valor por defecto |
+| --- | --- | --- |
+| Carpeta `node_modules` que contiene `playwright-core` 1.60.0 | `URGENCY_E2E_MODULES` | `/opt/qa/node_modules` |
+| Ejecutable de Chrome Headless Shell | `URGENCY_E2E_BROWSER` | `/opt/chrome-headless-shell-linux64/chrome-headless-shell` |
+
+Los valores por defecto son las rutas de la imagen de pruebas. En otro equipo, instala ambas piezas en una carpeta fuera del repositorio y define las dos variables con rutas absolutas. El segundo comando informa dónde deja el navegador.
+
+```sh
+npm install --prefix "$HOME/urgencia-e2e" playwright-core@1.60.0
+"$HOME/urgencia-e2e/node_modules/.bin/playwright-core" install chromium-headless-shell
+export URGENCY_E2E_MODULES="$HOME/urgencia-e2e/node_modules"
+export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
+./gradlew e2eTest
+```
+
 El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`) y URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`). `startupTest`, `securityTest` y `postgresTest` necesitan Docker; `bedsContractTest`, `queueTest` y `replayTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
 
 ## Arranque de desarrollo

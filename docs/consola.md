@@ -60,24 +60,32 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 | W4 | `scn_001`, `scn_002` y `scn_007` | Reloj, ascenso y alertas |
 | W8 y A1 a A3 | `w8_connection.test.tsx`, `replay_and_access.test.tsx` | Conexión perdida, teclado, anuncios, foco y reproducción tras recargar |
 
-## Pruebas de extremo a extremo pendientes
+## Pruebas de extremo a extremo
 
-`e2eTest` no está registrada. Necesita el motor real en el servicio de Urgencia (cola, eventos, reloj, importación, evidencia y los escenarios `queue` y `saturation`) y un navegador automatizado, que no está entre las dependencias de `web/package-lock.json`. Con el servicio simulado repetiría las pruebas de componente.
+```sh
+./gradlew e2eTest
+```
 
-Cuando existan, debe cubrir sobre el arranque de Compose:
+La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un proyecto Compose desechable, igual que `startupTest`, y opera la consola en un navegador real. No simula ninguna respuesta: solo retrasa o corta la red entre la página y Nginx en los casos que lo dicen. El informe JUnit queda en `build/suite-reports/e2eTest.xml`. El README explica qué necesita el equipo.
 
-1. Abrir un turno vacío, registrar los ocho eventos de las cuatro visitas del ejemplo y avanzar el reloj a las 11:00:00, 11:00:01 y 11:05:00. La cola, las categorías y las alertas de la pantalla coinciden con `GET /api/v1/queue` y `GET /api/v1/alerts` en cada corte.
-2. Iniciar el ejemplo aislado y comprobar el orden PAC-103, PAC-104, PAC-101, PAC-102.
-3. Enviar dos veces el mismo evento y un alta antes del triage, y comparar la cola y el historial antes y después.
-4. Completar una visita con alta y otra con hospitalización.
-5. Recorrer S1 y S2 con el escenario de saturación y con eventos enviados desde el formulario.
-6. Importar el archivo de W2 y comprobar los conteos, el orden y que no exista ninguna reserva.
-7. Importar archivos inválidos y comprobar que el turno anterior sigue activo.
-8. Cambiar de turno desde otra pestaña mientras una lectura está en curso.
-9. Cortar la respuesta de un evento en la red, consultar y reenviar con la misma clave.
-10. Comprobar la política de contenido de Nginx sin violaciones, el zoom al 200 % y el ancho de 320 px sin solapes, y el recorrido completo con teclado.
+**Estado en esta revisión.** La suite falla, porque el servicio de Urgencia todavía no responde a la cola, los eventos, el reloj, la importación, las alertas ni el historial, y la consola no puede mostrar un turno sin ellos. Ningún caso se omite ni se da por aprobado.
 
-La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
+| Caso | Qué comprueba |
+| --- | --- |
+| SCN-001 y SCN-002 | Los ocho eventos de las cuatro visitas y el reloj a las 11:00:00, 11:00:01 y 11:05:00. Pantalla, `GET /api/v1/queue` y `GET /api/v1/alerts` contra los mismos valores escritos en la prueba |
+| SCN-003 | Evento repetido, identificador reusado con otro contenido, respuesta perdida, reenvío con la misma clave e importación del archivo con un triage repetido |
+| SCN-004 | Alta antes del triage, rechazada sin otro efecto |
+| SCN-007 | Alerta de la quinta visita en C3, su repetición una hora después y la que completa un ascenso |
+| SCN-032 | Lectura tardía del turno anterior, y ningún reenvío al turno que abrió otra página |
+| Visita completa | Alta y hospitalización desde las acciones preparadas en la cola |
+| Importación | Archivo inválido sin cambio de turno, corrección y envío, y archivo con exactamente 2 MiB y 5000 líneas |
+| Reproducción | Misma evidencia después de recargar, y rechazo de un evento que llega a una reproducción abierta en otra página |
+| Borrador | Texto, foco y cursor conservados mientras el turno cambia |
+| Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados |
+
+Cada caso comprueba además que la página no viole la política de contenido, no falle en un script y no pida nada a otro servidor.
+
+Quedan pendientes los recorridos del ejemplo aislado de las 11:05 y del ejemplo de saturación, porque el servicio responde 422 `scenario_unavailable` a los escenarios `queue` y `saturation`. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
 
 ## Límites conocidos
 
