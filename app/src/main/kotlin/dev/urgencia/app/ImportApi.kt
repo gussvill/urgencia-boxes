@@ -33,8 +33,8 @@ class ImportApi(
     private val log = LoggerFactory.getLogger(javaClass)
 
     /**
-     * The whole file is checked before any run is opened, so a file that cannot be imported leaves the active run
-     * of the session as it was.
+     * The file is checked and read inside the same transaction that opens the run of the session, so a file that
+     * cannot be imported leaves the active run of the session as it was.
      */
     @PostMapping("/imports")
     fun import(request: HttpServletRequest): ResponseEntity<String> {
@@ -43,9 +43,7 @@ class ImportApi(
         request.getHeaders("Idempotency-Key").toList().singleOrNull()?.takeIf { it.length in 1..256 }
             ?: return failure(400, "idempotency_key_required")
         val bytes = request.inputStream.readNBytes(MAX_BODY + 1)
-        service.check(bytes)?.let { return reply(it) }
-        val run = openings.getIfAvailable()?.open(request) ?: return failure(401, "session_required")
-        return reply(service.import(run, bytes))
+        return reply(service.import({ openings.getIfAvailable()?.open(request) }, bytes))
     }
 
     /** Only the run the session has active can be read, and only through its own identifier. */

@@ -4,8 +4,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.time.Clock
-import java.time.Duration
-import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.HexFormat
 import org.springframework.beans.factory.ObjectProvider
@@ -36,21 +34,23 @@ class ReplayService(
 
     private class Rejected(val reply: Reply) : RuntimeException()
 
-    /** Null when [bytes] is a file that can be imported, and the refusal that explains it otherwise. */
-    fun check(bytes: ByteArray): Reply? = try {
-        parse(bytes)
-        null
-    } catch (rejected: Rejected) {
-        rejected.reply
-    }
+    /** Reads [bytes] into the empty run [runId] as a replay. A refused file changes nothing. */
+    fun import(runId: String, bytes: ByteArray): Reply = import({ runId }, bytes)
 
-    /** Checks the file, then reads it into the empty run [runId] as a replay. A refused file changes nothing. */
-    fun import(runId: String, bytes: ByteArray): Reply = try {
+    /**
+     * Opens the run with [open], which returns its identifier or null when there is no session to own it, and reads
+     * [bytes] into it as a replay, all in one transaction. A file that is refused, at any row, leaves no run behind and
+     * changes nothing the opening did, such as the active run of the session.
+     */
+    fun import(open: () -> String?, bytes: ByteArray): Reply = try {
         val file = parse(bytes)
-        when (val code = processor.replay(runId, file.sha256, file.lines, file.events)) {
-            null -> Reply(202, json.writeValueAsString(mapOf("runId" to runId)))
-            "run_not_empty" -> failure(409, code)
-            else -> failure(422, code)
+        store.transaction {
+            val runId = open() ?: throw Rejected(failure(401, "session_required"))
+            when (val code = processor.replay(runId, file.sha256, file.lines, file.events)) {
+                null -> Reply(202, json.writeValueAsString(mapOf("runId" to runId)))
+                "run_not_empty" -> throw Rejected(failure(409, code))
+                else -> throw Rejected(failure(422, code))
+            }
         }
     } catch (rejected: Rejected) {
         rejected.reply
@@ -103,15 +103,6 @@ class ReplayService(
         if (lines.isEmpty() || lines.size > MAX_LINES) throw Rejected(failure(422, "invalid_import"))
         val events = lines.map { line ->
             JsonlEventAdapter.normalizeLine(line)?.let(EventInput::event) ?: throw Rejected(failure(422, "invalid_import"))
-        }
-        // A file whose dates leave the limits of the clock is refused whole, before any run changes.
-        var latest = RunClock.ORIGIN
-        for (event in events) {
-            if (event.at > RunClock.ORIGIN + RunClock.HORIZON) throw Rejected(failure(422, "clock_horizon_exceeded"))
-            if (event.at > latest && Duration.between(latest, event.at) > RunClock.MAX_ADVANCE) {
-                throw Rejected(failure(422, "clock_advance_exceeded"))
-            }
-            latest = maxOf(latest, event.at)
         }
         return Parsed(events, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), lines.size)
     }
