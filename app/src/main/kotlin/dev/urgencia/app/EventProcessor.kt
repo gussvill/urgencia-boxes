@@ -24,8 +24,15 @@ object RunClock {
  * under are stored together, so retrying it, also after a restart, returns the first reply and changes nothing.
  */
 @Component
-class EventProcessor(private val store: EventStore, private val clock: Clock) {
+class EventProcessor(
+    private val store: EventStore,
+    private val clock: Clock,
+    private val queue: QueueRecorder = QueueRecorder.NONE,
+) {
     @Autowired
+    constructor(store: EventStore, clocks: ObjectProvider<Clock>, queue: ObjectProvider<QueueRecorder>) :
+        this(store, clocks.getIfAvailable { Clock.systemUTC() }, queue.getIfAvailable { QueueRecorder.NONE })
+
     constructor(store: EventStore, clocks: ObjectProvider<Clock>) : this(store, clocks.getIfAvailable { Clock.systemUTC() })
 
     private val json = JsonMapper()
@@ -42,7 +49,9 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         when {
             earlier == null -> {
                 val active = store.activeRun(session) ?: return@transaction failure(401, "session_required")
-                receive(session, active, store.lock(active.runId, now), key, digest, event, now)
+                if (queue.mode(active.runId) == RunMode.REPLAY) return@transaction failure(409, REPLAY_READ_ONLY)
+                val run = store.lock(active.runId, now)
+                receive(session, active, run, key, digest, event, now, queue.session(run) { store.events(run.runId, run.receipts) })
             }
             earlier.digest == digest -> Reply(earlier.status, earlier.body)
             else -> failure(409, "idempotency_conflict")
@@ -66,6 +75,12 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         HistoryView.cut(store.events(runId, state.receipts), cutoff)
     }
 
+    /**
+     * Applies the events of an imported file in order, as one transaction, to an empty run that becomes a replay.
+     * Returns null when the whole file was applied, or the code of the refusal that left the run untouched.
+     */
+    fun replay(runId: String, sha256: String, lines: Int, events: List<IncomingEvent>): String? = "not_implemented"
+
     private fun receive(
         session: String,
         active: RunRef,
@@ -74,6 +89,7 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         digest: String,
         event: IncomingEvent,
         now: Instant,
+        queueSession: QueueSession,
     ): Reply {
         val runId = run.runId
         val original = store.original(runId, event.eventId)
@@ -93,7 +109,9 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
             }
         }
         val receipt = run.receipts + 1
-        val sequence = if (admitted != null) run.sequence + 1 else null
+        // The thresholds the event crosses are recorded before it, so a rise takes its sequence ahead of the event.
+        if (admitted != null) queueSession.before(event.at, receipt)
+        val sequence = if (admitted != null) queueSession.next() else null
         val holder = if (admitted != null && event.kind == EventKind.CARE_START) {
             store.occupant(runId, requireNotNull(event.box)) == null
         } else {
@@ -105,19 +123,25 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
             Repeat -> Outcome.DUPLICATE
         }
         val reason = (verdict as? Refuse)?.reason
-        store.add(
-            runId,
-            StoredEvent(
-                receipt, event.eventId, original == null, event.patientId, event.kind, event.at, event.category,
-                event.box, outcome, reason, admitted?.visitId, sequence, admitted?.fromState, admitted?.toState, holder,
-            ),
+        val stored = StoredEvent(
+            receipt, event.eventId, original == null, event.patientId, event.kind, event.at, event.category,
+            event.box, outcome, reason, admitted?.visitId, sequence, admitted?.fromState, admitted?.toState, holder,
         )
+        store.add(runId, stored)
         if (admitted != null && event.kind.closesVisit) store.release(runId, admitted.visitId, receipt)
+        if (admitted != null) {
+            queueSession.applied(stored)
+            queueSession.after()
+        }
         val clockAfter = if (admitted != null) maxOf(run.clock, event.at) else run.clock
-        store.save(RunState(runId, run.revision + 1, clockAfter, now, receipt, sequence ?: run.sequence))
+        store.save(RunState(runId, run.revision + 1, clockAfter, now, receipt, queueSession.last))
         val reply = Reply(200, json.writeValueAsString(linkedMapOf("outcome" to outcome.wire, "reason" to reason)))
         store.record(session, key, active, run.revision + 1, StoredReply(digest, reply.status, reply.body))
         return reply
+    }
+
+    private companion object {
+        const val REPLAY_READ_ONLY = "replay_read_only"
     }
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)

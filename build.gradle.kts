@@ -92,6 +92,18 @@ tasks.register("postgresTest") {
     dependsOn(":app:postgresTest")
 }
 
+tasks.register("queueTest") {
+    group = "verification"
+    description = "Compute the queue, the limits, the rises and the alerts of a live shift"
+    dependsOn(":app:queueTest")
+}
+
+tasks.register("replayTest") {
+    group = "verification"
+    description = "Replay an imported day without changing the live shift"
+    dependsOn(":app:replayTest")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>

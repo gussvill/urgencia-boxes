@@ -59,6 +59,25 @@ tasks.register<Test>("postgresTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
+// The scenarios of the queue and of the replay also run on their own, so each one can be asked for by name.
+// Both stay part of test, which is the run that measures coverage.
+mapOf(
+    "queueTest" to ("queue" to "Compute the queue, the limits, the rises and the alerts of a live shift"),
+    "replayTest" to ("replay" to "Replay an imported day without changing the live shift"),
+).forEach { (name, tagged) ->
+    tasks.register<Test>(name) {
+        group = "verification"
+        description = tagged.second
+        testClassesDirs = testSources.get().output.classesDirs
+        classpath = testSources.get().runtimeClasspath
+        useJUnitPlatform {
+            includeTags(tagged.first)
+            excludeTags("postgres")
+        }
+        shouldRunAfter(tasks.named("test"))
+    }
+}
+
 // The tests that need Docker must not become a requirement of check: leave them out of the coverage run.
 extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
     currentProject {
