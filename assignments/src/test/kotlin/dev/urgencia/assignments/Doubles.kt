@@ -122,7 +122,7 @@ class FakeBeds : Beds {
     val sends: MutableList<Identity> = Collections.synchronizedList(ArrayList())
     val readings: MutableList<Key> = Collections.synchronizedList(ArrayList())
     val releases: MutableList<Pair<Key, String>> = Collections.synchronizedList(ArrayList())
-    val modes: MutableList<Triple<String, Mode, String?>> = Collections.synchronizedList(ArrayList())
+    val modes: MutableList<Pair<String, Mode>> = Collections.synchronizedList(ArrayList())
     private val scripts = ConcurrentHashMap<String, ArrayDeque<() -> Answer>>()
 
     @Volatile
@@ -150,7 +150,7 @@ class FakeBeds : Beds {
 
     override fun release(identity: Identity, box: String): Command = command.also { releases += identity.key to box }
 
-    override fun simulate(runId: String, mode: Mode, operationId: String?): Command = command.also { modes += Triple(runId, mode, operationId) }
+    override fun simulate(runId: String, mode: Mode): Command = command.also { modes += runId to mode }
 }
 
 /**

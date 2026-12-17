@@ -92,7 +92,7 @@ class AssignmentsApiTest : ServiceScenarios() {
         assertCode(404, "not_found", api.reconcile("op-9", post(run)))
         assertCode(422, "invalid_request", api.reconcile("op-1", post("{}")))
 
-        service.simulate("run-1", Mode.OFFLINE, null)
+        service.simulate("run-1", Mode.OFFLINE)
         exhaust("op-2")
         assertAnswer(409, mapOf("code" to "probe_not_due", "retryAfterSeconds" to 30), api.reconcile("op-1", post(run)))
         later(Duration.ofSeconds(30))

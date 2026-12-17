@@ -30,7 +30,7 @@ class JdbcAssignmentStore(
             requireNotNull(row.instant("next_at")),
             Status.entries.first { it.wire == row.getString("status") },
             Resolution.entries.first { it.wire == row.getString("resolution") },
-            row.getInt("attempts"), row.getString("box"), row.getString("closure_id"), row.getString("error_code"),
+            row.getInt("attempts"), row.getString("box"), row.getString("error_code"),
             Hold.entries.firstOrNull { it.wire == row.getString("hold") }, row.getInt("version"), row.getBoolean("in_flight"),
             row.getBoolean("doubt"), row.getBoolean("verify"), row.getInt("waits"), row.getLong("epoch"),
             row.instant("lease_until"), row.instant("released_at"),
@@ -61,22 +61,22 @@ class JdbcAssignmentStore(
         sql("SELECT * FROM bed_operation WHERE run_id = ? ORDER BY operation_id", runId).query(operationRow).list()
 
     override fun add(operation: Operation) = change(
-        """INSERT INTO bed_operation (status, resolution, attempts, box, closure_id, error_code, hold, version, in_flight, doubt,
+        """INSERT INTO bed_operation (status, resolution, attempts, box, error_code, hold, version, in_flight, doubt,
                verify, waits, next_at, epoch, lease_until, released_at, run_id, operation_id, visit_id, patient_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         *values(operation), operation.identity.visitId, operation.identity.patientId,
     )
 
     override fun save(operation: Operation) = change(
-        """UPDATE bed_operation SET status = ?, resolution = ?, attempts = ?, box = ?, closure_id = ?, error_code = ?, hold = ?,
+        """UPDATE bed_operation SET status = ?, resolution = ?, attempts = ?, box = ?, error_code = ?, hold = ?,
                version = ?, in_flight = ?, doubt = ?, verify = ?, waits = ?, next_at = ?, epoch = ?, lease_until = ?, released_at = ?
            WHERE run_id = ? AND operation_id = ?""",
         *values(operation),
     )
 
     private fun values(operation: Operation): Array<Any?> = arrayOf(
-        operation.status.wire, operation.resolution.wire, operation.attempts, operation.box, operation.closureId,
-        operation.errorCode, operation.hold?.wire, operation.version, operation.inFlight, operation.doubt, operation.verify,
+        operation.status.wire, operation.resolution.wire, operation.attempts, operation.box, operation.errorCode,
+        operation.hold?.wire, operation.version, operation.inFlight, operation.doubt, operation.verify,
         operation.waits, operation.nextAt, operation.epoch, operation.leaseUntil, operation.releasedAt,
         operation.identity.runId, operation.identity.operationId,
     )

@@ -97,7 +97,7 @@ class HttpCaller(base: String, private val limit: Duration) {
 
 /**
  * The bed system over HTTP. By default it uses only the two routes of the official interface. The private extension,
- * which reads one key and can close it, is used when the deployment asks for it.
+ * which reads one key, is used when the deployment asks for it. Neither can prove that a key will never get a box.
  */
 class HttpBeds(
     base: String,
@@ -142,12 +142,8 @@ class HttpBeds(
         if (answer.status == 404 && answer.field("code") == "reservation_not_found") return NotFound
         if (answer.status != 200 || answer.field("operationId") != key.operationId) return Unreadable
         box(answer.field("box"))?.let { return Found(it) }
-        return when (answer.field("resolution")) {
-            "sealed_absent" -> identifier(answer.field("closureId"))?.let(::Sealed) ?: Unreadable
-            // It refused the key without reserving. As with an absence, that does not close the key.
-            "no_capacity", "permanent_error" -> NotFound
-            else -> Unreadable
-        }
+        // It refused the key without reserving. As with an absence, that does not close the key.
+        return if (answer.field("resolution") in setOf("no_capacity", "permanent_error")) NotFound else Unreadable
     }
 
     override fun release(identity: Identity, box: String): Command = command(
@@ -156,11 +152,8 @@ class HttpBeds(
         linkedMapOf("runId" to identity.runId, "visitId" to identity.visitId, "box" to box),
     )
 
-    override fun simulate(runId: String, mode: Mode, operationId: String?): Command {
-        val body = linkedMapOf("runId" to runId, "mode" to mode.wire)
-        operationId?.let { body["operationId"] = it }
-        return command("/internal/v1/simulation", runId, body)
-    }
+    override fun simulate(runId: String, mode: Mode): Command =
+        command("/internal/v1/simulation", runId, linkedMapOf("runId" to runId, "mode" to mode.wire))
 
     /** The private commands do not exist in the isolated profile, which only knows the official interface. */
     private fun command(path: String, runId: String, body: Map<String, String>): Command {

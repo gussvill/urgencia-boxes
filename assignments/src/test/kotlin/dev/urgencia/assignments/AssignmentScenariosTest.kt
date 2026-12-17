@@ -322,10 +322,10 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
 
     @Test
     fun theModeOfARunChangesOnlyWhenTheBedSystemAgrees() {
-        assertEquals(Command.DONE, service.simulate("run-1", Mode.OFFLINE, null))
+        assertEquals(Command.DONE, service.simulate("run-1", Mode.OFFLINE))
         assertEquals(Mode.OFFLINE, circuit().mode)
         beds.command = Command.UNAVAILABLE
-        assertEquals(Command.UNAVAILABLE, service.simulate("run-1", Mode.SUCCESS, null))
+        assertEquals(Command.UNAVAILABLE, service.simulate("run-1", Mode.SUCCESS))
         assertEquals(Mode.OFFLINE, circuit().mode)
         assertEquals(Mode.NORMAL, circuit("run-2").mode)
     }

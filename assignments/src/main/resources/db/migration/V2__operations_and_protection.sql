@@ -23,7 +23,6 @@ CREATE TABLE bed_operation (
     resolution text NOT NULL,
     attempts smallint NOT NULL CHECK (attempts BETWEEN 0 AND 3),
     box text CHECK (char_length(box) BETWEEN 1 AND 256),
-    closure_id text CHECK (closure_id ~ '^[A-Za-z0-9_-]{1,128}$'),
     error_code text CHECK (error_code ~ '^[A-Za-z0-9_-]{1,128}$'),
     hold text CHECK (hold IN ('circuit_open', 'manual_pause')),
     version integer NOT NULL CHECK (version > 0),
@@ -36,15 +35,14 @@ CREATE TABLE bed_operation (
     lease_until timestamptz,
     released_at timestamptz,
     PRIMARY KEY (run_id, operation_id),
-    -- The states the contract allows, so a wrong decision cannot be stored.
+    -- The states an order can have, so a wrong decision cannot be stored. A closure is not one: nobody can prove it.
     CHECK (
         (status = 'processing' AND resolution IN ('processing', 'uncertain'))
         OR (status = 'reserved' AND resolution = 'confirmed')
-        OR (status = 'pending' AND resolution IN ('uncertain', 'no_capacity', 'sealed_absent', 'permanent_error'))
+        OR (status = 'pending' AND resolution IN ('uncertain', 'no_capacity', 'permanent_error'))
         OR (status = 'cancelled' AND resolution = 'cancelled')
     ),
     CHECK ((status = 'reserved') = (box IS NOT NULL)),
-    CHECK ((resolution = 'sealed_absent') = (closure_id IS NOT NULL)),
     CHECK ((resolution = 'permanent_error') = (error_code IS NOT NULL)),
     CHECK (status NOT IN ('reserved', 'pending') OR attempts > 0),
     CHECK (hold IS NULL OR (status = 'processing' AND attempts < 3 AND NOT in_flight)),

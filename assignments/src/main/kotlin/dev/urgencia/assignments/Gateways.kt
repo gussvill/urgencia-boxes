@@ -30,9 +30,6 @@ data class Found(val box: String) : Reading
 /** The private extension has no reservation for the key now. It may still get one. */
 data object NotFound : Reading
 
-/** The private extension guarantees that the key will never get a reservation. */
-data class Sealed(val closureId: String) : Reading
-
 data object Unreadable : Reading
 
 /** How a command to another service ended. */
@@ -46,8 +43,8 @@ interface Beds {
 
     fun release(identity: Identity, box: String): Command
 
-    /** Changes the behaviour of the simulator in one run, or asks it to close one key for good. */
-    fun simulate(runId: String, mode: Mode, operationId: String?): Command
+    /** Changes the behaviour of the simulator in one run. */
+    fun simulate(runId: String, mode: Mode): Command
 }
 
 /** What Urgencia says about an operation before each send. */

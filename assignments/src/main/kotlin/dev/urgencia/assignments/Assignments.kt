@@ -268,19 +268,14 @@ class Assignments(
         return answer
     }
 
-    /** Changes the simulator in one run. Closing a key only makes sense for a doubt, and proves nothing until it is read. */
-    fun simulate(runId: String, mode: Mode, operationId: String?): Command {
-        if (mode == Mode.SEALED_ABSENT) {
-            val operation = find(Key(runId, requireNotNull(operationId)))
-            if (operation == null || operation.status != Status.PENDING || !operation.uncertain) return Command.REFUSED
-        }
-        val answer = beds.simulate(runId, mode, operationId)
-        if (answer == Command.DONE && mode != Mode.SEALED_ABSENT) {
-            store.transaction { store.save(store.lock(runId).copy(mode = mode)) }
-        }
+    /** Changes the simulator in one run. */
+    fun simulate(runId: String, mode: Mode): Command {
+        val answer = beds.simulate(runId, mode)
+        if (answer == Command.DONE) store.transaction { store.save(store.lock(runId).copy(mode = mode)) }
         return answer
     }
 
+    /** Only a holder ends a doubt. A key without a reservation may still get one, so its order stays uncertain. */
     private fun apply(circuit: Circuit, reading: Reading, key: Key) {
         val all = store.operations(key.runId)
         when (reading) {
@@ -288,15 +283,6 @@ class Assignments(
                 holder(operation, all, reading.entries)?.let { confirm(circuit, operation, it) }
             }
             is Found -> all.find { it.key == key && it.uncertain && free(it, reading.box) }?.let { confirm(circuit, it, reading.box) }
-            is Sealed -> all.find { it.key == key && it.uncertain }?.let {
-                publish(
-                    circuit,
-                    it.copy(
-                        status = Status.PENDING, resolution = Resolution.SEALED_ABSENT, closureId = reading.closureId,
-                        doubt = false, verify = false, hold = null,
-                    ),
-                )
-            }
             NotFound, Unreadable -> {}
         }
     }

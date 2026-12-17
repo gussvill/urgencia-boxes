@@ -80,12 +80,17 @@ class AssignmentsApi(private val services: ObjectProvider<Assignments>) {
     @PostMapping("/simulation")
     fun simulation(request: HttpServletRequest): ResponseEntity<Any> = answer {
         val fields = body(request, setOf("runId", "mode", "operationId"))
+        val run = fields.id("runId")
+        if (fields["mode"] == "sealed_absent") {
+            fields.id("operationId")
+            // The contract has this mode for a bed system that can close a key for good. This one cannot.
+            throw Refusal(409, "closure_unavailable")
+        }
         val mode = Mode.entries.find { it.wire == fields["mode"] } ?: throw invalid()
-        val closes = mode == Mode.SEALED_ABSENT
-        if (closes != ("operationId" in fields)) throw invalid()
-        when (service().simulate(fields.id("runId"), mode, if (closes) fields.id("operationId") else null)) {
+        if ("operationId" in fields) throw invalid()
+        when (service().simulate(run, mode)) {
             Command.DONE -> reply(200, mapOf("mode" to mode.wire))
-            Command.REFUSED -> throw Refusal(409, if (closes) "closure_unavailable" else "simulation_refused")
+            Command.REFUSED -> throw Refusal(409, "simulation_refused")
             Command.UNAVAILABLE -> throw Refusal(503, "beds_unavailable")
         }
     }

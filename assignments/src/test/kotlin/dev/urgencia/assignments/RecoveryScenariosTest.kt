@@ -133,18 +133,18 @@ abstract class RecoveryScenariosTest : ServiceScenarios() {
         assertEquals(listOf(true, 1), urgency.results(last).last().let { listOf(it["circuitOpen"], it["circuitRevision"]) })
         assertNull(urgency.results(last).first()["circuitRevision"])
 
-        service.simulate("run-2", Mode.OFFLINE, null)
+        service.simulate("run-2", Mode.OFFLINE)
         exhaust("op-5", run = "run-2")
         assertTrue(circuit("run-2").open)
         assertFalse(circuit("run-3").open)
         // Changing the mode does not close an open protection.
-        service.simulate("run-2", Mode.SUCCESS, null)
+        service.simulate("run-2", Mode.SUCCESS)
         assertTrue(circuit("run-2").open)
     }
 
     @Test
     fun scn036_cb1_theProtectionSurvivesARestartAndIsProbedOnceAfterThirtyRealSeconds() {
-        service.simulate("run-1", Mode.OFFLINE, null)
+        service.simulate("run-1", Mode.OFFLINE)
         beds.onSend("op-held", { exhaust("op-1"); Failed })
         val held = admit("op-held").also { work(it) }
         val exhausted = Key("run-1", "op-1")
@@ -194,7 +194,7 @@ abstract class RecoveryScenariosTest : ServiceScenarios() {
 
     @Test
     fun scn036_cb1_aProbeThatFailsWaitsAnotherThirtySeconds() {
-        service.simulate("run-1", Mode.OFFLINE, null)
+        service.simulate("run-1", Mode.OFFLINE)
         val key = exhaust("op-1")
         later(Duration.ofSeconds(30))
         beds.reading = { Unreadable }
@@ -219,7 +219,7 @@ abstract class RecoveryScenariosTest : ServiceScenarios() {
 
     @Test
     fun scn027_d1_afterTwoHoursTheUnambiguousReservationIsRecognisedAndTheDoubtStays() {
-        service.simulate("run-1", Mode.OFFLINE, null)
+        service.simulate("run-1", Mode.OFFLINE)
         beds.script("op-a", Expired, Expired, Expired)
         beds.onSend("op-b", { exhaustWith("op-a"); Expired })
         val b = admit("op-b").also { work(it) }

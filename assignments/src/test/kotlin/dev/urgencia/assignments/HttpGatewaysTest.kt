@@ -142,7 +142,7 @@ class HttpGatewaysTest {
         assertEquals(Expired, beds(at = closed).assign(identity))
         assertEquals(Unreadable, beds(at = closed).read(identity.key))
         assertEquals(Command.UNAVAILABLE, beds(at = closed).release(identity, "BOX-1"))
-        assertEquals(Command.UNAVAILABLE, beds(at = closed).simulate("run-1", Mode.SUCCESS, null))
+        assertEquals(Command.UNAVAILABLE, beds(at = closed).simulate("run-1", Mode.SUCCESS))
         assertEquals(Unreachable, HttpUrgency(closed, "app-credential").eligibility(identity.key))
         assertEquals(Command.UNAVAILABLE, HttpUrgency(closed, "app-credential").deliver(Notice(identity.key, 1, "{}")))
     }
@@ -199,16 +199,16 @@ class HttpGatewaysTest {
         assertEquals("POST /internal/v1/reservations/op-21/release", requests.last().line)
         assertEquals("{\"runId\":\"run-1\",\"visitId\":\"visit-2\",\"box\":\"BOX-3\"}", requests.last().body)
         reply = { it.send(200, "{\"mode\":\"offline\"}") }
-        assertEquals(Command.DONE, beds().simulate("run-1", Mode.OFFLINE, null))
+        assertEquals(Command.DONE, beds().simulate("run-1", Mode.OFFLINE))
         assertEquals("{\"runId\":\"run-1\",\"mode\":\"offline\"}", requests.last().body)
         for ((status, command) in listOf(409 to Command.REFUSED, 404 to Command.REFUSED, 403 to Command.REFUSED, 503 to Command.UNAVAILABLE)) {
             reply = { it.send(status, "{\"code\":\"x\"}") }
-            assertEquals(command, beds().simulate("run-1", Mode.SUCCESS, null))
+            assertEquals(command, beds().simulate("run-1", Mode.SUCCESS))
             assertEquals(command, beds().release(identity, "BOX-3"))
         }
         val asked = requests.size
         assertEquals(Command.REFUSED, beds(shared = false).release(identity, "BOX-3"))
-        assertEquals(Command.REFUSED, beds(shared = false).simulate("run-1", Mode.SUCCESS, null))
+        assertEquals(Command.REFUSED, beds(shared = false).simulate("run-1", Mode.SUCCESS))
         assertEquals(asked, requests.size)
     }
 

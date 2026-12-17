@@ -14,7 +14,6 @@ enum class Resolution(val wire: String) {
     PROCESSING("processing"),
     CONFIRMED("confirmed"),
     UNCERTAIN("uncertain"),
-    SEALED_ABSENT("sealed_absent"),
     NO_CAPACITY("no_capacity"),
     PERMANENT_ERROR("permanent_error"),
     CANCELLED("cancelled"),
@@ -26,7 +25,7 @@ enum class Hold(val wire: String) {
     MANUAL_PAUSE("manual_pause"),
 }
 
-/** What the simulated bed system does in a run. [SEALED_ABSENT] closes one key and is never the mode of a run. */
+/** What the simulated bed system does in a run. */
 enum class Mode(val wire: String) {
     SUCCESS("success"),
     FAIL_TWICE("fail_twice"),
@@ -34,7 +33,6 @@ enum class Mode(val wire: String) {
     LOST_REPLY("lost_reply"),
     NORMAL("normal"),
     NO_CAPACITY("no_capacity"),
-    SEALED_ABSENT("sealed_absent"),
 }
 
 data class Key(val runId: String, val operationId: String)
@@ -65,7 +63,6 @@ data class Operation(
     val resolution: Resolution = Resolution.PROCESSING,
     val attempts: Int = 0,
     val box: String? = null,
-    val closureId: String? = null,
     val errorCode: String? = null,
     val hold: Hold? = null,
     val version: Int = 1,
@@ -92,7 +89,6 @@ data class Operation(
             "resultVersion" to version,
             "resolution" to resolution.wire,
         )
-        closureId?.let { state["closureId"] = it }
         errorCode?.let { state["errorCode"] = it }
         hold?.let { state["blockedReason"] = it.wire }
         return state
