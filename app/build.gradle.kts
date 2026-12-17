@@ -11,6 +11,16 @@ tasks.withType<Test>().configureEach {
     inputs.files(checkout).withPropertyName("checkout").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("ignoredCheckoutDirectories", ignored.joinToString(","))
     systemProperty("publicContracts", root.dir("contracts").asFile.absolutePath)
+    // The official day is contrasted only when these variables name its two files, which stay outside the repository.
+    // They are inputs of the task, so naming other files runs the tests again instead of reusing an earlier result.
+    listOf("URGENCY_OFFICIAL_EVENTS", "URGENCY_OFFICIAL_EXAMPLES").forEach { name ->
+        val named = providers.environmentVariable(name)
+        inputs.property(name, named.orElse(""))
+        named.orNull?.takeIf { it.isNotBlank() }?.let { path ->
+            inputs.file(path).withPropertyName("$name.file")
+            environment(name, path)
+        }
+    }
 }
 
 // The path that an official variable names. A variable that is set but empty names nothing: Gradle cannot turn an
