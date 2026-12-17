@@ -167,6 +167,30 @@ class ReferenceDocumentationTest {
     }
 
     @Test
+    fun readmeKeepsTheDuplicateCountExplanationInAParagraphApartFromTheThreeSourceDiscrepancies() {
+        // Sentence checks still pass when the two paragraphs are joined, so the distinction is asserted per paragraph.
+        val prose = paragraphs(listOf(root.resolve("README.md")))
+        val explanation = requireNotNull(
+            prose.firstOrNull { paragraph ->
+                paragraph.split(Regex("(?<=[.!?])\\s+")).any {
+                    Regex("(?i)duplicados").containsMatchIn(it) && Regex("(?i)\\baparte\\b").containsMatchIn(it)
+                }
+            },
+        ) { "no README prose paragraph explains that the duplicates are counted apart" }
+        val discrepancies = requireNotNull(
+            prose.firstOrNull { Regex("(?i)discrepancias").containsMatchIn(it) && Regex("(?i)\\btres\\b").containsMatchIn(it) },
+        ) { "no README prose paragraph announces the three source discrepancies" }
+        assertFalse(
+            Regex("(?i)discrepanc").containsMatchIn(explanation),
+            "the duplicate-count explanation must not share a paragraph with the source discrepancies: $explanation",
+        )
+        assertFalse(
+            Regex("(?i)duplicados\\b.*\\baparte\\b").containsMatchIn(discrepancies),
+            "the paragraph of the three source discrepancies must not absorb the duplicate-count explanation: $discrepancies",
+        )
+    }
+
+    @Test
     fun readmeMetadataParagraphStatesTheInMemoryUtf16ScopeAndDisclaimsSerialization() {
         val paragraph = requireNotNull(paragraphs(listOf(root.resolve("README.md"))).firstOrNull { it.contains("UTF-16") }) {
             "no README paragraph (outside tables and headings) states the UTF-16 scope of the metadata"
