@@ -3,9 +3,12 @@
 Sessions, runs and credentials are disposable. Assertions on tokens never print their values.
 """
 
+import base64
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from email import message_from_string
+import hmac
 from http.client import HTTPConnection, HTTPMessage
 from http.cookies import SimpleCookie
 import json
@@ -117,9 +120,26 @@ class SecurityTest(unittest.TestCase):
         self.assertGreaterEqual(len(item.value), 43, "At least 256 random bits")
         return Session(item.value, reply.body["csrfToken"], reply.body["runId"])
 
-    def post_session(self, token, expected=201, *, cookie=None, source="web"):
+    def post_session(self, token, expected=201, *, cookie=None, source="web", extra=None):
         # By default without the proxy, which limits the sessions that one address can open.
-        return self.call("POST", "sessions", expected, cookie=cookie, csrf=token, body=b"{}", source=source)
+        return self.call("POST", "sessions", expected, cookie=cookie, csrf=token, body=b"{}", source=source,
+                         extra=extra)
+
+    def open_together(self, *attempts):
+        # One process sends them all: starting one for each takes longer than a request waits for a lock.
+        lines = []
+        for number, (token, cookie) in enumerate(attempts):
+            headers = {"Origin": ORIGIN, "Content-Type": JSON, "X-CSRF-Token": token}
+            if cookie:
+                headers["Cookie"] = "URGENCY_SESSION=" + cookie
+            lines += ["next"] if number else []
+            lines += [f'header = "{name}: {value}"' for name, value in headers.items()]
+            lines += ['url = "http://app:8080/api/v1/sessions"', 'data = "{}"', 'output = "/dev/null"',
+                      "max-time = 20", f'write-out = "{number} %{{http_code}}\\n"']
+        output = self.stack.command("docker", "compose", "exec", "-T", "web", "curl", "-sS", "--parallel",
+                                    "--parallel-immediate", "--config", "-", data="\n".join(lines) + "\n").stdout
+        statuses = dict(line.split() for line in output.splitlines())
+        return [int(statuses[str(number)]) for number in range(len(attempts))]
 
     def open(self, cookie=None):
         token = self.bootstrap(cookie)["csrfToken"]
@@ -218,26 +238,72 @@ class SecurityTest(unittest.TestCase):
             SELECT 'session', 'free' FROM web_session WHERE digest =
                 (SELECT session_digest FROM run WHERE run_id = '{session.run}') FOR UPDATE SKIP LOCKED;
             COMMIT;"""
-        sleeping = "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep';"
-        with ThreadPoolExecutor(6) as pool:
-            held = pool.submit(self.stack.sql, "urgency", holder)
-            while self.stack.sql("urgency", sleeping) == ["0"]:
-                self.assertFalse(held.done(), "The gate was never held")
-            same = [pool.submit(self.post_session, token, (201, 403)) for _ in range(4)]
-            rotated = pool.submit(self.post_session, session.csrf, (201, 403), cookie=session.cookie)
+        with ThreadPoolExecutor(1) as pool:
+            held = self.hold(pool, holder)
+            *same, rotated = self.open_together(*[(token, None)] * 4, (session.csrf, session.cookie))
             state = held.result()
-            same, rotated = sorted(reply.result().status for reply in same), rotated.result().status
         with self.subTest("Every opening waits at the gate, before it locks any session"):
             self.assertEqual(state, ["waiting|5", "session|free"])
         with self.subTest("One token opens one session"):
-            self.assertEqual((same, rotated), ([201, 403, 403, 403], 201))
+            self.assertEqual((sorted(same), rotated), ([201, 403, 403, 403], 201))
         with self.subTest("No opening is lost from the shared budget"):
             self.assertEqual(self.stack.sql("urgency", "SELECT window_used FROM opening_gate;"), ["2"])
+
+    def hold(self, pool, transaction):
+        held = pool.submit(self.stack.sql, "urgency", transaction)
+        sleeping = "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep';"
+        while self.stack.sql("urgency", sleeping) == ["0"]:
+            self.assertFalse(held.done(), "The gate was never held")
+        return held
+
+    @contextmanager
+    def held_gate(self):
+        # Another transaction keeps the gate until the block ends, or for 10 seconds at most.
+        mark = "release-" + secrets.token_hex(8)
+        with ThreadPoolExecutor(1) as pool:
+            held = self.hold(pool, f"""BEGIN;
+                SELECT 1 FROM opening_gate FOR UPDATE;
+                DO $$ BEGIN
+                    FOR attempt IN 1..100 LOOP
+                        EXIT WHEN EXISTS (SELECT 1 FROM consumed_opening WHERE nonce = '{mark}');
+                        PERFORM pg_sleep(0.1);
+                    END LOOP;
+                END $$;
+                COMMIT;""")
+            try:
+                yield held
+            finally:
+                self.stack.sql("urgency", f"INSERT INTO consumed_opening VALUES ('{mark}', now());")
+                held.result()
+
+    def test_only_openings_with_a_valid_proof_wait_for_the_gate(self):
+        ended = self.open()
+        self.open(ended.cookie)
+        invented = secrets.token_urlsafe(32)
+        signature = hmac.digest(invented.encode(), b"csrf", "sha256")
+        forged = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+        for name, csrf, cookie in (("A pair signed by the client", forged, invented),
+                                   ("The pair of an ended session", ended.csrf, ended.cookie),
+                                   ("An altered token", self.bootstrap()["csrfToken"] + "x", None)):
+            with self.subTest(name), self.held_gate() as held:
+                self.post_session(csrf, 403, cookie=cookie)
+                self.assertFalse(held.done(), "The rejection waited for the gate")
+
+    def test_a_held_gate_rejects_openings_without_spending_their_token(self):
+        session, token = self.open(), self.bootstrap()["csrfToken"]
+        with self.held_gate() as held:
+            reply = self.post_session(token, 503)
+            self.assertEqual(reply.body, {"code": "storage_unavailable"})
+            self.assertFalse(held.done(), "The opening waited until the gate was free")
+            self.start(session)
+        self.accept(self.post_session(token))
 
     def test_one_client_cannot_use_the_whole_opening_budget(self):
         accepted, rejected = 0, None
         while rejected is None:
-            reply = self.post_session(self.bootstrap()["csrfToken"], (201, 429), source=None)
+            # The address is the one of the connection: the client cannot choose another one with a header.
+            reply = self.post_session(self.bootstrap()["csrfToken"], (201, 429), source=None,
+                                      extra={"X-Forwarded-For": f"203.0.113.{accepted + 1}"})
             if reply.status == 429:
                 rejected = reply
             else:
@@ -379,6 +445,8 @@ class SecurityTest(unittest.TestCase):
         ):
             with self.subTest(method=method, path=path, status=status):
                 self.assertEqual(self.call(method, path, status, **options).body, {"code": code})
+        # The proxy declares the size of a chunked body, which the service alone rejects.
+        self.start(self.open(), body=iter([EMPTY]))
         # A body of exactly the import limit crosses the proxy and the service: only the session is missing.
         most = self.call("POST", "imports", 401, body=b"x" * IMPORT_BYTES, content="application/x-ndjson")
         self.assertEqual(most.body, {"code": "session_required"})

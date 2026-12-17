@@ -12,7 +12,10 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -246,32 +249,73 @@ class SessionBoundaryTest(
         post("sessions", 422, csrf = opening(), body = """{"runId":"mine"}""")
     }
 
+    /** What a client can sign by itself: it chooses the cookie, but it never knows the key of the server. */
+    private fun signedByClient(cookie: String, content: String): String {
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(cookie.toByteArray(), "HmacSHA256")) }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(content.toByteArray()))
+    }
+
     @Test
-    fun rejectedRequestsNeverReachTheStorage() {
+    fun openingsWithoutAServerSignatureNeverReachTheStorage() {
         val session = open()
         val expired = opening()
         clock.advance(300)
         val valid = opening()
-        withoutStorage {
+        val invented = "invented".padEnd(43, '-')
+        val before = store.transactions
+        fun rejected() {
+            for (content in listOf("csrf", "csrf.$invented")) {
+                val csrf = signedByClient(invented, content)
+                post("sessions", 403, Session("URGENCY_SESSION=$invented", csrf, "none"))
+            }
             for (token in listOf(null, "", "1.2.3", valid + "x", expired)) post("sessions", 403, csrf = token)
             post("sessions", 403, session, valid + "x")
             post("sessions", 403, csrf = valid, origin = null)
-            scenario(null, 401)
-            get("queue", 401)
-            post("sessions", 503, csrf = valid)
         }
+        withoutStorage { rejected() }
+        rejected()
+        assertEquals(before, store.transactions)
+        withoutStorage { post("sessions", 503, csrf = valid) }
         open(valid)
     }
 
     @Test
-    fun theOpeningKeyIsReadUntilItIsKnown() {
+    fun requestsWithoutASessionCookieNeverReachTheStorage() = withoutStorage {
+        scenario(null, 401)
+        get("queue", 401)
+    }
+
+    @Test
+    fun openingsWithTheTokenOfAnEndedSessionNeverWaitForTheGate() {
+        val idle = open()
+        clock.advance(3_599)
+        val revoked = open()
+        val current = open(revoked.csrf, revoked)
+        val used = opening()
+        open(used)
+        clock.advance(1)
+        val before = store.gates
+        for (ended in listOf(revoked, idle)) post("sessions", 403, ended)
+        // The active session of the cookie only ends with its own token.
+        post("sessions", 403, current, opening())
+        assertEquals(before, store.gates)
+        // A used token still has a valid signature. Only the gate makes its single use exact.
+        post("sessions", 403, csrf = used)
+        assertEquals(before + 1, store.gates)
+        assertActive(current)
+    }
+
+    @Test
+    fun everyOpeningFailsWithTheStorageUntilTheServerKeyIsRead() {
         val empty = MemorySessionStore().apply { available = false }
         val sessions = Sessions(empty, clock, limits)
         assertThrows(DataAccessResourceFailureException::class.java) { sessions.bootstrap(null) }
+        assertThrows(DataAccessResourceFailureException::class.java) { sessions.open(null, "altered") }
         empty.available = true
         val token = sessions.bootstrap(null).csrfToken
         empty.available = false
         assertNotEquals(token, assertDoesNotThrow { sessions.bootstrap(null) }.csrfToken)
+        assertEquals(403, assertThrows(ApiFailure::class.java) { sessions.open(null, "altered") }.status)
         empty.available = true
         sessions.open(null, token)
         assertEquals(1, empty.state.sessions.size)
@@ -463,8 +507,19 @@ class MemorySessionStore : SessionStore {
     var state = State()
         private set
 
+    /** Transactions asked for, also while the storage is not available. */
+    @Volatile
+    var transactions = 0
+        private set
+
+    /** Times that the gate of the openings was locked. */
+    @Volatile
+    var gates = 0
+        private set
+
     @Synchronized
     override fun <T> transaction(work: () -> T): T {
+        transactions++
         if (!available) throw DataAccessResourceFailureException("Connection to jdbc:postgresql://db:5432 refused")
         val before = state
         return try {
@@ -477,7 +532,7 @@ class MemorySessionStore : SessionStore {
 
     override fun openingKey(): ByteArray = key
 
-    override fun lockOpenings(): Budget = state.openings
+    override fun lockOpenings(): Budget = state.openings.also { gates++ }
 
     override fun saveOpenings(openings: Budget) {
         state = state.copy(openings = openings)
