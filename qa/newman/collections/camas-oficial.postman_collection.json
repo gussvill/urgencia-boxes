@@ -1,0 +1,301 @@
+{
+  "info": {
+    "name": "Camas · Compatibilidad con el contrato oficial",
+    "_postman_id": "1374bece-5941-40db-8614-710f4c1015c8",
+    "description": "Ejecutar en orden sobre un simulador ficticio privado, vacío y preparado para dos respuestas de éxito. La colección conserva una clave por ejecución y contrasta ambas respuestas con el estado completo. El formato de la lista de estado es un supuesto de diseño.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "bedsOfficialUrl",
+      "value": "http://beds-official:8081",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const destination = pm.variables.get('bedsOfficialUrl');",
+          "const local = /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):([1-9][0-9]{0,4})$/.exec(destination);",
+          "const allowed = destination === 'http://beds-official:8081' || (local && Number(local[1]) <= 65535);",
+          "const ready = pm.request.method !== 'POST' || /^[a-f0-9-]{36}$/i.test(pm.variables.get('officialKey') || '');",
+          "if (!allowed || !ready) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error('Use a private test instance and run the collection from step 01.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 · Comprobar instancia vacía",
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{bedsOfficialUrl}}/estado",
+          "host": [
+            "{{bedsOfficialUrl}}"
+          ],
+          "path": [
+            "estado"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    pm.test('Isolated scenario with no previous assignment', function () {",
+              "        pm.expect(data).to.eql([]);",
+              "        pm.variables.set('officialKey', pm.variables.replaceIn('{{$guid}}'));",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "02 · Asignar un box a PAC-201",
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{bedsOfficialUrl}}/asignar",
+          "host": [
+            "{{bedsOfficialUrl}}"
+          ],
+          "path": [
+            "asignar"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"paciente_id\": \"PAC-201\",\n  \"clave\": \"{{officialKey}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    pm.test('Assign one box to PAC-201', function () {",
+              "        pm.expect(data).to.have.all.keys('paciente_id', 'box');",
+              "        pm.expect(data.paciente_id).to.equal('PAC-201');",
+              "        pm.expect(data.box).to.be.a('string').and.not.empty;",
+              "        pm.variables.set('officialBox', data.box);",
+              "        pm.variables.set('initialKey', pm.variables.get('officialKey'));",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "03 · Comprobar una sola asignación",
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{bedsOfficialUrl}}/estado",
+          "host": [
+            "{{bedsOfficialUrl}}"
+          ],
+          "path": [
+            "estado"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    pm.test('One assignment, no extra attributes', function () {",
+              "        pm.expect(data).to.be.an('array').with.lengthOf(1);",
+              "        pm.expect(data).to.eql([{paciente_id:'PAC-201', box:pm.variables.get('officialBox')}]);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "04 · Repetir con la misma clave",
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{bedsOfficialUrl}}/asignar",
+          "host": [
+            "{{bedsOfficialUrl}}"
+          ],
+          "path": [
+            "asignar"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"paciente_id\": \"PAC-201\",\n  \"clave\": \"{{officialKey}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    pm.test('Reuse the first assignment key', function () {",
+              "        const body = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+              "        pm.expect(body.clave).to.be.a('string').and.not.empty;",
+              "        pm.expect(body).to.eql({paciente_id:'PAC-201', clave:pm.variables.get('initialKey')});",
+              "    });",
+              "    pm.test('The repeated assignment returns the original box', function () {",
+              "        pm.expect(data).to.eql({paciente_id:'PAC-201', box:pm.variables.get('officialBox')});",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "05 · Confirmar el mismo box sin duplicados",
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{bedsOfficialUrl}}/estado",
+          "host": [
+            "{{bedsOfficialUrl}}"
+          ],
+          "path": [
+            "estado"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    pm.test('One assignment, no extra attributes', function () {",
+              "        pm.expect(data).to.be.an('array').with.lengthOf(1);",
+              "        pm.expect(data).to.eql([{paciente_id:'PAC-201', box:pm.variables.get('officialBox')}]);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    }
+  ]
+}

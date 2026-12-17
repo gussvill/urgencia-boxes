@@ -1,0 +1,531 @@
+{
+  "info": {
+    "_postman_id": "f01d9f7e-efb7-559a-9e79-5e2108b54eab",
+    "name": "Servicios · Credenciales de servicio",
+    "description": "Cada servicio abre sus rutas privadas solo con su propia credencial; la salud queda fuera de la protección.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "Urgencia · Ruta privada su propia credencial llega a la ruta",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Código not_found', () => pm.expect(pm.response.json()).to.eql({code: 'not_found'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Urgencia · Ruta privada sin credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Urgencia · Ruta privada con la credencial de otro servicio",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Urgencia · Ruta privada con una credencial inválida",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Urgencia · Ruta privada con una credencial vacía",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": ""
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Urgencia · La salud no exige credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{appUrl}}/actuator/health/readiness"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Servicio listo', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · Ruta privada su propia credencial llega a la ruta",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Código not_found', () => pm.expect(pm.response.json()).to.eql({code: 'not_found'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · Ruta privada sin credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · Ruta privada con la credencial de otro servicio",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · Ruta privada con una credencial inválida",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · Ruta privada con una credencial vacía",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": ""
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/internal/v1/qa-unknown"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Asignaciones · La salud no exige credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{assignmentsUrl}}/actuator/health/readiness"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Servicio listo', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · Ruta privada su propia credencial llega a la ruta",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/qa-unknown?runId={{publicRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Código reservation_not_found', () => pm.expect(pm.response.json()).to.eql({code: 'reservation_not_found'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · Ruta privada sin credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/qa-unknown?runId={{publicRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · Ruta privada con la credencial de otro servicio",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/qa-unknown?runId={{publicRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · Ruta privada con una credencial inválida",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/qa-unknown?runId={{publicRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · Ruta privada con una credencial vacía",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": ""
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/qa-unknown?runId={{publicRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Camas · La salud no exige credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/actuator/health/readiness"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Servicio listo', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!(/^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):[1-9][0-9]{0,4}$/.test(pm.variables.get('appUrl') || '') && /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):[1-9][0-9]{0,4}$/.test(pm.variables.get('assignmentsUrl') || '') && /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):[1-9][0-9]{0,4}$/.test(pm.variables.get('bedsUrl') || ''))) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error('Destino de QA fuera del equipo local de pruebas.');",
+          "}",
+          "const values = ['appToken', 'assignmentsToken', 'bedsToken'].map((n) => pm.variables.get(n) || '');",
+          "if (values.some((v) => !v.trim()) || new Set(values).size !== 3) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error('Faltan tres credenciales de QA distintas.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": []
+}

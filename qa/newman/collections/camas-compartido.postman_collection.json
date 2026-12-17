@@ -1,0 +1,1345 @@
+{
+  "info": {
+    "_postman_id": "9d8e6aca-129b-52d6-a1f2-088636b5c224",
+    "name": "Camas · Simulador compartido",
+    "description": "Rutas /estado y /asignar del perfil compartido y controles privados del simulador. Credencial y turnos llegan por el entorno en memoria del ejecutor; nada queda en el archivo.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "01 · Preparar el turno público en modo de éxito",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{publicRun}}\", \"mode\": \"success\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Modo success', () => pm.expect(pm.response.json()).to.eql({mode: 'success'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 · Denegar el estado sin credencial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 · Denegar el estado con credencial inválida",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 · Denegar el estado con la credencial de otro servicio",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 · Denegar el estado con un turno no servido",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{unknownRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 · Denegar el estado sin turno",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 · Denegar una asignación sin credencial",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{publicKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('publicKey', pm.variables.replaceIn('{{$guid}}'));",
+              "pm.variables.set('otherKey', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 · Estado vacío del turno",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Sin asignaciones', () => pm.expect(pm.response.json()).to.eql([]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 · Rechazar otro tipo de contenido",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "text/plain"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{publicKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 415', () => pm.response.to.have.status(415));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 · Rechazar un cuerpo mal formado",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": "
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('Código malformed_request', () => pm.expect(pm.response.json()).to.eql({code: 'malformed_request'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 · Rechazar campos adicionales",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{publicKey}}\", \"box\": \"BOX-1\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Código invalid_request', () => pm.expect(pm.response.json()).to.eql({code: 'invalid_request'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 · Asignar un box a PAC-301",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{publicKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const assigned = pm.response.json();",
+              "pm.test('Asignación del paciente', () => {",
+              "    pm.expect(assigned).to.have.all.keys('paciente_id', 'box');",
+              "    pm.expect(assigned.paciente_id).to.eql('PAC-301');",
+              "    pm.expect(assigned.box).to.be.a('string').and.not.empty;",
+              "});",
+              "pm.variables.set('publicBox', assigned.box);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 · Repetir la clave devuelve el mismo box",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{publicKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Mismo box', () => pm.expect(pm.response.json()).to.eql({paciente_id: 'PAC-301', box: pm.variables.get('publicBox')}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 · Rechazar la misma clave para otro paciente",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-302\", \"clave\": \"{{publicKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+              "pm.test('Código key_conflict', () => pm.expect(pm.response.json()).to.eql({code: 'key_conflict'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 · Rechazar otra clave para el mismo paciente",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/asignar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"paciente_id\": \"PAC-301\", \"clave\": \"{{otherKey}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+              "pm.test('Código patient_conflict', () => pm.expect(pm.response.json()).to.eql({code: 'patient_conflict'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 · El estado muestra solo la asignación",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{publicRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Una asignación sin la clave', () => pm.expect(pm.response.json()).to.eql([{paciente_id: 'PAC-301', box: pm.variables.get('publicBox')}]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 · Otro turno no ve la asignación",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "X-Run-Id",
+            "value": "{{otherRun}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/estado"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Turno aislado', () => pm.expect(pm.response.json()).to.eql([]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 · Denegar cambios sin credencial válida",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"mode\": \"fail_twice\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('simVisit', pm.variables.replaceIn('{{$guid}}'));",
+              "pm.variables.set('otherVisit', pm.variables.replaceIn('{{$guid}}'));",
+              "pm.variables.set('simOp', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 · Rechazar otro tipo de contenido en los controles",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "text/plain"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"mode\": \"fail_twice\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 415', () => pm.response.to.have.status(415));",
+              "pm.test('Código unsupported_media_type', () => pm.expect(pm.response.json()).to.eql({code: 'unsupported_media_type'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 · Rechazar un modo desconocido",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"mode\": \"chaos\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Código invalid_request', () => pm.expect(pm.response.json()).to.eql({code: 'invalid_request'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 · Denegar un turno no servido",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{unknownRun}}\", \"mode\": \"normal\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Código forbidden', () => pm.expect(pm.response.json()).to.eql({code: 'forbidden'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 · Preparar dos fallos recuperables",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"mode\": \"fail_twice\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Modo de ensayo activado', () => pm.expect(pm.response.json()).to.eql({mode: 'fail_twice'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 · Rechazar una clave de idempotencia distinta de la operación",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{otherVisit}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Código invalid_request', () => pm.expect(pm.response.json()).to.eql({code: 'invalid_request'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 · Intento 1 recuperable",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{simOp}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 503', () => pm.response.to.have.status(503));",
+              "pm.test('Código temporary_failure', () => pm.expect(pm.response.json()).to.eql({code: 'temporary_failure'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 · Intento 2 recuperable",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{simOp}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 503', () => pm.response.to.have.status(503));",
+              "pm.test('Código temporary_failure', () => pm.expect(pm.response.json()).to.eql({code: 'temporary_failure'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 · Tercer intento confirmado",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{simOp}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test('La operación corresponde a la solicitud', () => pm.expect(result.operationId).to.eql(pm.variables.get('simOp')));",
+              "pm.test('Box informado', () => pm.expect(result.box).to.be.a('string').and.not.empty);",
+              "pm.variables.set('originalBox', result.box);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "27 · Consultar por clave original",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{simOp}}?runId={{simRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test('La operación corresponde a la solicitud', () => pm.expect(result.operationId).to.eql(pm.variables.get('simOp')));",
+              "pm.test('Box informado', () => pm.expect(result.box).to.be.a('string').and.not.empty);",
+              "pm.test('Misma reserva', () => pm.expect(pm.response.json().box).to.eql(pm.variables.get('originalBox')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "28 · Repetición idempotente en el simulador",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{simOp}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test('La operación corresponde a la solicitud', () => pm.expect(result.operationId).to.eql(pm.variables.get('simOp')));",
+              "pm.test('Box informado', () => pm.expect(result.box).to.be.a('string').and.not.empty);",
+              "pm.test('Misma reserva', () => pm.expect(pm.response.json().box).to.eql(pm.variables.get('originalBox')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "29 · Rechazar la misma clave con otra visita",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{simOp}}"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{otherVisit}}\", \"operationId\": \"{{simOp}}\", \"patientId\": \"PAC-103\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+              "pm.test('Código key_conflict', () => pm.expect(pm.response.json()).to.eql({code: 'key_conflict'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "30 · Conservar al titular tras el conflicto",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{simOp}}?runId={{simRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test('La operación corresponde a la solicitud', () => pm.expect(result.operationId).to.eql(pm.variables.get('simOp')));",
+              "pm.test('Box informado', () => pm.expect(result.box).to.be.a('string').and.not.empty);",
+              "pm.test('Misma reserva', () => pm.expect(pm.response.json().box).to.eql(pm.variables.get('originalBox')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "31 · Consultar una operación desconocida",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{otherVisit}}?runId={{simRun}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Código reservation_not_found', () => pm.expect(pm.response.json()).to.eql({code: 'reservation_not_found'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "32 · Consultar sin turno",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{simOp}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Código invalid_request', () => pm.expect(pm.response.json()).to.eql({code: 'invalid_request'}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "33 · Rechazar la liberación de otro box",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{simOp}}/release",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"box\": \"BOX-999\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "34 · Liberar el box del titular",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/reservations/{{simOp}}/release",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"visitId\": \"{{simVisit}}\", \"box\": \"{{originalBox}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204', () => pm.response.to.have.status(204));",
+              "pm.test('Sin cuerpo que revele datos', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "35 · Restablecer modo normal",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{bedsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{bedsUrl}}/internal/v1/simulation",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"runId\": \"{{simRun}}\", \"mode\": \"normal\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Se restablece el modo normal', () => pm.expect(pm.response.json()).to.eql({mode: 'normal'}));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!(/^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):[1-9][0-9]{0,4}$/.test(pm.variables.get('bedsUrl') || ''))) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error('Destino de QA fuera del equipo local de pruebas.');",
+          "}",
+          "const token = pm.variables.get('bedsToken');",
+          "if (!token || token === pm.variables.get('appToken')) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error('Falta una credencial de QA independiente.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": []
+}
