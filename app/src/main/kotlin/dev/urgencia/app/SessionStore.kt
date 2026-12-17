@@ -1,0 +1,61 @@
+package dev.urgencia.app
+
+import java.time.Duration
+import java.time.Instant
+
+/** Operations used in a fixed window that starts with its first operation. */
+data class Budget(val startedAt: Instant, val used: Int) {
+    /** The budget after one more operation, or null when the window has none left. */
+    fun spend(now: Instant, limit: Int): Budget? = when {
+        now >= startedAt + WINDOW -> Budget(now, 1)
+        used < limit -> copy(used = used + 1)
+        else -> null
+    }
+
+    companion object {
+        val WINDOW: Duration = Duration.ofMinutes(1)
+    }
+}
+
+data class StoredSession(val digest: String, val openedAt: Instant, val lastSeenAt: Instant, val writes: Budget)
+
+/** A run belongs to one session. The highest [ordinal] is the active run of that session. */
+data class Run(val runId: String, val ordinal: Int, val revision: Int)
+
+/** The first result of an action, returned again when the same request is retried. */
+data class RecordedAction(val requestDigest: String, val run: Run)
+
+/** All calls run inside [transaction]. A locked row stays locked, and a failure undoes every change. */
+interface SessionStore {
+    fun <T> transaction(work: () -> T): T
+
+    fun openingKey(): ByteArray
+
+    fun lockOpenings(): Budget
+
+    fun saveOpenings(openings: Budget)
+
+    /** Returns false when the token was already used. */
+    fun consume(opening: Opening): Boolean
+
+    fun lockSession(digest: String): StoredSession?
+
+    fun addSession(session: StoredSession)
+
+    fun saveSession(session: StoredSession)
+
+    fun removeSession(digest: String)
+
+    /** Removes the sessions last seen or opened up to those instants and the tokens expired at [now]. */
+    fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant)
+
+    fun activeRun(digest: String): Run
+
+    fun ownedRun(digest: String, runId: String): Run?
+
+    fun addRun(digest: String, run: Run)
+
+    fun recordedAction(digest: String, key: String): RecordedAction?
+
+    fun recordAction(digest: String, key: String, action: RecordedAction)
+}

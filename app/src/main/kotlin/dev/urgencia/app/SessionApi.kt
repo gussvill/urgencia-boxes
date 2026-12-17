@@ -1,0 +1,58 @@
+package dev.urgencia.app
+
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseCookie
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestAttribute
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+
+@RestController
+@RequestMapping("/api/v1")
+class SessionApi(private val sessions: Sessions) {
+    @GetMapping("/bootstrap")
+    fun bootstrap(request: HttpServletRequest): Map<String, Any> = document(sessions.bootstrap(request.sessionCookie()))
+
+    @PostMapping("/sessions")
+    fun open(request: HttpServletRequest, @RequestBody body: Map<String, Any?>): ResponseEntity<Map<String, Any>> {
+        if (body.isNotEmpty()) throw ApiFailure(422, "invalid_body")
+        val opened = sessions.open(request.sessionCookie(), request.single("X-CSRF-Token"))
+        val cookie = ResponseCookie.from(SESSION_COOKIE, opened.cookie).path("/").httpOnly(true).sameSite("Strict")
+            .secure(request.single("Origin").orEmpty().startsWith("https://")).build()
+        return ResponseEntity.status(HttpStatus.CREATED).header(HttpHeaders.SET_COOKIE, cookie.toString())
+            .body(document(opened.access))
+    }
+
+    @PostMapping("/scenarios")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun scenario(
+        request: HttpServletRequest,
+        @RequestAttribute(SESSION_ATTRIBUTE) session: StoredSession,
+        @RequestBody body: Map<String, Any?>,
+    ): Map<String, Any> {
+        val scenario = body["scenario"] as? String
+        if (scenario == null || body.size != 1) throw ApiFailure(422, "invalid_body")
+        return document(sessions.startScenario(session, request.single("Idempotency-Key"), scenario))
+    }
+
+    /** The identity of an empty run. It reports no result: queue, alerts and history are still missing. */
+    @GetMapping("/runs/{runId}/evidence")
+    fun evidence(
+        @RequestAttribute(SESSION_ATTRIBUTE) session: StoredSession,
+        @PathVariable runId: String,
+    ): Map<String, Any> =
+        document(sessions.ownedRun(session, runId)) +
+            mapOf("status" to "processing", "mode" to "live", "source" to "scenario")
+
+    private fun document(access: Access): Map<String, Any> =
+        mapOf("csrfToken" to access.csrfToken) + access.run?.let { document(it) }.orEmpty()
+
+    private fun document(run: Run): Map<String, Any> = mapOf("runId" to run.runId, "revision" to run.revision)
+}

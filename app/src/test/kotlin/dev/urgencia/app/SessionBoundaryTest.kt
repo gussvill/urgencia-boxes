@@ -1,0 +1,435 @@
+package dev.urgencia.app
+
+import java.io.ByteArrayInputStream
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.dao.DataAccessResourceFailureException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+
+/**
+ * Session rules over HTTP with a controlled clock (SCN-029): ownership, CSRF, expiration and quotas at their exact
+ * limits. The Compose suite repeats the scenario against PostgreSQL and the proxy.
+ */
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = [
+        "urgency.allowed-origins=http://127.0.0.1:8080,https://urgency.example",
+        "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration," +
+            "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
+    ],
+)
+@Import(SessionBoundaryTest.Doubles::class)
+class SessionBoundaryTest(
+    @Value("\${local.server.port}") private val port: Int,
+    @Autowired private val store: MemorySessionStore,
+    @Autowired private val clock: ManualClock,
+    @Autowired private val limits: SessionLimits,
+) {
+    class ManualClock : Clock() {
+        @Volatile
+        private var now = Instant.parse("2026-12-16T03:00:00Z")
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = now
+
+        fun advance(seconds: Long) {
+            now = now.plusSeconds(seconds)
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    class Doubles {
+        @Bean
+        @Primary
+        fun manualClock() = ManualClock()
+
+        @Bean
+        @Primary
+        fun memorySessionStore() = MemorySessionStore()
+    }
+
+    private data class Session(val cookie: String, val csrf: String, val run: String)
+
+    private val json = JsonMapper()
+
+    @BeforeEach
+    fun startWithFreshBudgets() = clock.advance(86_400)
+
+    private fun send(
+        method: String,
+        path: String,
+        status: Int,
+        body: HttpRequest.BodyPublisher = BodyPublishers.noBody(),
+        headers: Map<String, String?>,
+    ): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/$path"))
+            .timeout(Duration.ofSeconds(10)).method(method, body)
+        headers.forEach { (name, value) -> value?.let { request.header(name, it) } }
+        val response = HttpClient.newHttpClient().use { it.send(request.build(), HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(status, response.statusCode(), "$method $path")
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null))
+        if (status >= 400) assertTrue(Regex("""\{"code":"[a-z_]+"}""").matches(response.body()), response.body())
+        return response
+    }
+
+    private fun get(path: String, status: Int, session: Session? = null, extra: Map<String, String> = emptyMap()) =
+        send("GET", path, status, headers = extra + ("Cookie" to session?.cookie))
+
+    private fun post(
+        path: String,
+        status: Int,
+        session: Session? = null,
+        csrf: String? = session?.csrf,
+        origin: String? = ORIGIN,
+        body: String = "{}",
+        type: String = "application/json",
+        key: String? = UUID.randomUUID().toString(),
+    ) = send(
+        "POST", path, status, BodyPublishers.ofString(body),
+        mapOf(
+            "Cookie" to session?.cookie, "X-CSRF-Token" to csrf, "Origin" to origin, "Content-Type" to type,
+            "Idempotency-Key" to key,
+        ),
+    )
+
+    private fun scenario(
+        session: Session?,
+        status: Int = 201,
+        csrf: String? = session?.csrf,
+        origin: String? = ORIGIN,
+        key: String? = UUID.randomUUID().toString(),
+        body: String = EMPTY,
+        type: String = "application/json",
+    ) = post("scenarios", status, session, csrf, origin, body, type, key)
+
+    private fun HttpResponse<String>.json(): JsonNode = json.readTree(body())
+
+    private fun HttpResponse<String>.text(name: String): String = json().get(name).asString()
+
+    private fun opening(): String = get("bootstrap", 200).text("csrfToken")
+
+    private fun open(token: String = opening(), previous: Session? = null, origin: String = ORIGIN): Session {
+        val response = post("sessions", 201, previous, token, origin)
+        val cookie = response.headers().firstValue("Set-Cookie").orElseThrow()
+        val secure = if (origin.startsWith("https")) "; Secure" else ""
+        assertTrue(Regex("URGENCY_SESSION=[A-Za-z0-9_-]{43}; Path=/$secure; HttpOnly; SameSite=Strict").matches(cookie))
+        assertEquals(0, response.json().get("revision").asInt())
+        return Session(cookie.substringBefore(';'), response.text("csrfToken"), response.text("runId"))
+    }
+
+    private fun assertActive(session: Session, run: String = session.run) {
+        val state = get("bootstrap", 200, session)
+        assertTrue(state.headers().firstValue("Set-Cookie").isEmpty)
+        assertEquals(run, state.text("runId"))
+        assertEquals(session.csrf, state.text("csrfToken"))
+    }
+
+    private fun assertEnded(session: Session) {
+        get("runs/${session.run}/evidence", 401, session)
+        scenario(session, 401)
+        assertFalse(get("bootstrap", 200, session).json().has("runId"))
+    }
+
+    @Test
+    fun bootstrapWithoutSessionChangesNothing() {
+        val before = store.state
+        val response = get("bootstrap", 200)
+        assertEquals(listOf("csrfToken"), response.json().propertyNames().toList())
+        assertTrue(response.headers().firstValue("Set-Cookie").isEmpty)
+        assertEquals(before, store.state)
+    }
+
+    @Test
+    fun requestsWithoutTokenOrWithForeignOwnerHaveNoEffect() {
+        val first = open()
+        val second = open()
+        val before = store.state
+        for (csrf in listOf(null, "", second.csrf, first.csrf + "x", opening())) scenario(first, 403, csrf = csrf)
+        for (origin in listOf(null, "null", "https://other.invalid")) scenario(first, 403, origin = origin)
+        scenario(null, 401)
+        scenario(first.copy(cookie = "URGENCY_SESSION=short"), 401)
+        scenario(first.copy(cookie = "${first.cookie}; ${second.cookie}"), 401)
+        get("queue", 401)
+        get("runs/${second.run}/evidence", 401)
+        assertEquals(before, store.state)
+
+        val foreign = get("runs/${second.run}/evidence", 404, first).body()
+        assertEquals(foreign, get("runs/run-${UUID.randomUUID()}/evidence", 404, first).body())
+        val state = """"status":"processing","mode":"live","source":"scenario""""
+        val evidence = """{"runId":"${second.run}","revision":0,$state}"""
+        assertEquals(evidence, get("runs/${second.run}/evidence", 200, second).body())
+        assertEquals(before.runs, store.state.runs)
+        assertActive(first)
+        assertActive(second)
+    }
+
+    @Test
+    fun internalIdentityFromOutsideIsIgnored() {
+        val first = open()
+        val second = open()
+        val forged = mapOf("X-Run-Id" to second.run, "X-Session-Id" to second.cookie, "X-Service-Token" to "any")
+        assertEquals(first.run, get("bootstrap", 200, first, forged).text("runId"))
+        get("runs/${second.run}/evidence", 404, first, forged)
+        get("runs/${second.run}/evidence", 401, extra = forged)
+    }
+
+    @Test
+    fun openingTokenIsSignedShortLivedAndUsedOnce() {
+        val used = opening()
+        val expiring = opening()
+        clock.advance(299)
+        open(used)
+        for (token in listOf(null, used, expiring + "x", expiring.replace('.', '-'), "1.2.3")) {
+            post("sessions", 403, csrf = token)
+        }
+        clock.advance(1)
+        post("sessions", 403, csrf = expiring)
+        for (origin in listOf(null, "https://other.invalid")) post("sessions", 403, csrf = opening(), origin = origin)
+        post("sessions", 422, csrf = opening(), body = """{"runId":"mine"}""")
+    }
+
+    @Test
+    fun openingWithAnActiveSessionReplacesIt() {
+        val previous = open()
+        scenario(previous)
+        post("sessions", 403, previous, opening())
+        val current = open(previous.csrf, previous)
+        assertNotEquals(previous.run, current.run)
+        assertEnded(previous)
+        scenario(current, 403, csrf = previous.csrf)
+        get("runs/${previous.run}/evidence", 404, current)
+        assertActive(current)
+    }
+
+    @Test
+    fun sessionCookieIsSecureOnHttps() {
+        assertActive(open(origin = "https://urgency.example"))
+    }
+
+    @Test
+    fun sessionEndsAfterOneHourWithoutActivity() {
+        val active = open()
+        val idle = open()
+        clock.advance(3_599)
+        assertActive(active)
+        clock.advance(1)
+        assertActive(active)
+        assertEnded(idle)
+    }
+
+    @Test
+    fun activityDoesNotExtendASessionBeyondFourHours() {
+        val session = open()
+        repeat(4) {
+            clock.advance(3_599)
+            get("runs/${session.run}/evidence", 200, session)
+        }
+        clock.advance(3)
+        assertActive(session)
+        clock.advance(1)
+        assertEnded(session)
+    }
+
+    @Test
+    fun openingRemovesExpiredSessions() {
+        open()
+        clock.advance(3_600)
+        val current = open()
+        assertEquals(listOf(listOf(current.run)), store.state.runs.values.map { runs -> runs.map { it.runId } })
+        assertEquals(1, store.state.sessions.size)
+        assertEquals(1, store.state.consumed.size)
+    }
+
+    @Test
+    fun writeBudgetBelongsToOneSessionAndRenewsAfterAMinute() {
+        val busy = open()
+        val calm = open()
+        val key = UUID.randomUUID().toString()
+        val run = scenario(busy, key = key).text("runId")
+        repeat(limits.writesPerMinute - 1) { scenario(busy, key = key) }
+        assertEquals("60", scenario(busy, 429, key = key).headers().firstValue("Retry-After").orElse(null))
+        assertActive(busy, run)
+        scenario(calm)
+        clock.advance(59)
+        scenario(busy, 429, key = key)
+        clock.advance(1)
+        scenario(busy, key = key)
+    }
+
+    @Test
+    fun runsOfASessionAreLimited() {
+        val session = open()
+        val last = (2..limits.runsPerSession).map { scenario(session).text("runId") }.last()
+        assertEquals("""{"code":"run_quota"}""", scenario(session, 429).body())
+        clock.advance(60)
+        scenario(session, 429)
+        assertActive(session, last)
+        get("runs/${session.run}/evidence", 200, session)
+    }
+
+    @Test
+    fun newSessionsAreLimitedWithoutAffectingTheOpenOnes() {
+        val session = open()
+        repeat(limits.openingsPerMinute - 1) { open() }
+        val token = opening()
+        assertEquals("""{"code":"session_quota"}""", post("sessions", 429, csrf = token).body())
+        scenario(session)
+        clock.advance(60)
+        open(token)
+    }
+
+    @Test
+    fun aRetriedActionReturnsItsFirstResult() {
+        val first = open()
+        val second = open()
+        val key = UUID.randomUUID().toString()
+        val created = scenario(first, key = key).body()
+        val latest = scenario(first).text("runId")
+        assertEquals(created, scenario(first, key = key).body())
+        scenario(first, 409, key = key, body = """{"scenario":"queue"}""")
+        assertNotEquals(created, scenario(second, key = key).body())
+        assertActive(first, latest)
+    }
+
+    @Test
+    fun invalidActionsCreateNothing() {
+        val session = open()
+        val runs = store.state.runs
+        for (key in listOf(null, "", "k".repeat(257))) scenario(session, 400, key = key)
+        for (body in listOf("", "{\"scenario\":", "null")) scenario(session, 400, body = body)
+        for (body in listOf("{}", """{"scenario":7}""", """{"scenario":"queue"}""", """{"scenario":"empty","a":1}""")) {
+            scenario(session, 422, body = body)
+        }
+        scenario(session, 415, type = "text/plain")
+        scenario(session, 413, body = """{"scenario":"${"x".repeat(limits.body.toBytes().toInt())}"}""")
+        val chunked = BodyPublishers.ofInputStream { ByteArrayInputStream(EMPTY.toByteArray()) }
+        val headers = mapOf("Cookie" to session.cookie, "X-CSRF-Token" to session.csrf, "Origin" to ORIGIN)
+        send("POST", "scenarios", 413, chunked, headers)
+        send("DELETE", "scenarios", 405, headers = headers)
+        assertEquals("""{"code":"not_found"}""", get("unknown", 404, session).body())
+        assertEquals(runs, store.state.runs)
+    }
+
+    @Test
+    fun storageFailureIsReportedWithoutDetails() {
+        store.available = false
+        try {
+            assertEquals("""{"code":"storage_unavailable"}""", get("bootstrap", 503).body())
+        } finally {
+            store.available = true
+        }
+    }
+
+    private companion object {
+        const val ORIGIN = "http://127.0.0.1:8080"
+        const val EMPTY = """{"scenario":"empty"}"""
+    }
+}
+
+/** Immutable state, so that a failed transaction leaves no trace. The Compose suite covers the PostgreSQL storage. */
+class MemorySessionStore : SessionStore {
+    data class State(
+        val openings: Budget = Budget(Instant.EPOCH, 0),
+        val consumed: Map<String, Instant> = emptyMap(),
+        val sessions: Map<String, StoredSession> = emptyMap(),
+        val runs: Map<String, List<Run>> = emptyMap(),
+        val actions: Map<Pair<String, String>, RecordedAction> = emptyMap(),
+    )
+
+    private val key = ByteArray(32) { it.toByte() }
+
+    @Volatile
+    var available = true
+
+    @Volatile
+    var state = State()
+        private set
+
+    @Synchronized
+    override fun <T> transaction(work: () -> T): T {
+        if (!available) throw DataAccessResourceFailureException("Connection to jdbc:postgresql://db:5432 refused")
+        val before = state
+        return try {
+            work()
+        } catch (failure: RuntimeException) {
+            state = before
+            throw failure
+        }
+    }
+
+    override fun openingKey(): ByteArray = key
+
+    override fun lockOpenings(): Budget = state.openings
+
+    override fun saveOpenings(openings: Budget) {
+        state = state.copy(openings = openings)
+    }
+
+    override fun consume(opening: Opening): Boolean {
+        if (opening.nonce in state.consumed) return false
+        state = state.copy(consumed = state.consumed + (opening.nonce to opening.expiresAt))
+        return true
+    }
+
+    override fun lockSession(digest: String): StoredSession? = state.sessions[digest]
+
+    override fun addSession(session: StoredSession) = saveSession(session)
+
+    override fun saveSession(session: StoredSession) {
+        state = state.copy(sessions = state.sessions + (session.digest to session))
+    }
+
+    override fun removeSession(digest: String) {
+        state = state.copy(
+            sessions = state.sessions - digest,
+            runs = state.runs - digest,
+            actions = state.actions.filterKeys { it.first != digest },
+        )
+    }
+
+    override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant) {
+        state.sessions.values.filter { it.lastSeenAt <= lastSeen || it.openedAt <= opened }
+            .forEach { removeSession(it.digest) }
+        state = state.copy(consumed = state.consumed.filterValues { it > now })
+    }
+
+    override fun activeRun(digest: String): Run = state.runs.getValue(digest).maxBy { it.ordinal }
+
+    override fun ownedRun(digest: String, runId: String): Run? = state.runs[digest].orEmpty().find { it.runId == runId }
+
+    override fun addRun(digest: String, run: Run) {
+        state = state.copy(runs = state.runs + (digest to state.runs[digest].orEmpty() + run))
+    }
+
+    override fun recordedAction(digest: String, key: String): RecordedAction? = state.actions[digest to key]
+
+    override fun recordAction(digest: String, key: String, action: RecordedAction) {
+        state = state.copy(actions = state.actions + ((digest to key) to action))
+    }
+}

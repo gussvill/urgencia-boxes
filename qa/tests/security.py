@@ -297,7 +297,7 @@ class SecurityTest(unittest.TestCase):
             self.assertNotIn(marker, json.dumps(reply.body))
         self.assert_current(session)
 
-    def test_logs_hold_no_credentials_or_session_material(self):
+    def test_logs_and_database_hold_no_session_material(self):
         opening = self.bootstrap()["csrfToken"]
         session = self.accept(self.call("POST", "sessions", 201, csrf=opening, body=b"{}"))
         self.start(session)
@@ -308,6 +308,11 @@ class SecurityTest(unittest.TestCase):
         self.assertIn("Started Application", logs)
         self.stack.assert_redacted(logs)
         self.assertFalse(any(value in logs for value in (opening, *session)), "Session material in a log")
+        stored = "".join(str(self.stack.sql("urgency", f"SELECT row_to_json(t) FROM {table} t;"))
+                         for table in ("web_session", "run", "session_action", "consumed_opening"))
+        self.assertIn(session.run, stored)
+        self.assertFalse(any(value in stored for value in (opening, session.cookie, session.csrf)),
+                         "Session material in the database")
 
 
 if __name__ == "__main__":
