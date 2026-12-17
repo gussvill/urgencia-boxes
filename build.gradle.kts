@@ -188,3 +188,21 @@ tasks.register<Exec>("securityTest") {
     commandLine("python3", "-B", "qa/tests/security.py")
     doNotTrackState("Live sessions, rows and containers are created on every run")
 }
+
+tasks.register<Exec>("e2eTest") {
+    group = "verification"
+    description = "Operate the console in a real browser over the whole product, started with Docker Compose"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    // Every suite that starts the product publishes 127.0.0.1:8080.
+    mustRunAfter("startupTest", "securityTest")
+    environment("URGENCY_PREBUILT", "true")
+    commandLine(
+        "node", "--test",
+        "--test-reporter=spec", "--test-reporter-destination=stdout",
+        "--test-reporter=junit", "--test-reporter-destination=build/suite-reports/e2eTest.xml",
+        "qa/e2e/console.test.mjs",
+    )
+    outputs.file("build/suite-reports/e2eTest.xml")
+    // Live containers and a browser are not reproducible inputs, so an earlier report never replaces a run.
+    outputs.upToDateWhen { false }
+}

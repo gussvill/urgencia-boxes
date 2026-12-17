@@ -1,0 +1,504 @@
+/**
+ * The console in a real browser over the whole product: proxy, services and database. Nothing is simulated; only the
+ * network between the page and the proxy is delayed or cut where a case says so. Every patient is fictitious.
+ */
+
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { after, before, describe, it } from 'node:test'
+import { address, createProduct, launchBrowser } from './product.mjs'
+import {
+  advanceUntil, alerts, button, chooseFile, confirm, covered, draft, eventually, factsOf, goTo, importFile, lastResult, openShift, read,
+  record, rows, seen, sidewaysScroll, startShift, tabTo, text, visit, watch,
+} from './screen.mjs'
+
+const uncertain = 'No sabemos si el servicio aplicó esta acción.'
+const jsonl = (...events) => events.map((event) => `${JSON.stringify(event)}\n`).join('')
+const line = (event_id, paciente_id, tipo, time, more = {}) => ({ event_id, paciente_id, tipo, fecha_hora: `2026-12-16T${time}`, ...more })
+
+const repeatedTriage = jsonl(
+  line('ev-1', 'PAC-901', 'llegada', '10:00'),
+  line('ev-2', 'PAC-901', 'alta', '10:05'),
+  line('ev-3', 'PAC-901', 'triage', '10:10', { categoria: 3 }),
+  line('ev-3', 'PAC-901', 'triage', '10:10', { categoria: 3 }),
+)
+
+const limits = { bytes: 2 * 1024 * 1024, lines: 5000 }
+
+/** Complete visits, one per minute, with spaces at the end of the lines until the file has exactly the size asked for. */
+function fileOf({ bytes, lines }) {
+  const events = Array.from({ length: lines }, (_, index) => {
+    const visitNumber = Math.floor(index / 4)
+    const time = `${String(Math.floor(visitNumber / 60)).padStart(2, '0')}:${String(visitNumber % 60).padStart(2, '0')}`
+    const [type, more] = [['llegada'], ['triage', { categoria: 3 }], ['inicio_atencion', { box: 'BOX-1' }], ['alta']][index % 4]
+    return JSON.stringify(line(`ev-${index + 1}`, `PAC-${10_000 + visitNumber}`, type, time, more))
+  })
+  const width = Math.floor(bytes / lines) - 1
+  const body = events.map((event) => event.padEnd(width)).join('\n')
+  return `${body.padEnd(bytes - 1)}\n`
+}
+
+describe('Console over the running product', () => {
+  const product = createProduct()
+  let browser
+
+  before(async () => {
+    browser = await launchBrowser()
+    await product.start()
+  }, { timeout: 300_000 })
+
+  after(async () => {
+    await browser?.close()
+    await product.stop()
+  }, { timeout: 120_000 })
+
+  /** One anonymous session per case. The browser is far from Santiago, because its zone must not matter. */
+  function journey(name, body, options = {}) {
+    it(name, { timeout: 120_000 }, async () => {
+      const context = await browser.newContext({ baseURL: address, locale: 'es-CL', timezoneId: 'Pacific/Auckland', ...options })
+      try {
+        const faults = await watch(context)
+        await body(context)
+        assert.deepEqual(faults, [])
+      } finally {
+        await context.close()
+      }
+    })
+  }
+
+  async function currentRun(context) {
+    return (await read(context, 'queue')).runId
+  }
+
+  /** The parts of the projections that an event without effect must leave as they were. */
+  async function projections(context) {
+    const [queue, history] = [await read(context, 'queue'), await read(context, 'history')]
+    const { items, waitingTriage, inCare } = queue
+    return { items, waitingTriage, inCare, transitions: history.transitions }
+  }
+
+  journey('SCN-001 SCN-002 orders the four visits and raises one of them a second after twice its target', async (context) => {
+    const page = await openShift(context)
+    for (const event of [
+      { type: 'Llegada', patient: 'PAC-104', time: '06:50:00' },
+      { type: 'Triage', patient: 'PAC-104', time: '07:00:00', category: 'C4' },
+      { type: 'Llegada', patient: 'PAC-101', time: '09:50:00' },
+      { type: 'Llegada', patient: 'PAC-102', time: '09:55:00' },
+      { type: 'Triage', patient: 'PAC-101', time: '10:00:00', category: 'C3' },
+      { type: 'Triage', patient: 'PAC-102', time: '10:05:00', category: 'C4' },
+      { type: 'Llegada', patient: 'PAC-103', time: '10:10:00' },
+      { type: 'Triage', patient: 'PAC-103', time: '10:20:00', category: 'C2' },
+    ]) await record(page, event)
+
+    const raised = 'C3 (original C4, escalada)'
+    const overdue = ['PAC-104 · 16-12-2026 09:00:01', 'PAC-103 · 16-12-2026 10:30:01', 'PAC-101 · 16-12-2026 11:00:01']
+    const cuts = [
+      {
+        time: '11:00:00',
+        screen: [
+          ['1', 'PAC-103', 'C2', '40 min', '10 min', '+30 min', 'Sin box', 'Siguiente elegible'],
+          ['2', 'PAC-101', 'C3', '60 min', '60 min', 'Dentro del objetivo', 'Sin box', ''],
+          ['3', 'PAC-104', 'C4', '240 min', '120 min', '+120 min', 'Sin box', ''],
+          ['4', 'PAC-102', 'C4', '55 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+        ],
+        service: [['PAC-103', 2, 2400, 1800], ['PAC-101', 3, 3600, 0], ['PAC-104', 4, 14400, 7200], ['PAC-102', 4, 3300, 0]],
+        alerts: overdue.slice(0, 2),
+      },
+      {
+        time: '11:00:01',
+        screen: [
+          ['1', 'PAC-103', 'C2', '40 min 1 s', '10 min', '+30 min 1 s', 'Sin box', 'Siguiente elegible'],
+          ['2', 'PAC-104', raised, '240 min 1 s', '120 min', '+120 min 1 s', 'Sin box', ''],
+          ['3', 'PAC-101', 'C3', '60 min 1 s', '60 min', '+0 min 1 s', 'Sin box', ''],
+          ['4', 'PAC-102', 'C4', '55 min 1 s', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+        ],
+        service: [['PAC-103', 2, 2401, 1801], ['PAC-104', 3, 14401, 7201], ['PAC-101', 3, 3601, 1], ['PAC-102', 4, 3301, 0]],
+        alerts: overdue,
+      },
+      {
+        time: '11:05:00',
+        screen: [
+          ['1', 'PAC-103', 'C2', '45 min', '10 min', '+35 min', 'Sin box', 'Siguiente elegible'],
+          ['2', 'PAC-104', raised, '245 min', '120 min', '+125 min', 'Sin box', ''],
+          ['3', 'PAC-101', 'C3', '65 min', '60 min', '+5 min', 'Sin box', ''],
+          ['4', 'PAC-102', 'C4', '60 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+        ],
+        service: [['PAC-103', 2, 2700, 2100], ['PAC-104', 3, 14700, 7500], ['PAC-101', 3, 3900, 300], ['PAC-102', 4, 3600, 0]],
+        alerts: overdue,
+      },
+    ]
+    for (const cut of cuts) {
+      await advanceUntil(page, cut.time)
+      await eventually(async () => assert.deepEqual(await alerts(page), cut.alerts.map((alert) => `Exceso del objetivo · ${alert}`)))
+      const { items } = await read(context, 'alerts')
+      assert.equal(items.length, cut.alerts.length)
+      const queue = await read(context, 'queue')
+      assert.deepEqual(queue.items.map((item) => [item.patientId, item.category, item.waitSeconds, item.excessSeconds]), cut.service)
+      await goTo(page, 'Cola')
+      await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), cut.screen))
+    }
+    await button(page, 'PAC-104').click()
+    await seen(text(page, 'escalada de C4 a C3: espera 245 min > 2 x 120 min'))
+  })
+
+  journey('SCN-003 applies a repeated event once and refuses its identifier with another content', async (context) => {
+    const page = await openShift(context)
+    const triage = { type: 'Triage', patient: 'PAC-901', category: 'C3', time: '10:20:00', id: 'ev-2' }
+    await record(page, { type: 'Llegada', patient: 'PAC-901', time: '10:00:00', id: 'ev-1' })
+    await record(page, triage)
+    const before = await projections(context)
+    assert.equal(before.transitions.length, 2)
+
+    await record(page, triage, 'Duplicado: el turno ya tenía este evento y no cambió.')
+    assert.deepEqual(await projections(context), before)
+
+    await record(page, { ...triage, category: 'C1' }, 'Rechazado: el identificador ya pertenece a otro evento y el original no cambia.')
+    await seen(text(lastResult(page), 'event_id_conflict'))
+    assert.deepEqual(await projections(context), before)
+
+    await goTo(page, 'Cola')
+    assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row.slice(0, 3)), [['1', 'PAC-901', 'C3']])
+    await goTo(page, 'Actividad')
+    await eventually(async () => {
+      const notes = await rows(page, 'Otras anotaciones')
+      assert.deepEqual(notes.filter(([, kind]) => ['Duplicado', 'Rechazado'].includes(kind)).map(([, kind, , id]) => [kind, id]), [
+        ['Rechazado', 'ev-2'], ['Duplicado', 'ev-2'],
+      ])
+    })
+  })
+
+  journey('SCN-004 refuses a discharge before the triage and changes nothing else', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-902', time: '10:30:00' })
+    const before = await projections(context)
+    await record(
+      page,
+      { type: 'Alta', patient: 'PAC-902', time: '10:35:00', id: 'ev-early' },
+      'Rechazado: la visita no está en un estado que admita este evento.',
+    )
+    assert.deepEqual(await projections(context), before)
+    await goTo(page, 'Cola')
+    await seen(button(page, 'Preparar triage de PAC-902'))
+    await goTo(page, 'Actividad')
+    await eventually(async () => {
+      const refused = (await rows(page, 'Otras anotaciones')).filter(([, kind]) => kind === 'Rechazado')
+      assert.deepEqual(refused.map(([, , patient, id]) => [patient, id]), [['PAC-902', 'ev-early']])
+    })
+  })
+
+  journey('completes a visit with a discharge and another one with a hospitalization', async (context) => {
+    const page = await openShift(context)
+    for (const [patient, box] of [['PAC-911', 'BOX-1'], ['PAC-912', 'BOX-2']]) {
+      await record(page, { type: 'Llegada', patient, time: '08:00:00' })
+      await goTo(page, 'Cola')
+      await button(page, `Preparar triage de ${patient}`).click()
+      await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'C2' })
+      await confirm(page)
+      await seen(text(lastResult(page), `Aceptado: triage de ${patient}.`))
+      await record(page, { type: 'Inicio de atención', patient, box })
+    }
+    await goTo(page, 'Cola')
+    await seen(text(page, 'La cola está vacía.'))
+    assert.deepEqual((await rows(page, 'En atención')).map((row) => [row[0], row[1], row[4]]), [
+      ['PAC-911', 'C2', 'BOX-1'], ['PAC-912', 'C2', 'BOX-2'],
+    ])
+
+    await button(page, 'Preparar alta de PAC-911').click()
+    await confirm(page)
+    await seen(text(lastResult(page), 'Aceptado: alta de PAC-911.'))
+    await goTo(page, 'Cola')
+    await button(page, 'Preparar hospitalización de PAC-912').click()
+    await confirm(page)
+    await seen(text(lastResult(page), 'Aceptado: hospitalización de PAC-912.'))
+
+    await goTo(page, 'Cola')
+    await seen(text(page, 'No hay atenciones en curso.'))
+    await goTo(page, 'Actividad')
+    await eventually(async () => assert.deepEqual((await rows(page, 'Transiciones')).slice(0, 2).map((row) => row[3]), [
+      'En atención → Hospitalización', 'En atención → Alta',
+    ]))
+  })
+
+  const saturations = async (page) => (await alerts(page)).filter((alert) => alert.startsWith('Saturación'))
+
+  journey('SCN-007 shows the saturation of the fifth visit in C3 and its repetition one hour later', async (context) => {
+    const page = await openShift(context)
+    for (const minute of [1, 2, 3, 4, 5]) {
+      const visitor = { patient: `PAC-20${minute}`, time: `10:5${minute}:00` }
+      await record(page, { type: 'Llegada', ...visitor })
+      await record(page, { type: 'Triage', ...visitor, category: 'C3' })
+    }
+    const first = 'Saturación · 16-12-2026 10:55:00'
+    await goTo(page, 'Reloj y alertas')
+    await eventually(async () => assert.deepEqual(await saturations(page), [first]))
+    await advanceUntil(page, '11:54:59')
+    assert.deepEqual(await saturations(page), [first])
+    await button(page, 'Avanzar 1 segundo').click()
+    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 16-12-2026 11:55:00']))
+  })
+
+  journey('SCN-007 shows the saturation that a raise to C3 completes', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-104', time: '07:00:00' })
+    await record(page, { type: 'Triage', patient: 'PAC-104', time: '07:00:00', category: 'C4' })
+    for (const patient of ['PAC-201', 'PAC-202', 'PAC-203', 'PAC-204']) {
+      await record(page, { type: 'Llegada', patient, time: '10:50:00' })
+      await record(page, { type: 'Triage', patient, time: '10:50:00', category: 'C3' })
+    }
+    await advanceUntil(page, '11:00:00')
+    assert.deepEqual(await saturations(page), [])
+    await button(page, 'Avanzar 1 segundo').click()
+    await eventually(async () => assert.deepEqual(await saturations(page), ['Saturación · 16-12-2026 11:00:01']))
+  })
+
+  journey('SCN-003 imports a file with its repeated triage, and shows the same replay after a reload', async (context) => {
+    const page = await openShift(context)
+    const expected = { Líneas: '4', Aceptadas: '2', Duplicadas: '1', Rechazadas: '1' }
+    const report = await importFile(page, repeatedTriage)
+    assert.deepEqual(await factsOf(report), expected)
+    await report.getByLabel('Líneas visibles', { exact: true }).selectOption({ label: 'Todas' })
+    assert.deepEqual((await rows(page, 'Resultado por línea')).map((row) => row.slice(0, 3)), [
+      ['1', 'ev-1', 'Aceptada'], ['2', 'ev-2', 'Rechazada'], ['3', 'ev-3', 'Aceptada'], ['4', 'ev-3', 'Duplicada'],
+    ])
+    await seen(text(report, createHash('sha256').update(repeatedTriage).digest('hex')))
+    const queue = await read(context, 'queue')
+    assert.deepEqual([queue.mode, queue.items.map((item) => item.patientId), queue.inCare, queue.pendingOperations, queue.nextEligibleVisitId], [
+      'replay', ['PAC-901'], [], [], null,
+    ])
+
+    await page.reload()
+    await seen(text(page, 'Reproducción de un archivo, solo lectura'))
+    assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row.slice(0, 3)), [['1', 'PAC-901', 'C3']])
+    await goTo(page, 'Archivo')
+    assert.deepEqual(await factsOf(page.getByRole('region', { name: 'Resultado de la reproducción' })), expected)
+    await goTo(page, 'Eventos')
+    await seen(text(page, 'La reproducción es de solo lectura. Inicia otro turno para operar.'))
+    assert.equal(await currentRun(context), queue.runId)
+  })
+
+  journey('keeps the visible shift when a file cannot be imported, and imports it once corrected', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-903', time: '09:00:00' })
+    const run = await currentRun(context)
+    const imports = []
+    page.on('request', (request) => { if (request.url().endsWith('/imports')) imports.push(request) })
+
+    await chooseFile(page, `${jsonl(line('ev-1', 'PAC-904', 'llegada', '10:00'))}{"event_id":\n`)
+    await seen(text(page, 'Línea 2: no es un objeto JSON completo.'))
+    assert.equal(imports.length, 0)
+
+    await chooseFile(page, jsonl(line('ev-1', 'PAC-904', 'llegada', '10:00'), line('ev-2', 'PAC-904', 'traslado', '10:05')))
+    await button(page, 'Importar y dejar este turno').click()
+    await seen(text(page, 'No se aplicó ninguna línea. El turno visible sigue igual.'))
+    await seen(text(page, 'Línea 2, campo tipo: no es uno de los cinco tipos de evento.'))
+    assert.equal(imports.length, 1)
+    const kept = await read(context, 'queue')
+    assert.deepEqual([kept.runId, kept.mode, kept.waitingTriage.map((person) => person.patientId)], [run, 'live', ['PAC-903']])
+
+    await importFile(page, jsonl(line('ev-1', 'PAC-904', 'llegada', '10:00')))
+    assert.notEqual(await currentRun(context), run)
+  })
+
+  journey('imports a file with exactly the bytes and the lines of the limits, and stops a longer one', async (context) => {
+    const page = await openShift(context)
+    const imports = []
+    page.on('request', (request) => { if (request.url().endsWith('/imports')) imports.push(request) })
+    await chooseFile(page, fileOf({ ...limits, lines: limits.lines + 1 }))
+    await seen(text(page, 'El archivo tiene 5001 líneas y el límite es 5000.'))
+    await chooseFile(page, fileOf({ ...limits, bytes: limits.bytes + 1 }))
+    await seen(text(page, 'El archivo mide 2097153 bytes y el límite es 2097152.'))
+    assert.equal(imports.length, 0)
+
+    const file = fileOf(limits)
+    assert.equal(Buffer.byteLength(file), limits.bytes)
+    const report = await importFile(page, file, 60_000)
+    assert.deepEqual(await factsOf(report), { Líneas: '5000', Aceptadas: '5000', Duplicadas: '0', Rechazadas: '0' })
+    assert.equal(imports.length, 1)
+  })
+
+  journey('SCN-032 drops a late reading of the previous shift and acts on no shift that is not visible', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-905', time: '09:00:00' })
+    await goTo(page, 'Cola')
+
+    let release
+    const held = new Promise((resolve) => { release = resolve })
+    let late
+    await page.route('**/api/v1/queue', async (route) => {
+      const answer = await route.fetch()
+      late = answer.json()
+      await held
+      await route.fulfill({ response: answer })
+    }, { times: 1 })
+    await eventually(() => assert.ok(late, 'no reading is under way'))
+
+    const other = await visit(context)
+    await seen(text(other, 'No informado por el servicio'))
+    await startShift(other, 'Turno vacío')
+    await seen(text(other, 'Operación en vivo'))
+    const active = await currentRun(context)
+    assert.notEqual((await late).runId, active)
+    release()
+
+    await seen(text(page, 'El turno activo cambió fuera de esta página.'))
+    await seen(text(page, 'PAC-905'))
+    await goTo(page, 'Eventos')
+    assert.equal(await button(page, 'Confirmar llegada').getAttribute('aria-disabled'), 'true')
+    await button(page, 'Ver el turno activo').click()
+    await goTo(page, 'Cola')
+    await seen(text(page, 'Nadie espera triage.'))
+    assert.equal(await currentRun(context), active)
+  })
+
+  journey('SCN-032 does not resend an event to the shift that another page started', async (context) => {
+    const page = await openShift(context)
+    await page.route('**/api/v1/events', (route) => route.abort(), { times: 1 })
+    await draft(page, { type: 'Llegada', patient: 'PAC-906', time: '09:00:00' })
+    await confirm(page)
+    await seen(text(page, uncertain))
+    assert.equal(await button(page, 'Iniciar otro turno').getAttribute('aria-disabled'), 'true')
+
+    const other = await visit(context)
+    await startShift(other, 'Turno vacío')
+    await seen(text(other, 'Operación en vivo'))
+    await button(page, 'Consultar antes de reenviar').click()
+    await seen(text(page, 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'))
+    const resend = button(page, 'Reenviar la misma acción')
+    assert.equal(await resend.getAttribute('aria-disabled'), 'true')
+    await resend.click({ force: true })
+    const queue = await read(context, 'queue')
+    assert.deepEqual([queue.revision, queue.waitingTriage], [0, []])
+  })
+
+  journey('explains that an event reached a replay that another page opened', async (context) => {
+    const page = await openShift(context)
+    await draft(page, { type: 'Llegada', patient: 'PAC-907', time: '11:00:00' })
+    let release
+    const held = new Promise((resolve) => { release = resolve })
+    await page.route('**/api/v1/queue', async (route) => {
+      await held
+      await route.continue()
+    })
+    const other = await visit(context)
+    await seen(other.getByRole('heading', { name: 'Cola', exact: true }))
+    await importFile(other, repeatedTriage)
+    const before = await projections(context)
+
+    const answer = page.waitForResponse('**/api/v1/events')
+    await confirm(page)
+    assert.equal((await answer).status(), 409)
+    release()
+    await seen(text(page, 'El turno activo es una reproducción de solo lectura y no admite esta acción. Nada cambió.'))
+    assert.deepEqual(await projections(context), before)
+  })
+
+  /** Every delivery of an event from the page: its key and its content. */
+  function deliveriesOf(page) {
+    const deliveries = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/events')) deliveries.push([request.headers()['idempotency-key'], request.postData()])
+    })
+    return deliveries
+  }
+
+  journey('SCN-003 finds in the history an event whose answer was lost, without sending it again', async (context) => {
+    const page = await openShift(context)
+    const deliveries = deliveriesOf(page)
+    await page.route('**/api/v1/events', async (route) => {
+      await route.fetch({ headers: { ...route.request().headers(), origin: address } })
+      await route.abort()
+    }, { times: 1 })
+    await draft(page, { type: 'Llegada', patient: 'PAC-908', time: '09:00:00' })
+    await confirm(page)
+    await seen(text(page, uncertain))
+    await button(page, 'Consultar antes de reenviar').click()
+    await seen(text(lastResult(page), 'Aceptado: llegada de PAC-908.'))
+    assert.equal(deliveries.length, 1)
+    assert.equal((await projections(context)).transitions.length, 1)
+  })
+
+  journey('SCN-003 resends an event that never arrived with the same key, and it applies once', async (context) => {
+    const page = await openShift(context)
+    const deliveries = deliveriesOf(page)
+    await page.route('**/api/v1/events', (route) => route.abort(), { times: 1 })
+    await draft(page, { type: 'Llegada', patient: 'PAC-909', time: '09:00:00' })
+    await confirm(page)
+    await seen(text(page, uncertain))
+    await button(page, 'Consultar antes de reenviar').click()
+    await seen(text(page, 'El historial del turno no muestra este envío. Puedes reenviarlo: conserva su clave y no se aplicará dos veces.'))
+    await button(page, 'Reenviar la misma acción').click()
+    await seen(text(lastResult(page), 'Aceptado: llegada de PAC-909.'))
+    assert.equal(deliveries.length, 2)
+    assert.deepEqual(deliveries[1], deliveries[0])
+    assert.equal((await projections(context)).transitions.length, 1)
+  })
+
+  journey('keeps the draft, the focus and the caret while the shift moves under the form', async (context) => {
+    const page = await openShift(context)
+    await goTo(page, 'Eventos')
+    const patient = page.getByLabel('Paciente', { exact: true })
+    await patient.click()
+    await page.keyboard.type('PAC-99')
+    await page.keyboard.press('ArrowLeft')
+    const field = await patient.evaluate((input) => [input === document.activeElement, input.value, input.selectionStart])
+    assert.deepEqual(field, [true, 'PAC-99', 5])
+
+    const other = await visit(context)
+    await record(other, { type: 'Llegada', patient: 'PAC-910', time: '09:00:00' })
+    await page.bringToFront()
+    await eventually(async () => assert.equal((await factsOf(page.getByRole('banner')))['Hora del turno'], '16-12-2026 09:00:00'))
+    assert.deepEqual(await patient.evaluate((input) => [input === document.activeElement, input.value, input.selectionStart]), field)
+    await page.keyboard.type('1')
+    assert.equal(await patient.inputValue(), 'PAC-919')
+  })
+
+  journey('opens a shift, registers an event and moves the clock with the keyboard only', async (context) => {
+    const page = await visit(context)
+    await seen(button(page, 'Abrir turno'))
+    await tabTo(page, 'button', 'Abrir turno')
+    await page.keyboard.press('Enter')
+    await seen(page.getByRole('heading', { name: 'Cola', exact: true }))
+
+    await tabTo(page, 'button', 'Iniciar otro turno')
+    await page.keyboard.press('Enter')
+    await seen(page.getByRole('group', { name: 'Confirmar otro turno' }))
+    await page.keyboard.press('Escape')
+    await tabTo(page, 'button', 'Iniciar otro turno')
+
+    await tabTo(page, 'button', 'Eventos')
+    await page.keyboard.press('Enter')
+    await tabTo(page, 'textbox', 'Paciente')
+    await page.keyboard.type('PAC-920')
+    await tabTo(page, 'button', 'Confirmar llegada')
+    await page.keyboard.press('Enter')
+    await seen(text(lastResult(page), 'Aceptado: llegada de PAC-920.'))
+
+    await tabTo(page, 'button', 'Reloj y alertas', 'Shift+Tab')
+    await page.keyboard.press('Enter')
+    await tabTo(page, 'button', 'Avanzar 1 segundo')
+    await page.keyboard.press('Enter')
+    await seen(text(page, 'El reloj del turno marca 16-12-2026 00:00:01.'))
+  })
+
+  for (const [name, options] of [
+    ['a width of 320 pixels', { viewport: { width: 320, height: 640 } }],
+    ['a zoom of 200 %', { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 }],
+  ]) {
+    journey(`covers no control and needs no sideways scroll with ${name}`, async (context) => {
+      const page = await openShift(context)
+      const inCare = { patient: 'PAC-931', time: '08:00:00' }
+      await record(page, { type: 'Llegada', ...inCare })
+      await record(page, { type: 'Triage', ...inCare, category: 'C4' })
+      await record(page, { type: 'Inicio de atención', ...inCare, box: 'BOX-1' })
+      await record(page, { type: 'Llegada', patient: 'PAC-932', time: '08:00:00' })
+      await record(page, { type: 'Triage', patient: 'PAC-932', time: '08:00:00', category: 'C5' })
+      await goTo(page, 'Cola')
+      await button(page, 'PAC-932').click()
+      await seen(page.getByRole('region', { name: 'Detalle de PAC-932' }))
+      for (const view of ['Cola', 'Eventos', 'Archivo', 'Reloj y alertas', 'Actividad']) {
+        await goTo(page, view)
+        assert.deepEqual([await sidewaysScroll(page), await covered(page)], [0, []], view)
+      }
+    }, options)
+  }
+})
