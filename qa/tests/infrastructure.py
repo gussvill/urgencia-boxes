@@ -9,6 +9,7 @@ import http.client
 import importlib.util
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -137,6 +138,8 @@ class DefinitionTest(InfrastructureCase):
         retirement = "demo: the machine must be deleted on the approved date without anyone"
         private = "demo: the private origin must be the machine, and only when it was decided"
         budget = "foundation: the budget must be chosen for the approved phase and never exceed the largest one"
+        scope = "foundation: whether the budget counts the whole account or only the demo must be decided, not assumed"
+        shared = "foundation: in a shared account the budget must count only the resources of the demo"
         cases = (
             # Exposure: closed, with HTTPS and only through the content network.
             ("demo", "Parameters|PublicAccess|Default", "enabled", closed),
@@ -157,6 +160,8 @@ class DefinitionTest(InfrastructureCase):
             ("demo", config("DefaultCacheBehavior|OriginRequestPolicyId"), REMOVED, "demo: web needs the published name and the session of each visitor"),
             ("demo", config("CustomErrorResponses"), [], "demo: the error of one visitor would be shown to the others"),
             ("demo", config("CustomErrorResponses|1|ErrorCachingMinTTL"), 10, "demo: the error of one visitor would be shown to the others"),
+            # A range that a visitor asks for and cannot be served.
+            ("demo", config("CustomErrorResponses|5"), REMOVED, "demo: the error of one visitor would be shown to the others"),
             ("demo", config("Logging"), {"Bucket": "x"}, "demo: the visits must not be logged with their addresses"),
             ("demo", config("IPV6Enabled"), True, "demo: the public address must be the one of the provider, with its certificate"),
             ("demo", config("Aliases"), ["demo.example"], "demo: the public address must be the one of the provider, with its certificate"),
@@ -239,6 +244,13 @@ class DefinitionTest(InfrastructureCase):
             ("foundation", resource("Budget", "Budget|BudgetLimit|Amount"), 500, "foundation: there must be one budget with the approved limit"),
             ("foundation", resource("Budget", "NotificationsWithSubscribers|1|Subscribers"), [], "foundation: missing the actual alarm at 80 %"),
             ("foundation", resource("Budget", "NotificationsWithSubscribers|3"), REMOVED, "foundation: missing the forecasted alarm at 100 %"),
+            # An account of its own counts everything. A shared one counts only the label of the demo, and that is a decision.
+            ("foundation", "Parameters|BudgetScope|Default", "account", scope),
+            ("foundation", "Parameters|BudgetScope|AllowedValues", ["account", "project", "service"], scope),
+            ("foundation", "Conditions|Tagged", {"Fn::Equals": ["a", "a"]}, scope),
+            ("foundation", resource("Budget", "Budget|CostFilters"), REMOVED, shared),
+            ("foundation", resource("Budget", "Budget|CostFilters"), {"TagKeyValue": ["user:project$urgency-demo"]}, shared),
+            ("foundation", resource("Budget", "Budget|CostFilters|Fn::If|1|TagKeyValue"), ["user:project$"], shared),
             # Images: pinned, scanned and with tags that cannot move.
             ("foundation", resource("AppRepository", "ImageScanningConfiguration|ScanOnPush"), False, "foundation: AppRepository has no scan on push"),
             ("foundation", resource("AppRepository", "ImageTagMutability"), "MUTABLE", "foundation: AppRepository must have immutable tags"),
@@ -286,10 +298,15 @@ class DefinitionTest(InfrastructureCase):
         visits = totals[1] + pesos * sum(rate["usd"] * sum(rate["units"].values()) for rate in plan["withoutContentPlan"]["rates"])
         self.assertAlmostEqual(sum(self.validator.without_plan_clp(plan, name) for name in plan["phases"]), visits, delta=2)
         self.assertEqual(next(cells for cells in rows if cells[0].startswith("Total sin el plan gratuito"))[3:5], [clp(visits), clp(plan["limitClp"])])
-        # A price without a consulted page is an assumption.
+        # A price without a consulted page is an assumption, and the guide lists it as one.
+        assumed = {rate["item"] for rate in plan["rates"] if rate["confirmed"] is False}
+        self.assertEqual(assumed, {"threat-logs-gb", "threat-events-million"})
         for rate in (*plan["rates"], plan["contentPlan"]):
-            self.assertEqual((rate["confirmed"], bool(re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", rate["consultedOn"]))), (True, True))
+            consulted = bool(re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", rate.get("consultedOn") or ""))
+            self.assertEqual((rate["confirmed"], consulted), (False, False) if rate.get("item") in assumed else (True, True))
             self.assertTrue(rate["source"].startswith("https://"))
+        for item in assumed:
+            self.assertTrue([cells for cells in rows if f"`{item}`" in cells[0] and "supuesto" in cells[-1].lower()], item)
         for rate in (*plan["withoutContentPlan"]["rates"], plan["clpPerUsd"], plan["taxPercent"]):
             self.assertIs(rate["confirmed"], False)
             self.assertTrue(rate["source"])
@@ -305,7 +322,8 @@ class AuthorizationTest(InfrastructureCase):
     def documents(self, approval, **changes):
         """A complete private folder. A change such as demo_RetireAt replaces or removes one parameter."""
         retirement = str(self.validator.moment(approval.get("retireAt")) and self.validator.utc(approval["retireAt"]))
-        values = {"foundation": {"AlertAddress": "demo" + "@" + "example.test", "MonthlyLimitUsd": str(approval.get("budgetUsd")), "RetireAt": retirement},
+        values = {"foundation": {"AlertAddress": "demo" + "@" + "example.test", "MonthlyLimitUsd": str(approval.get("budgetUsd")), "RetireAt": retirement,
+                                 "BudgetScope": "account"},
                   "demo": {"RetireAt": retirement, "OriginLeg": "http", "Power": "on", "PublicAccess": "disabled", "OriginPrefixList": "pl-0123abcd",
                            "AvailabilityZone": "us-east-1a", "MachineImage": "ami-0123abcd", "ComposeVersion": "v2.40.3", "ComposeSha256": "a" * 64,
                            **{name.capitalize() + "Digest": digest for name, digest in DIGESTS.items()}}}
@@ -385,6 +403,56 @@ class AuthorizationTest(InfrastructureCase):
         firewall, = [rate for rate in plan["rates"] if rate["item"] == "firewall-month"]
         self.assertEqual(firewall["validUntil"], "2027-01-31")
         self.assertLess(decided["retireAt"][:10], firewall["validUntil"])
+        # After that day the estimate has no known price for it.
+        later = {**approval, "startsAt": "2027-01-25T10:00:00-03:00", "retireAt": "2027-02-02T10:00:00-03:00", "approvedOn": "2027-01-25", "budgetUsd": 15}
+        self.assertEqual(self.validator.phase_problems(plan, "ENT-04", later, datetime(2027, 1, 25, 14, tzinfo=timezone.utc)),
+                         ["ENT-04: the price of firewall-month is only known until 2027-01-31"])
+
+    def test_the_hours_of_a_phase_count_from_the_moment_the_machine_starts(self):
+        """Its limit was computed for its window. Turned on before it, the machine runs longer than that."""
+        plan = self.bundle["plan"]
+        pesos = plan["clpPerUsd"]["value"]
+
+        def change(stack, now, documents, phase="ENT-00"):
+            return self.validator.change_problems(self.bundle, phase, stack, documents, now)
+        trial = self.approval("ENT-00", approvedOn="2026-12-18", startsAt="2026-12-25T10:00:00-03:00", retireAt="2026-12-25T16:00:00-03:00",
+                              clpPerUsd=pesos)
+        early, on_time = datetime(2026, 12, 18, 12, tzinfo=timezone.utc), datetime(2026, 12, 25, 13, tzinfo=timezone.utc)
+        self.assertEqual(change("demo", early, self.documents(trial)),
+                         ["ENT-00: turned on now, the machine would run 175 hours until its retirement, more than the 6 of the phase"])
+        self.assertEqual(change("demo", on_time, self.documents(trial)), [])
+        # Before the window the budget and the repositories can be prepared, and a machine can always be removed.
+        self.assertEqual(change("foundation", early, self.documents(trial)), [])
+        self.assertEqual(change("demo", early, self.documents(trial, demo_Power="off")), [])
+        publication = self.approval(approvedOn="2026-12-20", startsAt="2026-12-27T20:00:00-03:00", retireAt="2026-12-31T20:00:00-03:00",
+                                    clpPerUsd=pesos)
+        evening = datetime(2026, 12, 20, 23, tzinfo=timezone.utc)
+        self.assertEqual(change("demo", evening, self.documents(publication), "ENT-04"),
+                         ["ENT-04: turned on now, the machine would run 264 hours until its retirement, more than the 240 of the phase"])
+        # A day early fits in the hours of the phase, and the limit must cover those hours too.
+        start = datetime.fromisoformat("2026-12-21T20:00:00-03:00")
+        window = {"startsAt": start.isoformat(), "retireAt": (start + timedelta(hours=216)).isoformat()}
+        needed = math.ceil(self.validator.amount_clp(plan, "ENT-04", "worst", 216))
+        tight = self.approval(approvedOn="2026-12-20", clpPerUsd=pesos, limitClp=needed, **window)
+        self.assertEqual(change("demo", start + timedelta(hours=1), self.documents(tight), "ENT-04"), [])
+        self.assertEqual(change("demo", evening, self.documents(tight), "ENT-04"), ["ENT-04: the approved limit does not cover the worst case"])
+        self.assertEqual(change("demo", evening, self.documents({**tight, "limitClp": 36000}), "ENT-04"), [])
+
+    def test_each_phase_runs_in_a_single_window(self):
+        approval = self.approval()
+        usual, used = self.documents(approval), {"startsAt": approval["startsAt"], "retireAt": approval["retireAt"]}
+        other = {**used, "retireAt": (datetime.fromisoformat(approval["retireAt"]) - timedelta(minutes=1)).isoformat()}
+        self.assertEqual(self.change({**usual, "windows": {"ENT-04": used, "ENT-00": other}}), [])
+        self.assertEqual(self.change({**usual, "windows": {"ENT-04": other}}),
+                         ["ENT-04: the machine was already on in another window of this phase. Another window is a new decision of the owner"])
+        for value in ([], {"ENT-04": []}, {"ENT-04": {"startsAt": approval["startsAt"]}}):
+            with self.subTest(value=value):
+                self.assertEqual(self.change({**usual, "windows": value}), ["windows: the record of the windows already used cannot be read"])
+        # Removing the machine never reads it.
+        self.assertEqual(self.change({**self.documents(approval, demo_Power="off"), "windows": {"ENT-04": other}}), [])
+        # With one window each, what the phases may spend together stays within the total limit.
+        plan = self.bundle["plan"]
+        self.assertLessEqual(sum(item["limitClp"] for item in plan["phases"].values()), plan["limitClp"])
 
     def test_parameters_must_match_the_template_and_the_approval(self):
         refused = "demo: the value of {} is not accepted by the template".format
@@ -399,7 +467,9 @@ class AuthorizationTest(InfrastructureCase):
                  (("foundation_MonthlyLimitUsd", "19"), "foundation: MonthlyLimitUsd differs from the approved value"),
                  (("foundation_MonthlyLimitUsd", "21"), "foundation: the value of MonthlyLimitUsd is not accepted by the template"),
                  (("foundation_MonthlyLimitUsd", "1e1"), "foundation: the value of MonthlyLimitUsd is not accepted by the template"),
-                 (("foundation_AlertAddress", "private value"), "foundation: the value of AlertAddress is not accepted by the template"))
+                 (("foundation_AlertAddress", "private value"), "foundation: the value of AlertAddress is not accepted by the template"),
+                 (("foundation_BudgetScope", None), "foundation: missing parameter BudgetScope"),
+                 (("foundation_BudgetScope", "service"), "foundation: the value of BudgetScope is not accepted by the template"))
         for (name, value), expected in cases:
             with self.subTest(name=name, value=value):
                 self.assertEqual(self.change(self.documents(self.approval(), **{name: value}), stack=name.split("_")[0]), [expected])
@@ -518,7 +588,8 @@ class IdentityTest(InfrastructureCase):
                                "logs-" + account, "-".join(["1234"] * 3)),
             "external domain": ("https://intranet." + host + "/x", "HTTPS://INTRANET." + host.upper(), "https://localhost." + host,
                                 "https://127.0.0.1." + host, "https://docs.aws.amazon.com." + host, "https://localhost" + "@" + host,
-                                "https://urgency.internal." + host, "https://urgency.example." + host, "https://github" + ".com/someone", "https://github" + ".com/docker/other"),
+                                "https://urgency.internal." + host, "https://urgency.example." + host, "https://other.invalid." + host,
+                                "https://github" + ".com/someone", "https://github" + ".com/docker/other"),
             "legal name": ("Example" + " SpA", "EXAMPLE" + " SPA", "EXAMPLE" + " LTDA", "Example" + " S.A.", "Example, " + "Inc."),
             "host path": ("/ho" + "me/someone/x",), "access key": ("AK" + "IA" + "ABCDEFGH" * 2,),
             "private term 1": ("a Private Term here",)}
@@ -662,8 +733,9 @@ class MachineStartTest(InfrastructureCase):
         return result, self.calls()
 
     def test_first_start_leaves_the_scheduled_tasks(self):
-        self.assertEqual(self.start, ["dnf install -y docker", "systemctl daemon-reload",
-                                      "systemctl enable --now docker urgency-sync.timer urgency-reset.timer"])
+        # The rounds start before Docker: they retire the machine even if Docker never arrives.
+        self.assertEqual(self.start, ["systemctl daemon-reload", "systemctl enable --now urgency-sync.timer urgency-reset.timer",
+                                      "dnf install -y docker", "systemctl enable --now docker"])
         units = {path.name: path.read_text().splitlines() for path in (self.root / "etc/systemd/system").iterdir()}
         self.assertEqual(units.keys(), {"urgency-sync.service", "urgency-sync.timer", "urgency-reset.service", "urgency-reset.timer"})
         self.assertIn("OnUnitInactiveSec=5min", units["urgency-sync.timer"])
@@ -709,6 +781,32 @@ class MachineStartTest(InfrastructureCase):
                 result, calls = self.sync()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([line for line in calls if not line.startswith("aws")], ["shutdown -h now"])
+
+    def test_the_machine_retires_before_the_schedule(self):
+        # A quarter of an hour earlier, so that each way of retiring leaves its own trace.
+        for minutes, retired in ((10, True), (20, False)):
+            with self.subTest(minutes=minutes):
+                self.release(hours=minutes / 60)
+                result, calls = self.sync()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("shutdown -h now" in calls, retired)
+
+    def test_the_machine_retires_without_its_release(self):
+        # Without its release the machine does not know its date: an hour after its start it retires.
+        result, calls = self.sync()
+        self.assertEqual((result.returncode, result.stdout, [line for line in calls if line.startswith("shutdown")]),
+                         (0, "There is no release yet\n", []))
+        earlier = time.time() - 70 * 60
+        os.utime(self.root / "var/lib/urgency-demo/started", (earlier, earlier))
+        result, calls = self.sync()
+        self.assertEqual((result.returncode, result.stdout), (0, "No release in an hour: retiring\n"))
+        self.assertEqual([line for line in calls if not line.startswith("aws")], ["shutdown -h now"])
+
+    def test_the_retirement_does_not_need_docker(self):
+        program(self.root / "bin/dnf", '#!/bin/bash\necho "dnf $*" >> "$CALLS"\nexit 1\n')
+        result = self.run_script(str(self.root / "boot.sh"))
+        self.assertEqual(self.calls(), ["systemctl daemon-reload", "systemctl enable --now urgency-sync.timer urgency-reset.timer",
+                                        *["dnf install -y docker", "sleep 20"] * 5, "systemctl enable --now docker"], result.stderr)
 
 
 class World:
