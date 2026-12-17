@@ -23,8 +23,11 @@ object SessionTokens {
     fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
-    /** Derived from the secret cookie: a reload, a restart or a replica gets the same value and nothing is stored. */
-    fun csrf(session: String): String = sign(session.toByteArray(), "csrf")
+    /**
+     * Signed with the key of the server, so a client cannot make the token of a cookie that it invented. A reload, a
+     * restart or a replica gets the same value and nothing is stored.
+     */
+    fun csrf(key: ByteArray, session: String): String = sign(key, "csrf.$session")
 
     fun issueOpening(key: ByteArray, expiresAt: Instant): String {
         val content = "${randomText(16)}.${expiresAt.epochSecond}"

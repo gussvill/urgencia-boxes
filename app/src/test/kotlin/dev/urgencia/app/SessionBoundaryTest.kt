@@ -530,7 +530,7 @@ class MemorySessionStore : SessionStore {
         }
     }
 
-    override fun openingKey(): ByteArray = key
+    override fun signingKey(): ByteArray = key
 
     override fun lockOpenings(): Budget = state.openings.also { gates++ }
 
@@ -544,7 +544,9 @@ class MemorySessionStore : SessionStore {
         return true
     }
 
-    override fun lockSession(digest: String): StoredSession? = state.sessions[digest]
+    override fun findSession(digest: String): StoredSession? = state.sessions[digest]
+
+    override fun lockSession(digest: String): StoredSession? = findSession(digest)
 
     override fun addSession(session: StoredSession) = saveSession(session)
 

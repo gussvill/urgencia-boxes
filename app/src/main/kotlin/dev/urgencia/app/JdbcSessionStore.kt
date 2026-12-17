@@ -28,7 +28,7 @@ class JdbcSessionStore(
 
     override fun <T> transaction(work: () -> T): T = transactions.execute { work() }
 
-    override fun openingKey(): ByteArray =
+    override fun signingKey(): ByteArray =
         sql("SELECT signing_key FROM opening_gate").query(RowMapper { row, _ -> row.getBytes(1) }).single()
 
     override fun lockOpenings(): Budget =
@@ -41,10 +41,14 @@ class JdbcSessionStore(
         sql("INSERT INTO consumed_opening VALUES (?, ?) ON CONFLICT DO NOTHING", opening.nonce, opening.expiresAt)
             .update() == 1
 
-    override fun lockSession(digest: String): StoredSession? =
+    override fun findSession(digest: String): StoredSession? = selectSession(digest)
+
+    override fun lockSession(digest: String): StoredSession? = selectSession(digest, "FOR UPDATE")
+
+    private fun selectSession(digest: String, lock: String = ""): StoredSession? =
         sql(
             """SELECT digest, opened_at, last_seen_at, writes_started_at, writes_used
-               FROM web_session WHERE digest = ? FOR UPDATE""",
+               FROM web_session WHERE digest = ? $lock""",
             digest,
         ).query(session).optional().getOrNull()
 

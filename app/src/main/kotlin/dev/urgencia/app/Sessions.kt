@@ -19,19 +19,20 @@ class OpenedSession(val cookie: String, val access: Access)
 @Service
 class Sessions(private val store: SessionStore, private val clock: Clock, private val limits: SessionLimits) {
     // Read once and kept. Concurrent first requests may repeat the query, but none of them waits for another.
-    private val openingKey by lazy(LazyThreadSafetyMode.PUBLICATION) { store.transaction { store.openingKey() } }
+    private val signingKey by lazy(LazyThreadSafetyMode.PUBLICATION) { store.transaction { store.signingKey() } }
 
     fun bootstrap(cookie: String?): Access {
         val now = clock.instant()
-        return resume(cookie, now) ?: Access(SessionTokens.issueOpening(openingKey, now + OPENING_LIFETIME), null)
+        return resume(cookie, now) ?: Access(SessionTokens.issueOpening(signingKey, now + OPENING_LIFETIME), null)
     }
 
     private fun resume(cookie: String?, now: Instant): Access? {
         val digest = SessionTokens.sessionDigest(cookie) ?: return null
+        val csrf = tokenOf(cookie)
         return store.transaction {
-            active(digest, now)?.let { session ->
+            active(store.lockSession(digest), now)?.let { session ->
                 store.saveSession(session.copy(lastSeenAt = now))
-                Access(SessionTokens.csrf(cookie.orEmpty()), store.activeRun(digest))
+                Access(csrf, store.activeRun(digest))
             }
         }
     }
@@ -39,17 +40,26 @@ class Sessions(private val store: SessionStore, private val clock: Clock, privat
     /** Opening always creates another session. The one in the cookie, if still active, ends here with its runs. */
     fun open(cookie: String?, csrf: String?): OpenedSession {
         val now = clock.instant()
-        // Both proofs are checked before the storage: an invalid attempt uses no connection and waits for no lock.
-        val opening = SessionTokens.readOpening(openingKey, csrf, now)
+        // Only the server can sign a proof. Once its key is in memory, an attempt without one uses no connection and
+        // waits for no lock. Until then every attempt needs the storage, which holds the key.
+        val opening = SessionTokens.readOpening(signingKey, csrf, now)
         val replaced = SessionTokens.sessionDigest(cookie)
         val ownsReplaced = replaced != null && ownsSession(cookie, csrf)
         if (opening == null && !ownsReplaced) throw invalidToken()
+
+        // An active session ends only with its own token. Without one, only an opening token is enough.
+        fun requireProof(session: StoredSession?) {
+            val proven = if (session == null) opening != null else ownsReplaced
+            if (!proven) throw invalidToken()
+        }
         return store.transaction {
+            // Read without locks first: the token of a session that already ended never waits for the gate.
+            requireProof(active(replaced?.let(store::findSession), now))
             // First the gate and then the session: every opening takes the locks in this order.
             val openings = store.lockOpenings()
-            val previous = replaced?.let { active(it, now) }
+            val previous = active(replaced?.let(store::lockSession), now)
+            requireProof(previous)
             if (previous != null) {
-                if (!ownsReplaced) throw invalidToken()
                 store.removeSession(previous.digest)
             } else if (opening == null || !store.consume(opening)) {
                 throw invalidToken()
@@ -61,17 +71,18 @@ class Sessions(private val store: SessionStore, private val clock: Clock, privat
             val identifier = SessionTokens.newSession()
             val digest = SessionTokens.digest(identifier)
             store.addSession(StoredSession(digest, now, now, Budget(now, 0)))
-            OpenedSession(identifier, Access(SessionTokens.csrf(identifier), addRun(digest, 1)))
+            OpenedSession(identifier, Access(tokenOf(identifier), addRun(digest, 1)))
         }
     }
 
     /** Every accepted request counts as activity. Writes also need the token of this session and some budget. */
     fun authenticate(cookie: String?, csrf: String?, write: Boolean): StoredSession {
         val digest = SessionTokens.sessionDigest(cookie) ?: throw sessionRequired()
+        val permitted = !write || ownsSession(cookie, csrf)
         return store.transaction {
             val now = clock.instant()
-            val session = active(digest, now) ?: throw sessionRequired()
-            if (write && !ownsSession(cookie, csrf)) throw invalidToken()
+            val session = active(store.lockSession(digest), now) ?: throw sessionRequired()
+            if (!permitted) throw invalidToken()
             val writes = if (write) session.writes.spend(now, limits.writesPerMinute) else session.writes
             session.copy(lastSeenAt = now, writes = writes ?: throw exhausted("write_quota", session.writes, now))
                 .also(store::saveSession)
@@ -107,11 +118,12 @@ class Sessions(private val store: SessionStore, private val clock: Clock, privat
     private fun addRun(digest: String, ordinal: Int): Run =
         Run("run-${UUID.randomUUID()}", ordinal, 0).also { store.addRun(digest, it) }
 
-    private fun active(digest: String, now: Instant): StoredSession? = store.lockSession(digest)
-        ?.takeIf { now < it.lastSeenAt + IDLE_LIFETIME && now < it.openedAt + SESSION_LIFETIME }
+    private fun active(session: StoredSession?, now: Instant): StoredSession? =
+        session?.takeIf { now < it.lastSeenAt + IDLE_LIFETIME && now < it.openedAt + SESSION_LIFETIME }
 
-    private fun ownsSession(cookie: String?, csrf: String?): Boolean =
-        SessionTokens.matches(SessionTokens.csrf(cookie.orEmpty()), csrf)
+    private fun tokenOf(cookie: String?): String = SessionTokens.csrf(signingKey, cookie.orEmpty())
+
+    private fun ownsSession(cookie: String?, csrf: String?): Boolean = SessionTokens.matches(tokenOf(cookie), csrf)
 
     private fun sessionRequired() = ApiFailure(401, "session_required")
 

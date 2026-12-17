@@ -32,8 +32,8 @@ data class RecordedAction(val requestDigest: String, val run: Run)
 interface SessionStore {
     fun <T> transaction(work: () -> T): T
 
-    /** The key that signs opening tokens. It never changes. */
-    fun openingKey(): ByteArray
+    /** The key of the server, which signs opening tokens and CSRF tokens. It never changes. */
+    fun signingKey(): ByteArray
 
     fun lockOpenings(): Budget
 
@@ -41,6 +41,9 @@ interface SessionStore {
 
     /** Returns false when the token was already used. */
     fun consume(opening: Opening): Boolean
+
+    /** Reads a session without waiting for its lock, so the answer can be out of date. */
+    fun findSession(digest: String): StoredSession?
 
     fun lockSession(digest: String): StoredSession?
 
