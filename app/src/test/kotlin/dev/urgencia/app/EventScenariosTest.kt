@@ -174,6 +174,36 @@ abstract class EventScenariosTest {
         assertEquals(mapOf("attempts" to 0, "retries" to 0, "overdueVisits" to 0, "excessSeconds" to 0), empty["metrics"])
     }
 
+    // The server time of a run that has no revision yet is the instant the run was created, not the instant of the read.
+
+    @Test
+    fun scn003_aRunWithoutEventsAnswersTheSameServerTimeWhateverTheClockDoes() {
+        val first = history()
+        clock.now = clock.now.plusSeconds(90)
+
+        assertEquals(0, first["revision"])
+        assertEquals(first, history())
+        assertEquals(first["serverTime"], processor.historyOfRun(run)["serverTime"])
+        restart()
+        clock.now = clock.now.plusSeconds(90)
+        assertEquals(first, history())
+    }
+
+    @Test
+    fun scn003_aFirstRequestRefusedForTheClockLeavesTheServerTimeOfTheRunAsItWas() {
+        val before = history()
+        clock.now = clock.now.plusSeconds(90)
+
+        val refused = send(arrival("EV-1", "PAC-1", "10:00").copy(at = RunClock.ORIGIN.plusSeconds(2 * 86_400 + 1)))
+
+        assertEquals(422, refused.status)
+        clock.now = clock.now.plusSeconds(90)
+        assertEquals(before, history())
+        // The first event that changes the run dates it with the clock of its own request.
+        assertEquals("accepted" to null, outcome(send(arrival("EV-1", "PAC-1", "10:00"))))
+        assertEquals(clock.now.toString(), history()["serverTime"])
+    }
+
     // The key belongs to the session, not to the run that happened to be active when it was first used.
 
     @Test
