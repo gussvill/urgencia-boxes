@@ -64,7 +64,7 @@ Si las claves originales se perdieron, la única salida es descartar los datos l
 - En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. Solo se aceptan los turnos que lista `BEDS_TEST_RUN_ID` (nombres separados por comas; la suite de arranque define `ops-startup` y `ops-startup-b`). Sin esa variable, Camas rechaza todas las peticiones con 403.
 - Cada turno es un simulador independiente: sus reservas, su modo y su secuencia de fallos no se comparten con otro turno, aunque repitan paciente o clave. El estado de cada turno se guarda en la base (esquema `beds`), así que un reinicio conserva las reservas: la suite de arranque lo comprueba reiniciando la pila y leyendo `GET /estado` de dos turnos.
 - Con el modo normal, `POST /asignar` espera de 0 a 6 segundos y una llamada de cada cinco responde 503. La misma clave devuelve siempre el mismo box. El detalle, los modos, la semilla y el modo rápido están en `docs/beds-simulator.md`.
-- En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`, y las rutas `/internal/v1/**` no existen (404 con cualquier método y tipo de contenido).
+- En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`, y no tiene credencial de servicio, de modo que cualquier petición a `/internal/**` responde 403 `{"code":"forbidden"}` con cualquier método y tipo de contenido, antes de llegar a una ruta.
 - Que la red permita llegar a la sonda de Camas no concede permiso de negocio: la autorización la decide el propio servicio.
 
 ## Comprobación

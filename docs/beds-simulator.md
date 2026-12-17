@@ -70,7 +70,7 @@ La secuencia depende de la semilla y del nombre del turno, nunca de las llamadas
 
 **Compartido** (`BEDS_SCOPE=shared`): `GET /estado` y `POST /asignar` exigen `X-Run-Id` y `X-Service-Token`, cada una una sola vez. El turno debe figurar en `BEDS_TEST_RUN_ID`. Cualquier otra combinación responde 403 sin cuerpo y sin revelar si el turno existe. Cada turno es un simulador independiente: PAC-103 en el turno A y en el turno B no comparte reserva, clave, secuencia ni caída. El estado de cada turno vive en la tabla `beds.run_state` (una fila por turno), por lo que un reinicio conserva reservas, modo y contadores.
 
-**Aislado** (`BEDS_SCOPE=isolated`, `BEDS_STORE=ephemeral`): solo para la red privada del perfil `official-qa`. Una instancia es un escenario, el de `BEDS_SCENARIO`. Rechaza con 403 cualquier petición que traiga `X-Run-Id` o `X-Service-Token`. Las rutas internas no existen: cualquier método y cualquier tipo de contenido sobre `/internal/v1/**` responde 404, como una ruta desconocida.
+**Aislado** (`BEDS_SCOPE=isolated`, `BEDS_STORE=ephemeral`): solo para la red privada del perfil `official-qa`. Una instancia es un escenario, el de `BEDS_SCENARIO`. Rechaza con 403 cualquier petición que traiga `X-Run-Id` o `X-Service-Token`. No tiene credencial de servicio, así que el filtro de credenciales cierra todo `/internal/**` antes de llegar a una ruta: cualquier método y cualquier tipo de contenido responde 403 `{"code":"forbidden"}`, y las rutas internas no llegan a ejecutarse.
 
 ## Modos
 

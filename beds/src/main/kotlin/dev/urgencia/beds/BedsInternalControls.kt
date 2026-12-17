@@ -20,8 +20,8 @@ import org.springframework.web.bind.annotation.RestController
 /**
  * Private extensions of the simulator (`/internal/v1`): they steer the mode of a turn and reserve, recover and
  * release boxes by operation key. They exist only in the shared profile, behind the service credential, and every
- * call names the turn it acts on. In any other profile the routes do not exist, so every method and media type
- * gets the same 404 as any unknown path.
+ * call names the turn it acts on. In any other profile the routes are not registered, and the credential filter
+ * that closes the private prefix answers every method and media type with the same 403.
  */
 @RestController
 @RequestMapping("/internal/v1")
