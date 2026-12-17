@@ -25,13 +25,14 @@ class QueueService(
 
     /** The queue of the run at its last revision. A read stores nothing. */
     fun queue(runId: String): Map<String, Any?> = store.transaction {
-        val state = store.run(runId, now())
-        QueueView.queue(state, store.events(runId, state.receipts), queue.records(runId), queue.mode(runId))
+        store.stable(runId, now()) { state ->
+            QueueView.queue(state, store.events(runId, state.receipts), queue.records(runId), queue.mode(runId))
+        }
     }
 
     /** The alerts the run emitted up to its last revision, each one once. */
     fun alerts(runId: String): Map<String, Any?> = store.transaction {
-        QueueView.alerts(store.run(runId, now()), queue.records(runId), queue.mode(runId))
+        store.stable(runId, now()) { state -> QueueView.alerts(state, queue.records(runId), queue.mode(runId)) }
     }
 
     /**

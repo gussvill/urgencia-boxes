@@ -66,8 +66,9 @@ class EventProcessor(
 
     /** The coherent view of the run: its last revision with every event received up to it and what the queue decided. */
     fun historyOfRun(runId: String): Map<String, Any?> = store.transaction {
-        val state = store.run(runId, now())
-        QueueView.history(state, store.events(runId, state.receipts), queue.records(runId))
+        store.stable(runId, now()) { state ->
+            QueueView.history(state, store.events(runId, state.receipts), queue.records(runId))
+        }
     }
 
     /** The closed prefix of the events received up to [cutoff]. See [HistoryView.cut]. */
