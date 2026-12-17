@@ -15,6 +15,8 @@ FILES = {"db-admin"} | {key for app in ROLES for key in ("db-" + app, app + "-to
 PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "urgency-demo")
 COMPOSE = ["docker", "compose", "--project-name", PROJECT]
 PREBUILT = os.environ.get("URGENCY_PREBUILT") == "true"
+# The published machine runs images that were built and checked elsewhere.
+PUBLISHED = os.environ.get("URGENCY_PUBLISHED") == "true"
 KAFKA = os.environ.get("URGENCY_KAFKA_ENABLED", "false")
 
 
@@ -82,9 +84,10 @@ def provision(keys):
 def start(directory):
     volumes = run(["docker", "volume", "ls", "--format", "{{.Name}}"], quiet=True).splitlines()
     keys = load_keys(directory, PROJECT + "_pgdata" in volumes)
-    if not PREBUILT:
+    if not PREBUILT and not PUBLISHED:
         run(["./gradlew", ":app:bootJar", ":assignments:bootJar", ":beds:bootJar", "webCheck"], timeout=900)
-    run(["bash", "scripts/build-images.sh"], timeout=480)
+    if not PUBLISHED:
+        run(["bash", "scripts/build-images.sh"], timeout=480)
     wait = ["up", "-d", "--wait", "--wait-timeout", "120"]
     run([*COMPOSE, *wait, "db"])
     provision(keys)
@@ -98,7 +101,8 @@ def main():
     require(re.fullmatch("[a-z0-9][a-z0-9_-]*", PROJECT), "Invalid Compose project.")
     require(KAFKA in ("true", "false"), "Expected true or false for URGENCY_KAFKA_ENABLED.")
     os.umask(0o077)
-    os.environ.update(COMPOSE_DISABLE_ENV_FILE="1", COMPOSE_FILE=str(ROOT / "compose.yaml"))
+    files = ["compose.yaml", *(["infra/compose.cloud.yaml"] if PUBLISHED else [])]
+    os.environ.update(COMPOSE_DISABLE_ENV_FILE="1", COMPOSE_FILE=os.pathsep.join(str(ROOT / name) for name in files))
     directory = Path(os.environ.get("URGENCY_SECRETS_DIR", Path.home() / ".config/urgency-demo"))
     require(directory.is_absolute() and not directory.is_symlink()
             and not directory.resolve().is_relative_to(ROOT), "Use a private absolute directory outside the checkout.")

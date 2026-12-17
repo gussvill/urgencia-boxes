@@ -1,0 +1,48 @@
+# What changes on the published machine. Everything else, with its limits and isolation, comes from compose.yaml.
+x-published: &published
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  db:
+    <<: *published
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    <<: *published
+    mem_limit: 128m
+    # The security group only admits the content network on this port.
+    ports: !override
+      - "8080:8080"
+    environment:
+      PUBLIC_HOST: ${URGENCY_PUBLIC_HOST:?}
+    # The image answers only to the local names. Here the published one takes the place of localhost.
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        sed "s/\"localhost:8080\" 1;/\"$$PUBLIC_HOST\" 1;/" /etc/nginx/nginx.conf > /tmp/nginx.conf
+        grep -Fq "\"$$PUBLIC_HOST\" 1;" /tmp/nginx.conf
+        exec nginx -c /tmp/nginx.conf -g "daemon off;"
+
+  app:
+    <<: *published
+    environment:
+      URGENCY_ALLOWED_ORIGINS: https://${URGENCY_PUBLIC_HOST:?}
+
+  assignments:
+    <<: *published
+
+  beds:
+    <<: *published
+
+networks:
+  # Answers to the published port work. A connection started by a container would leave with a private
+  # address, which the provider discards.
+  edge:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
