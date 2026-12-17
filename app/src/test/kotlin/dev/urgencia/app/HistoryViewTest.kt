@@ -38,18 +38,4 @@ class HistoryViewTest {
         assertEquals(emptyList<StoredEvent>(), HistoryView.cut(events, Instant.parse("2026-12-16T13:59:59Z")))
         assertEquals(4, HistoryView.cut(events, Instant.parse("2026-12-17T00:00:00Z")).size)
     }
-
-    @Test
-    fun theDocumentCarriesTheRunItsRevisionAndBothClocks() {
-        val state = RunState("run-1", 3, Instant.parse("2026-12-16T13:00:00Z"), Instant.parse("2026-12-17T12:00:00.250Z"), 3, 1)
-
-        val document = HistoryView.document(state, listOf(row(1, "2026-12-16T13:00:00Z")))
-
-        assertEquals("run-1", document["runId"])
-        assertEquals(3, document["revision"])
-        assertEquals("2026-12-17T12:00:00.250Z", document["serverTime"])
-        assertEquals("2026-12-16T10:00:00-03:00", document["simulatedAt"])
-        assertEquals(1, (document["transitions"] as List<*>).size)
-        assertEquals(emptyList<Any>(), document["items"])
-    }
 }

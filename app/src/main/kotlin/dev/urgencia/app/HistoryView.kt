@@ -6,7 +6,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-/** The history document of a run, built only from the events it received. */
+/** The parts of the history of a run that its received events give, and how an instant is written on the wire. */
 object HistoryView {
     private val santiago: ZoneId = ZoneId.of("America/Santiago")
 
@@ -20,17 +20,6 @@ object HistoryView {
         val offset = santiago.rules.getOffset(instant)
         return instant.atOffset(if (offset.totalSeconds % 60 == 0) offset else ZoneOffset.UTC)
     }
-
-    fun document(state: RunState, events: List<StoredEvent>): Map<String, Any?> = linkedMapOf(
-        "runId" to state.runId,
-        "revision" to state.revision,
-        "serverTime" to state.confirmedAt.toString(),
-        "simulatedAt" to wire(state.clock),
-        "items" to items(events),
-        "transitions" to transitions(state.runId, events),
-        // Waits, escalations and reservations belong to later work: this run has none.
-        "metrics" to linkedMapOf("attempts" to 0, "retries" to 0, "overdueVisits" to 0, "excessSeconds" to 0),
-    )
 
     /** One transition per accepted event, in sequence. A repeat, a rejection or a read adds none. */
     fun transitions(runId: String, events: List<StoredEvent>): List<Map<String, Any?>> =
