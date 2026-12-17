@@ -62,7 +62,7 @@ class Simulation:
         self.program, self.folder = program, Path(os.environ["SIMULATED"])
         self.path = self.folder / "state.json"
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {
-            "stacks": {}, "changes": {}, "images": {}, "login": False, "plan": None}
+            "stacks": {}, "changes": {}, "images": {}, "login": False, "plan": None, "label": None, "posts": 0, "openings": [], "sessions": {}}
 
     def run(self, arguments):
         getattr(self, self.program)(arguments)
@@ -111,18 +111,62 @@ class Simulation:
 
     # Visits and downloads.
     def curl(self, arguments):
-        url, = [item for item in arguments if item.startswith("http")]
-        parameters = self.state["stacks"].get("demo", {}).get("parameters", {})
+        options, headers, pending = {}, [], list(arguments)
+        while pending:
+            item = pending.pop(0)
+            if item in ("-X", "-b", "-c", "-d", "-o", "-w", "--max-time"):
+                options[item] = pending.pop(0)
+            elif item == "-H":
+                headers.append(pending.pop(0))
+            elif item.startswith("http"):
+                options["url"] = item
+            elif item not in ("-sS", "-fsSL"):
+                self.fail(f"unexpected option {item}")
+        url = options["url"]
         if re.fullmatch(re.escape(COMPOSE) + r"v[0-9.]+/docker-compose-linux-x86_64\.sha256", url):
             print("c" * 64 + " *docker-compose-linux-x86_64")
-        elif url.startswith(f"https://{PUBLIC_HOST}/"):
-            if parameters["PublicAccess"] != "enabled":
-                self.fail("the address is closed")
-            self.event("visit " + url.removeprefix("https://" + PUBLIC_HOST))
-            print("200")
-        else:
+            return
+        if not url.startswith(f"https://{PUBLIC_HOST}/"):
             self.event("direct " + url)
             raise SystemExit(28)
+        if self.state["stacks"].get("demo", {}).get("parameters", {}).get("PublicAccess") != "enabled":
+            self.fail("the address is closed")
+        if (options.get("-o"), options.get("-w")) != ("-", "\n%{http_code}") or options.get("-b") != options.get("-c"):
+            self.fail("the answer or the session would be lost")
+        method, path = options.get("-X", "GET"), url.removeprefix("https://" + PUBLIC_HOST)
+        code, body = self.answer(method, path, dict(header.split(": ", 1) for header in headers), options)
+        self.event(f"visit {method} {path} {code}")
+        sys.stdout.write(f"{body}\n{code}")
+
+    def answer(self, method, path, headers, options):
+        """What Nginx and Urgencia answer to one visitor, whose sessions live in the database."""
+        jar = Path(options["-b"]) if "-b" in options else None
+        cookie = jar.read_text().split()[-1] if jar and jar.exists() else None
+        if (method, path) == ("POST", "/api/v1/sessions"):
+            if headers.get("Content-Type") != "application/json" or options.get("-d") != "{}":
+                return 422, '{"code":"invalid_body"}'
+            # Ten openings at once for each address. A change of the stack takes minutes, and the limit gives them back.
+            self.state["posts"] += 1
+            if self.state["posts"] > 10 and os.environ.get("SIMULATED_LIMIT") != "none":
+                return 429, '{"code":"session_quota"}'
+            token = headers.get("X-CSRF-Token")
+            if token not in self.state["openings"] or headers.get("Origin") != "https://" + PUBLIC_HOST:
+                return 403, '{"code":"csrf_rejected"}'
+            self.state["openings"].remove(token)
+            identifier = f"session-{len(self.state['sessions']) + 1}"
+            self.state["sessions"][identifier] = {"csrfToken": "csrf-" + identifier, "runId": "run-" + identifier, "revision": 1}
+            Path(options["-c"]).write_text(f"# Netscape HTTP Cookie File\n#HttpOnly_{PUBLIC_HOST}\tFALSE\t/\tTRUE\t0\tsession\t{identifier}\n")
+            return 201, json.dumps(self.state["sessions"][identifier])
+        if (method, path) == ("GET", "/api/v1/bootstrap"):
+            if cookie in self.state["sessions"]:
+                return 200, json.dumps(self.state["sessions"][cookie])
+            self.state["openings"].append(f"opening-{len(self.state['openings'])}-{len(self.state['sessions'])}")
+            return 200, json.dumps({"csrfToken": self.state["openings"][-1]})
+        if (method, path) == ("GET", "/api/v1/health"):
+            return 200, '{"status":"ok"}'
+        if (method, path) == ("GET", "/"):
+            return 200, "<!doctype html>"
+        return 404, '{"code":"not_found"}'
 
     # The provider.
     def aws(self, arguments):
@@ -163,8 +207,11 @@ class Simulation:
         if "stack-name" in options:
             outputs = self.state["stacks"][self.stack(options)]["outputs"]
             return self.query(options, "Stacks[0].Outputs", [{"OutputKey": key, "OutputValue": value} for key, value in outputs.items()])
-        return self.query(options, "Stacks[].[StackName, StackStatus]",
-                          [["urgency-demo-" + name, "CREATE_COMPLETE"] for name in self.state["stacks"]])
+        listed = {"urgency-demo-" + name: "CREATE_COMPLETE" for name in self.state["stacks"]}
+        # A first creation that failed and was undone keeps its name.
+        if os.environ.get("SIMULATED_ROLLBACK"):
+            listed[os.environ["SIMULATED_ROLLBACK"]] = "ROLLBACK_COMPLETE"
+        return self.query(options, "Stacks[].[StackName, StackStatus]", [list(item) for item in listed.items()])
 
     def cloudformation_create_change_set(self, options):
         name = options["stack-name"].removeprefix("urgency-demo-")
@@ -197,10 +244,11 @@ class Simulation:
     def cloudformation_execute_change_set(self, options):
         change = self.state["changes"].pop(options["change-set-name"])
         name, parameters = change["stack"], change["parameters"]
-        self.state["stacks"][name] = change
+        self.state["stacks"][name], self.state["posts"] = change, 0
         for repository in change["repositories"]:
             self.state["images"].setdefault(repository, {})
-        detail = [parameters["MonthlyLimitUsd"]] if name == "foundation" else [parameters["Power"], parameters["PublicAccess"], self.commit(parameters)]
+        detail = ([parameters["MonthlyLimitUsd"], parameters["BudgetScope"]] if name == "foundation"
+                  else [parameters["Power"], parameters["PublicAccess"], self.commit(parameters)])
         self.event(" ".join([name, change["kind"], *detail]))
 
     def commit(self, parameters):
@@ -260,10 +308,105 @@ class Simulation:
         return self.query(options, "Parameter.Value", "ami-0123abcd")
 
     def ssm_start_session(self, options):
-        command, = json.loads(options["parameters"].removeprefix("command="))
-        if options["target"] != self.state["stacks"]["demo"]["outputs"]["MachineId"]:
+        if options["document-name"] != "AWS-StartInteractiveCommand":
+            self.fail("another document was requested")
+        command, = json.loads(options["parameters"])["command"]
+        demo = self.state["stacks"]["demo"]
+        if options["target"] != demo["outputs"]["MachineId"]:
             self.fail("there is no such machine")
+        if command.startswith("curl "):
+            # The machine goes out through its own address: another network for the limit of openings.
+            if f"https://{PUBLIC_HOST}/api/v1/sessions" not in command.split():
+                self.fail("the machine visited another address")
+            code = 429 if os.environ.get("SIMULATED_LIMIT") == "shared" else 403
+            self.event(f"session visit POST /api/v1/sessions {code}")
+            print(f"Starting session\ncode={code}\nExiting session")
+            return
         self.event("session " + command)
+        if command == "sudo cat /var/lib/urgency-demo/healthy":
+            print(f"HOST={PUBLIC_HOST}\nAPP={demo['parameters']['AppDigest']}")
+        elif command.startswith("sudo docker stats "):
+            print("urgency-demo-app-1 310MiB / 768MiB")
+
+    def sts_get_caller_identity(self, options):
+        if not os.environ.get("AWS_PROFILE"):
+            self.fail("there are no credentials")
+        return self.query(options, "Account", os.environ.get("SIMULATED_IDENTITY", "4" * 12))
+
+    # Services of the account that would charge for the resources of the demo. As reviewed: only the base detection is on.
+    def extra(self, name):
+        return name in os.environ.get("SIMULATED_SERVICES", "").split(",")
+
+    def guardduty_list_detectors(self, options):
+        self.event("services")
+        return self.query(options, "DetectorIds", ["simulated-detector"])
+
+    def guardduty_get_detector(self, options):
+        if options["detector-id"] != "simulated-detector":
+            self.fail("there is no such detector")
+        features = {"CLOUD_TRAIL": True, "DNS_LOGS": True, "FLOW_LOGS": True, "LAMBDA_NETWORK_LOGS": True, "S3_DATA_EVENTS": False,
+                    "EBS_MALWARE_PROTECTION": self.extra("disks"), "RUNTIME_MONITORING": self.extra("processes")}
+        return {"Status": "ENABLED", "Features": [{"Name": name, "Status": "ENABLED" if on else "DISABLED"} for name, on in features.items()]}
+
+    def inspector2_batch_get_account_status(self, options):
+        return self.query(options, "accounts[0].resourceState",
+                          {kind: {"status": "ENABLED" if self.extra("inspector-" + kind) else "DISABLED"} for kind in ("ec2", "ecr", "lambda")})
+
+    def configservice_describe_configuration_recorder_status(self, options):
+        return self.query(options, "ConfigurationRecordersStatus[?recording]", [{"name": "default", "recording": True}] if self.extra("config") else [])
+
+    def securityhub_describe_hub(self, options):
+        if not self.extra("securityhub"):
+            raise SystemExit("An error occurred (InvalidAccessException) when calling the DescribeHub operation: "
+                             "Account account is not subscribed to AWS Security Hub")
+        return {"HubArn": "simulated-hub"}
+
+    def backup_list_backup_plans(self, options):
+        return self.query(options, "length(BackupPlansList)", 1 if self.extra("backup") else 0)
+
+    # The label of the demo as a cost label, for a budget of a shared account.
+    def ce_list_cost_allocation_tags(self, options):
+        if (options["tag-keys"], options["type"]) != ("project", "UserDefined"):
+            self.fail("another label was requested")
+        return self.query(options, "CostAllocationTags[0].Status", self.state["label"])
+
+    def ce_update_cost_allocation_tags_status(self, options):
+        if options["cost-allocation-tags-status"] != "TagKey=project,Status=Active":
+            self.fail("another label was requested")
+        if "foundation" not in self.state["stacks"]:
+            self.fail("the label project has not been seen on any resource yet")
+        self.state["label"] = "Active"
+        self.event("label Active")
+
+    # What is left. A shared account can hold resources of others with the same label.
+    def resourcegroupstaggingapi_get_resources(self, options):
+        if options["tag-filters"] != "Key=project,Values=urgency-demo":
+            self.fail("another label was requested")
+        self.event("leftovers")
+        label = {"Key": "project", "Value": "urgency-demo"}
+        found = [["arn:aws:s3:::someone-else", [label]]]
+        found += [[f"arn:aws:ecr:us-east-1:account:repository/simulated-{name}",
+                   [label, {"Key": "aws:cloudformation:stack-name", "Value": "urgency-demo-" + name}]] for name in self.state["stacks"]]
+        return self.query(options, "ResourceTagMappingList[].[ResourceARN, Tags]", found)
+
+    def retirement(self):
+        """Which ways retired the machine: both, itself, schedule or none."""
+        return os.environ.get("SIMULATED_RETIREMENT", "both")
+
+    def cloudtrail_lookup_events(self, options):
+        if (options["lookup-attributes"] != "AttributeKey=EventName,AttributeValue=TerminateInstances"
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", options["start-time"])):
+            self.fail("another search was requested")
+        self.event("trail")
+
+        def call(role, machine, **extra):
+            return json.dumps({"eventName": "TerminateInstances", "userIdentity": {"sessionContext": {"sessionIssuer": {"userName": role}}},
+                               "requestParameters": {"instancesSet": {"items": [{"instanceId": machine}]}}, **extra})
+        events = [call("someone-else", "simulated-Other")]
+        if self.retirement() != "none":
+            refused = {"errorCode": "Client.UnauthorizedOperation"} if self.retirement() == "itself" else {}
+            events.append(call("urgency-demo-demo-RetirementRole-SIMULATED", "simulated-Machine", **refused))
+        return self.query(options, "Events[].CloudTrailEvent", events)
 
     def ec2_describe_managed_prefix_lists(self, options):
         if options["filters"] != "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing":
@@ -276,8 +419,18 @@ class Simulation:
         return self.query(options, "InstanceTypeOfferings[0].Location", "us-east-1a")
 
     def ec2_describe_instances(self, options):
+        """The machine of the stack, after its date: the guide asks only then."""
+        own = ["Name=tag:project,Values=urgency-demo", "Name=tag:aws:cloudformation:stack-name,Values=urgency-demo-demo"]
         self.event("machines")
-        return self.query(options, "Reservations[].Instances[].InstanceId", "")
+        demo = self.state["stacks"].get("demo")
+        reason = {"both": "Client.InstanceInitiatedShutdown", "itself": "Client.InstanceInitiatedShutdown",
+                  "schedule": "Client.UserInitiatedShutdown", "none": None}[self.retirement()]
+        machines = [["simulated-Machine", "terminated" if reason else "running", reason]] if demo and demo["parameters"]["Power"] == "on" else []
+        if options["filters"] == [*own, "Name=instance-state-name,Values=pending,running,stopping,stopped"]:
+            return self.query(options, "Reservations[].Instances[].InstanceId", [item[0] for item in machines if item[1] != "terminated"])
+        if options["filters"] != own:
+            self.fail("another machine was requested")
+        return self.query(options, "Reservations[].Instances[].[InstanceId, State.Name, StateReason.Code]", machines)
 
     def freetier_get_account_plan_state(self, options):
         kind = os.environ.get("SIMULATED_ACCOUNT", "PAID")

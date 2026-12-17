@@ -933,6 +933,8 @@ class MachineTest(InfrastructureCase):
 class GuideTest(InfrastructureCase):
     """Follow docs/aws.md from beginning to end, as written, against the simulated provider."""
 
+    ACCOUNT = "4" * 12  # Built here, so that no text of the repository holds an account number.
+
     def setUp(self):
         super().setUp()
         folder = tempfile.TemporaryDirectory(prefix="infra-")
@@ -943,7 +945,8 @@ class GuideTest(InfrastructureCase):
             program(home / "bin" / name, simulated)
         program(self.repository.root / "gradlew", simulated)
         self.repository.commit("build: add the wrapper")
-        self.environment = {**self.repository.environment, "PATH": f"{home / 'bin'}:{os.environ['PATH']}", "HOME": str(home), "SIMULATED": str(home)}
+        # What a terminal of the person holds. Nothing that one block sets reaches the next one.
+        self.environment = {"PATH": f"{home / 'bin'}:{os.environ['PATH']}", "HOME": str(home), "SIMULATED": str(home), "AWS_PROFILE": "demo"}
         self.private = home / "urgencia-publicacion"
         self.private.mkdir(mode=0o700)
         for phase in self.bundle["plan"]["phases"]:
@@ -965,68 +968,123 @@ class GuideTest(InfrastructureCase):
     def commit(self):
         return self.repository.git("rev-parse", "HEAD")[:7]
 
+    def block(self, text, answers="", **changes):
+        # Each block in a shell of its own, where the person confirms each change.
+        return execute(["bash", "-euo", "pipefail", "-c", 'python3() { command python3 "$@" <<< aplicar; }\n' + text],
+                       cwd=self.repository.root, env={**self.environment, **changes}, input=answers, timeout=240)
+
+    def publish(self, *arguments, answer="aplicar\n", **changes):
+        result = execute([sys.executable, "-B", "infra/publish.py", *arguments], cwd=self.repository.root, input=answer,
+                         env={**self.environment, "PRIVADO": str(self.private), **changes})
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
     def test_scn_015_guide_can_be_followed_in_order(self):
-        self.follow("now", "plan FREE")
+        self.follow("now", "plan FREE", "account")
 
-    def test_guide_also_works_if_the_plan_ends_later(self):
+    def test_guide_also_works_in_a_shared_account_and_if_the_plan_ends_later(self):
         # The documents of the provider contradict each other about when a cancelled plan ends.
-        self.follow("later", "plan kept")
+        self.follow("later", "plan kept", "project")
 
-    def follow(self, cancellation, recovered):
-        # The person confirms each change and publishes a second commit before the update.
-        script = ['python3() { command python3 "$@" <<< aplicar; }']
+    def follow(self, cancellation, recovered, scope):
+        answers = {"Autorizaciones": self.ACCOUNT + "\n", "ENT-00": "demo" + "@" + "example.test\n" + scope + "\n"}
+        first, second, printed = self.commit(), None, []
         for section, language, text in self.blocks:
-            if section == "Actualización":
-                script.append("git commit -q --allow-empty -m 'fix: second version'")
-            script += [text] if language == "sh" else []
-        first = self.commit()
-        result = execute(["bash", "-euo", "pipefail", "-c", "\n".join(script)], cwd=self.repository.root,
-                         env={**self.environment, "SIMULATED_CANCELLATION": cancellation}, input="demo" + "@" + "example.test\n", timeout=240)
-        self.assertEqual(result.returncode, 0, "\n".join([*self.done()[-3:], result.stderr[-1500:]]))
-        second = self.commit()
+            if language != "sh" or scope == "account" and text.startswith("# Solo en una cuenta compartida"):
+                continue
+            if section == "Actualización" and second is None:
+                # The person publishes a second commit, already verified.
+                self.repository.git("commit", "-q", "--allow-empty", "-m", "fix: second version")
+                second = self.commit()
+            result = self.block(text, answers.get(section.split(":")[0], ""), SIMULATED_CANCELLATION=cancellation)
+            self.assertEqual(result.returncode, 0, "\n".join([section, *self.done()[-3:], result.stderr[-1500:]]))
+            printed.append(result.stdout)
         self.assertNotEqual(first, second)
         uploads = lambda commit: [f"upload urgency-{name} {commit}" for name in IMAGES]
+        visits = lambda *items: [f"visit {item}" for item in items]
+        verify, opening = "session sudo /usr/local/sbin/urgency-sync verify", "POST /api/v1/sessions"
+        checked = [*visits("GET / 200", "GET /api/v1/health 200", opening + " 403", "GET /actuator/health 404"), "direct http://simulated-Machine-PublicIp:8080/"]
+        released = ["session sudo cat /var/lib/urgency-demo/healthy", "visit GET /api/v1/health 200"]
         self.assertEqual(self.done(), [
-            # ENT-00: an account that can join the plan, alarms and repositories, images, machine, plan and restore check.
-            # Only then the address opens.
-            "account PAID", "foundation CREATE 5", *uploads(first), f"demo CREATE on disabled {first}", "plan FREE",
-            "session sudo /usr/local/sbin/urgency-sync verify", f"demo UPDATE on enabled {first}",
-            "visit /", "visit /api/v1/health", "visit /api/v1/sessions", "visit /actuator/health", "direct http://simulated-Machine-PublicIp:8080/",
-            "machines", f"demo UPDATE off disabled {first}",
+            # ENT-00: an account that can join the plan and where nothing else charges per resource, alarms and repositories, the
+            # label of a shared account, images, machine, plan and restore check. Only then the address opens.
+            "account PAID", "services", f"foundation CREATE 5 {scope}", *(["label Active"] if scope == "project" else []), *uploads(first),
+            f"demo CREATE on disabled {first}", "plan FREE", verify, f"demo UPDATE on enabled {first}", *checked,
+            # Thirty openings from here reach the limit, and one from the machine, another network, does not.
+            *visits(*[opening + " 403"] * 9, *[opening + " 429"] * 21), f"session visit {opening} 403",
+            "session sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'",
+            # After the date both ways of retiring are seen, and the address closes the same day.
+            "machines", "trail", f"demo UPDATE off disabled {first}",
             # The cancellation is tried with the address closed and the plan has to come back.
             "plan cancelled", recovered,
-            # ENT-04: its own budget, the images that were already uploaded and the address closed until the end.
-            "foundation UPDATE 20", f"demo UPDATE on disabled {first}", f"demo UPDATE on enabled {first}", "visit /",
-            # Update and way back.
-            *uploads(second), f"demo UPDATE on enabled {second}", f"demo UPDATE on enabled {first}",
-            # Removal. The alarms are the last to go.
-            f"demo UPDATE off disabled {first}", "machines", "plan cancelled", "demo DELETE", "foundation DELETE"])
+            # ENT-04: the services again, its own budget, the images that were already uploaded and the address closed until checked.
+            "services", f"foundation UPDATE 20 {scope}", f"demo UPDATE on disabled {first}", verify, f"demo UPDATE on enabled {first}", *checked,
+            # Two browsers, a restart of Urgencia and the internal routes.
+            *visits("GET /api/v1/bootstrap 200", opening + " 201") * 2, "session sudo docker restart urgency-demo-app-1",
+            *visits("GET /api/v1/health 200", "GET /api/v1/bootstrap 200", "GET /healthz 404", "GET /actuator/health 404", "GET /internal/v1/assignments 404"),
+            # Update and way back, each one seen on the machine.
+            *uploads(second), f"demo UPDATE on enabled {second}", *released, f"demo UPDATE on enabled {first}", *released,
+            # Removal. The alarms are the last to go, and nothing of the demo is left.
+            f"demo UPDATE off disabled {first}", "machines", "plan cancelled", "demo DELETE", "foundation DELETE", "leftovers"])
+        self.assertIn("With the same label but not created by these stacks, so left alone: 1", printed[-1].splitlines())
+        self.assertEqual(json.loads((self.private / "windows.json").read_text()).keys(), {"ENT-00", "ENT-04"})
+        for name in ("windows.json", "session-1.txt", "session-2.json"):
+            self.assertEqual(stat.S_IMODE((self.private / name).stat().st_mode), 0o600, name)
+        self.assertEqual((self.private / "cuenta.txt").read_text(), self.ACCOUNT + "\n")
         self.assertEqual(self.repository.git("status", "--porcelain"), "", "Publishing must not change the tree")
 
+    def test_each_block_starts_in_the_authorized_account(self):
+        used = [text for _, language, text in self.blocks if language == "sh" and re.search(r"publish\.py|\baws ", text)]
+        self.assertGreater(len(used), 15)
+        for text in used:
+            self.assertIn(". infra/session.sh", re.split(r"python3 infra/publish\.py|\baws ", text)[0], text)
+        self.assertFalse(stat.S_IMODE((INFRA / "session.sh").stat().st_mode) & 0o111, "It is read by each block, never run")
+        (self.private / "cuenta.txt").write_text(self.ACCOUNT + "\n")
+        result = self.block(". infra/session.sh\necho reached")
+        self.assertEqual((result.returncode, result.stdout), (0, "The credentials belong to the authorized account\nreached\n"), result.stderr)
+        for changes, expected in (({"AWS_PROFILE": ""}, "Choose the profile of the authorized account first: export AWS_PROFILE=<perfil-autorizado>"),
+                                  ({"SIMULATED_IDENTITY": "5" * 12}, "These credentials belong to another account. Nothing was done")):
+            with self.subTest(expected):
+                result = self.block(". infra/session.sh\necho reached", **changes)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn(expected, result.stderr.splitlines())
+
     def test_orders_stop_before_changing_anything(self):
-        def publish(*arguments, answer="aplicar\n", **changes):
-            result = execute([sys.executable, "-B", "infra/publish.py", *arguments], cwd=self.repository.root, input=answer,
-                             env={**self.environment, **changes})
-            self.assertNotIn("Traceback", result.stderr)
-            return result
+        private = str(self.private)
+        (self.private / "cuenta.txt").write_text(self.ACCOUNT + "\n")
 
         def ready(*arguments, **changes):
-            result = publish(*arguments, **changes)
+            result = self.publish(*arguments, **changes)
             self.assertEqual(result.returncode, 0, result.stderr)
 
         def refused(expected, *arguments, **changes):
             before = self.done()
             with self.subTest(expected):
-                result = publish(*arguments, **changes)
+                result = self.publish(*arguments, **changes)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(expected, result.stderr.splitlines())
                 self.assertEqual(self.done(), before)
-        private = str(self.private)
-        result = publish("eligible", SIMULATED_ACCOUNT="FREE")
-        self.assertEqual((result.returncode, result.stderr), (
-            1, "This account is in the plan FREE of the provider and cannot join the free plan of the content network. Do not go on\n"))
+        # The private folder and the account of the credentials come before any call to the provider.
+        open_folder = "Only its owner may open the private folder: chmod 0700"
+        refused("The private folder must be an existing absolute path. See Autorizaciones in docs/aws.md", "phase", "ENT-00", "urgencia-publicacion")
+        refused("The private folder cannot be inside the repository", "phase", "ENT-00", str(self.repository.root / "infra"))
+        self.private.chmod(0o750)
+        refused(open_folder, "phase", "ENT-00", private)
+        refused(open_folder, "eligible")
+        self.private.chmod(0o700)
+        refused("These credentials belong to another account. Nothing was done", "eligible", SIMULATED_IDENTITY="5" * 12)
+        result = self.publish("eligible", SIMULATED_ACCOUNT="FREE")
+        self.assertEqual((result.returncode, result.stderr), (1, "This account is in the plan FREE of the provider and cannot join the free plan of the "
+                                                                 "content network. Do not go on: see Cuenta en el plan gratuito de AWS in docs/aws.md\n"))
+        # Read only, and every service that would charge per resource is named.
+        result = self.publish("services", SIMULATED_SERVICES="processes,disks,inspector-ecr,config,securityhub,backup")
+        self.assertEqual((result.returncode, result.stderr), (1, "Stop: GuardDuty EBS_MALWARE_PROTECTION scans its disk; GuardDuty RUNTIME_MONITORING watches "
+                                                                 "the processes of the machine; Inspector scans ECR; Config records each resource; Security Hub "
+                                                                 "checks each resource; Backup has plans that may copy the disk. The estimate leaves it out: "
+                                                                 "exclude the demo from it, or add its price to infra/plan.json and approve again\n"))
+        self.assertEqual(self.publish("services").stdout.splitlines()[-1], "Nothing else of the account charges for the resources of the demo")
         ready("phase", "ENT-00", private)
-        ready("set", private, "foundation", "AlertAddress=demo" + "@" + "example.test")
+        ready("set", private, "foundation", "AlertAddress=demo" + "@" + "example.test", "BudgetScope=project")
         refused("Nothing was applied", "change", "ENT-00", private, "foundation", answer="no\n")
         refused("aws --region us-east-1 failed", "push", private)
         ready("change", "ENT-00", private, "foundation")
@@ -1035,13 +1093,34 @@ class GuideTest(InfrastructureCase):
         refused("The tree has changes. The images must come from one commit", "push", private)
         self.assertFalse(self.orders.exists(), "Nothing must be built from a tree with changes")
         note.unlink()
+        (self.private / "terminos.txt").write_text("urgency\n")
+        refused("Nothing was uploaded. Identity found, as validate.py --identity shows:", "push", private)
+        self.assertFalse(self.orders.exists(), "Nothing must be built while the search finds identity")
+        (self.private / "terminos.txt").write_text("Secret-Place\n")
         refused("Image build aborted: urgency-app was built for linux/arm64", "push", private, SIMULATED_APP="linux/arm64")
         refused("urgency-deploy is for linux/arm64 and the machine needs linux/amd64. Nothing was uploaded", "push", private,
                 SIMULATED_DEPLOY="linux/arm64")
         ready("push", private)
         ready("set", private, "demo", "ComposeVersion=v2.40.3", "ComposeSha256=" + "c" * 64, "MachineImage=ami-0123abcd",
               "OriginPrefixList=pl-0123abcd", "AvailabilityZone=us-east-1a", "Power=on")
+        # In a shared account the machine waits until the budget counts its label.
+        label = "The budget counts the label project, which is not an active cost label yet. See La cuenta in docs/aws.md"
+        refused(label, "change", "ENT-00", private, "demo")
+        refused(label, "label")
+        activated = execute(["aws", "ce", "update-cost-allocation-tags-status", "--cost-allocation-tags-status", "TagKey=project,Status=Active"],
+                            env={**self.environment, "AWS_DEFAULT_REGION": "us-east-1"})
+        self.assertEqual(activated.returncode, 0, activated.stderr)
+        ready("label")
+        refused("demo: its creation failed and was undone. Remove it with publish.py remove demo and apply again", "change", "ENT-00", private, "demo",
+                SIMULATED_ROLLBACK="urgency-demo-demo")
         ready("change", "ENT-00", private, "demo")
+        # The trial ran in its window. Another window of the same phase is another decision.
+        approval = (self.private / "ENT-00.json").read_text()
+        moved = {**json.loads(approval), "retireAt": (datetime.fromisoformat(json.loads(approval)["retireAt"]) - timedelta(minutes=1)).isoformat()}
+        (self.private / "ENT-00.json").write_text(json.dumps(moved))
+        refused("ENT-00: the machine was already on in another window of this phase. Another window is a new decision of the owner",
+                "change", "ENT-00", private, "demo")
+        (self.private / "ENT-00.json").write_text(approval)
         # Open, without the free plan first and then with a plan that is still pending.
         closed = "The public address stays closed: the free plan is not active, and without it the traffic has no limit"
         ready("set", private, "demo", "PublicAccess=enabled")
@@ -1052,13 +1131,57 @@ class GuideTest(InfrastructureCase):
         ready("leave")
         ready("plan")
         for _ in range(2):
-            self.assertEqual(publish("leave", SIMULATED_CANCELLATION="later").stdout, "The plan is still ACTIVE until 2027-01-01T00:00:00Z\n")
+            self.assertEqual(self.publish("leave", SIMULATED_CANCELLATION="later").stdout, "The plan is still ACTIVE until 2027-01-01T00:00:00Z\n")
         refused(closed, "change", "ENT-00", private, "demo")
+        # A plan without its status is looked at in the console.
+        path = self.events.parent / "state.json"
+        state = json.loads(path.read_text())
+        del state["plan"]["status"]
+        path.write_text(json.dumps(state))
+        refused("The provider did not give the status of the plan. Look at it in the console before going on", "leave")
         # The approval of the trial does not open the publication.
         (self.private / "ENT-04.json").unlink()
         refused("ENT-04 is not authorized", "change", "ENT-04", private, "demo")
         refused("There are no previous images to go back to", "back", private)
         self.assertEqual(self.done()[-4:], ["plan FREE", "plan cancelled", "plan FREE", "plan cancelled"])
+
+    def test_checks_report_what_differs(self):
+        """The orders that look at the published demo fail when it does not answer as the guide expects."""
+        (self.private / "cuenta.txt").write_text(self.ACCOUNT + "\n")
+        (self.private / "demo.json").write_text(json.dumps([{"ParameterKey": "RetireAt", "ParameterValue": "2026-12-25T19:00:00"}]))
+        outputs = {"PublicUrl": "https://" + PUBLIC_HOST, "MachineId": "simulated-Machine", "MachineAddress": "simulated-Machine-PublicIp"}
+        stacks = {"demo": {"parameters": {"Power": "on", "PublicAccess": "enabled", "AppDigest": DIGESTS["app"]}, "outputs": outputs},
+                  "foundation": {"parameters": {}, "outputs": {}}}
+        (self.events.parent / "state.json").write_text(json.dumps({"stacks": stacks, "changes": {}, "images": {}, "login": False, "plan": None,
+                                                                   "label": None, "posts": 0, "openings": [], "sessions": {}}))
+
+        def check(*arguments, **changes):
+            result = self.publish(*arguments, **changes)
+            return result.returncode, result.stderr.strip()
+        limit, private = "The limit of openings does not count each network on its own", str(self.private)
+        self.assertEqual(check("check", "open"), (0, ""))
+        self.assertEqual(check("check", "private"), (0, ""))
+        # Without a limit, and with one that the machine shares with this network.
+        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="none"), (1, limit))
+        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="shared"), (1, limit))
+        self.assertEqual(check("check", "limit"), (0, ""))
+        (self.private / "session-1.txt").write_text("# Netscape HTTP Cookie File\n")
+        (self.private / "session-1.json").write_text(json.dumps({"csrfToken": "csrf-session-9"}))
+        self.assertEqual(check("check", "resumed", private), (1, "The session was lost"))
+        # Each way of retiring leaves its own trace, and one alone is reported.
+        trace = "One of the two ways did not act. The other one is then the only one: see G4 in docs/security/OPS-002-controls.md"
+        self.assertEqual(check("retired", private), (0, ""))
+        for way in ("itself", "schedule", "none"):
+            with self.subTest(way=way):
+                self.assertEqual(check("retired", private, SIMULATED_RETIREMENT=way), (1, trace))
+        self.assertEqual(check("machines"), (0, ""))
+        self.assertEqual(check("machines", SIMULATED_RETIREMENT="none"), (1, "A machine of the demo is still there: 1"))
+        # What the stacks left is listed by service and name, never with the account. A resource of others is only counted.
+        result = self.publish("leftovers")
+        self.assertEqual((result.returncode, result.stderr), (1, "The demo left something behind\n"))
+        self.assertEqual(result.stdout.splitlines(), ["Left by the demo: ecr repository/simulated-demo", "Left by the demo: ecr repository/simulated-foundation",
+                                                      "Stack still there: urgency-demo-demo", "Stack still there: urgency-demo-foundation",
+                                                      "With the same label but not created by these stacks, so left alone: 1"])
 
     def test_documents_lead_to_the_guide(self):
         example, = [json.loads(text) for _, language, text in self.blocks if language == "json"]
