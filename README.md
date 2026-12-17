@@ -65,7 +65,7 @@ Los ejemplos oficiales de `ejemplos_aceptacion.json` incluyen el caso aislado de
 
 Las discrepancias registradas en los archivos recibidos son tres. El archivo termina a las 18:37 y tiene tres eventos posteriores a las 18:00. Entre los rechazos figura una segunda llegada de una visita abierta. Las asignaciones históricas se superponen en un mismo box. La reproducción conserva el orden de entrada.
 
-Los duplicados se cuentan aparte de los aceptados y de los rechazados: 5 hasta mediodía y 9 en la jornada completa.
+Los duplicados se cuentan aparte de los aceptados y de los rechazados: 5 hasta mediodía y 9 en la jornada completa. Según la regla R1, un evento que repite un `event_id` no debe aplicarse por segunda vez, aunque el procesador de eventos que aplicará esta regla todavía no está implementado.
 
 Las asignaciones históricas son observaciones. En la reproducción nunca se reserva un box adicional. Se registran 15 superposiciones de box hasta mediodía y 41 en el periodo completo, y se informan sin modificar el histórico.
 
