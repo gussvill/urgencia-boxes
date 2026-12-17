@@ -16,6 +16,14 @@ tasks.withType<Test>().configureEach {
 // Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test.
 tasks.named<Test>("test") {
     useJUnitPlatform { excludeTags("postgres") }
+    // OfficialPackageContrastTest reads the two files these variables name and is skipped without them. Both the
+    // variables and the files are inputs, so exporting them or changing the files runs the task again instead of
+    // reusing a result that never contrasted them. Neither is required, and the files are not part of the repository.
+    for (variable in listOf("URGENCY_OFFICIAL_EVENTS", "URGENCY_OFFICIAL_EXAMPLES")) {
+        val path = providers.environmentVariable(variable)
+        inputs.property(variable, path.orElse(""))
+        inputs.files(path).withPropertyName("$variable.file").withPathSensitivity(PathSensitivity.NONE).optional()
+    }
 }
 
 val testSources = extensions.getByType<SourceSetContainer>().named("test")
