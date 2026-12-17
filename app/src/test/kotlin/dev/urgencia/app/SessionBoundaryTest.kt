@@ -442,7 +442,7 @@ class SessionBoundaryTest(
         val runs = store.state.runs
         for (key in listOf(null, "", "k".repeat(257))) scenario(session, 400, key = key)
         for (body in listOf("", "{\"scenario\":", "null")) scenario(session, 400, body = body)
-        for (body in listOf("{}", """{"scenario":7}""", """{"scenario":"queue"}""", """{"scenario":"empty","a":1}""")) {
+        for (body in listOf("{}", """{"scenario":7}""", """{"scenario":"retry"}""", """{"scenario":"empty","a":1}""")) {
             scenario(session, 422, body = body)
         }
         scenario(session, 415, type = "text/plain")
@@ -460,12 +460,15 @@ class SessionBoundaryTest(
         scenario(session, body = EMPTY.padEnd(16_384))
         assertEquals("""{"code":"payload_too_large"}""", scenario(session, 413, body = EMPTY.padEnd(16_385)).body())
 
-        // Imports do not exist yet: 404 means that the size was accepted.
+        // The bytes are not a file of events: 422 means that the size was accepted and the file was read.
         val request = PublicContract.operations.getValue("POST /api/v1/imports")
         val most = PublicContract.at(request, "requestBody", "content", "application/x-ndjson", "schema", "x-max-bytes")
         val headers = mapOf("Cookie" to session.cookie, "X-CSRF-Token" to session.csrf, "Origin" to ORIGIN)
         for (size in listOf(16_385, most as Int)) {
-            send("POST", "imports", 404, BodyPublishers.ofByteArray(ByteArray(size)), headers)
+            val upload = headers + mapOf(
+                "Content-Type" to "application/x-ndjson", "Idempotency-Key" to UUID.randomUUID().toString(),
+            )
+            send("POST", "imports", 422, BodyPublishers.ofByteArray(ByteArray(size)), upload)
         }
         // Only the declared size travels, because the answer does not wait for the body.
         Socket("127.0.0.1", port).use { socket ->
