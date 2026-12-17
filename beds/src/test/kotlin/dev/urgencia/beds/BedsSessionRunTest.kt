@@ -1,5 +1,6 @@
 package dev.urgencia.beds
 
+import java.lang.reflect.Proxy
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
+import org.springframework.jdbc.core.JdbcOperations
 
 /**
  * The turns of real sessions are named by Urgencia when a session opens them, so no deployment can list them. The
@@ -163,5 +165,22 @@ class BedsSessionRunTest {
         })
         assertEquals(403, served(beds, session()))
         assertEquals(200, beds.assign(headers("run-a", credential), body).statusCode.value())
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun theStoresListTheTurnsTheyKeep() {
+        val memory = MemoryRunStore()
+        memory.save("run-a", "first")
+        memory.save(session, "second")
+        assertEquals(setOf("run-a", session), memory.runs().toSet())
+
+        val asked = mutableListOf<List<Any?>>()
+        val jdbc = Proxy.newProxyInstance(JdbcOperations::class.java.classLoader, arrayOf(JdbcOperations::class.java)) { _, method, arguments ->
+            asked += listOf(method.name) + arguments.orEmpty()
+            listOf("run-a", session)
+        } as JdbcOperations
+        assertEquals(listOf("run-a", session), JdbcRunStore(jdbc).runs())
+        assertEquals(listOf(listOf("queryForList", "SELECT run_id FROM beds.run_state", String::class.java)), asked)
     }
 }

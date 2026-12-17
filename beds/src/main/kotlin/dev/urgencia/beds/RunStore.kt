@@ -10,6 +10,9 @@ interface RunStore {
     fun load(run: String): String?
 
     fun save(run: String, state: String)
+
+    /** The turns with a stored state. A store that cannot tell them makes the shared profile serve no new session turn. */
+    fun runs(): List<String> = throw UnsupportedOperationException("This store cannot list its turns")
 }
 
 /** Volatile store: the isolated profile and the tests. */
@@ -21,6 +24,8 @@ class MemoryRunStore : RunStore {
     override fun save(run: String, state: String) {
         states[run] = state
     }
+
+    override fun runs(): List<String> = states.keys.toList()
 }
 
 /** Durable store: one row per turn in the schema of the service, so a restart keeps every reservation. */
@@ -37,6 +42,8 @@ class JdbcRunStore(private val jdbc: JdbcOperations) : RunStore {
             state,
         )
     }
+
+    override fun runs(): List<String> = jdbc.queryForList("SELECT run_id FROM beds.run_state", String::class.java).filterNotNull()
 }
 
 /** The isolated profile keeps its state in memory; a shared one uses the database whenever there is one. */

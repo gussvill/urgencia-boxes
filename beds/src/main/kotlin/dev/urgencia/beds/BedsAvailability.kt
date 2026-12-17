@@ -22,7 +22,7 @@ class BedsAvailability @Autowired constructor(
     @Value("\${beds.test-run-id:}") private val testRun: String,
     @Value("\${service.beds-token:}") private val token: String,
     private val simulator: BedSimulator,
-    @Value("\${beds.session-runs:1000}") private val sessionRuns: Int = 1000,
+    @Value("\${beds.session-runs:$DEFAULT_SESSION_RUNS}") private val sessionRuns: Int = DEFAULT_SESSION_RUNS,
 ) {
     constructor(scope: String, store: String, scenario: String, testRun: String, token: String) : this(
         scope, store, scenario, testRun, token,
@@ -35,11 +35,31 @@ class BedsAvailability @Autowired constructor(
     /** The turns this instance serves in the shared profile: a comma separated list of well-formed names. */
     private val turns: Set<String> = testRun.split(',').map { it.trim() }.filter { IDENTIFIER.matches(it) }.toSet()
 
+    /** The session turns served here: the stored ones, read at the first request of a session turn, and those taken since. */
+    private var sessions: MutableSet<String>? = null
+    private val admission = Any()
+
+    init {
+        require(sessionRuns >= 0) { "beds.session-runs cannot be negative" }
+    }
+
     /**
      * Whether the shared profile serves [run]: a listed turn, or the turn of a session, which Urgencia names when the
-     * session opens it and no deployment can list. Callers check the service credential before.
+     * session opens it and no deployment can list. Callers check the service credential before, so only a caller with
+     * it can take one of the [sessionRuns] places.
      */
-    private fun served(run: String): Boolean = run in turns || SESSION_RUN.matches(run)
+    private fun served(run: String): Boolean = run in turns || SESSION_RUN.matches(run) && admits(run)
+
+    /** A session turn already served here keeps its place; a new one takes a free place or is refused. */
+    private fun admits(run: String): Boolean = synchronized(admission) {
+        val known = sessions ?: try {
+            simulator.runs().filterTo(HashSet()) { SESSION_RUN.matches(it) }.also { sessions = it }
+        } catch (e: StoreUnavailableException) {
+            log.warn("{} ({})", e.message, e.cause?.javaClass?.simpleName)
+            return false
+        }
+        run in known || known.size < sessionRuns && known.add(run)
+    }
 
     @GetMapping("/estado")
     fun status(@RequestHeader headers: HttpHeaders): ResponseEntity<List<Map<String, String>>> {
@@ -104,14 +124,14 @@ class BedsAvailability @Autowired constructor(
 
     /** Whether the credential is valid and [run] is one of the turns served here, as the request headers claim. */
     internal fun authorizes(headers: HttpHeaders, run: String): Boolean {
-        if (!hasCredential(headers) || !served(run)) return false
+        if (!hasCredential(headers)) return false
         val claimed = headers["X-Run-Id"]
-        return claimed == null || claimed.singleOrNull() == run
+        return (claimed == null || claimed.singleOrNull() == run) && served(run)
     }
 
     /** The turn a request belongs to, or null when it is not allowed to use the public routes. */
     private fun turn(headers: HttpHeaders): String? = when (scope) {
-        "shared" -> headers["X-Run-Id"]?.singleOrNull()?.takeIf { served(it) && hasCredential(headers) }
+        "shared" -> headers["X-Run-Id"]?.singleOrNull()?.takeIf { hasCredential(headers) && served(it) }
         // The package profile: one scenario per instance, on a private network, with no internal headers.
         "isolated" -> if (store == "ephemeral" && SimulationMode.parse(scenario) != null &&
             token.isEmpty() && testRun.isEmpty() &&
@@ -126,6 +146,9 @@ class BedsAvailability @Autowired constructor(
 
     private companion object {
         const val DEFAULT_CAPACITY = 10
+
+        /** Session turns an instance serves unless `beds.session-runs` says otherwise. */
+        const val DEFAULT_SESSION_RUNS = 1000
         val log: Logger = LoggerFactory.getLogger(BedsAvailability::class.java)
 
         /** The name a session gives to its turn: `run-` and a random UUID in its canonical lowercase form. */

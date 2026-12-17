@@ -228,6 +228,15 @@ class BedSimulator(
         update(run) { it.mode = mode }
     }
 
+    /** The turns with a stored state. */
+    fun runs(): List<String> = synchronized(lock) {
+        try {
+            store.runs()
+        } catch (e: RuntimeException) {
+            throw StoreUnavailableException("The turns cannot be listed", e)
+        }
+    }
+
     /**
      * Frees the box of [key] only for its holder: the box must be the one of the key and, when the reservation was
      * made with a visit, so must the visit. A reservation that has none (the public route has no visit to name, and

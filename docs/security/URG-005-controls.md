@@ -51,12 +51,13 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 | F2 | Las rutas privadas exigen la credencial de su servicio antes de resolver la ruta | `ServiceCredentialFilter` (SEC-001) | `ServiceCredentialTest` de cada módulo |
 | F3 | Los conectores esperan la respuesta completa dentro de un plazo, no siguen redirecciones, acotan el cuerpo (64 KiB en Urgencia, 256 KiB en Asignaciones) y no repiten nada por su cuenta | `HttpAssignments`, `HttpCaller` | servidores locales lentos, sin fin, enormes o que redirigen |
 | F4 | Un fallo de la base responde 503 `storage_unavailable` y el registro guarda solo el tipo de la excepción | `OrdersApi`, `OperationsApi`, `AssignmentsApi` | excepciones con texto sensible que no aparece en la respuesta |
-| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403 | `BedsAvailability` | `BedsSessionRunTest` |
+| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403. Una instancia sirve como máximo `beds.session-runs` turnos de sesión (1000 por defecto): uno nuevo por encima del máximo da el mismo 403 y los que ya conoce, también tras un reinicio, se siguen sirviendo | `BedsAvailability` | `BedsSessionRunTest` |
 
 ## Pendiente
 
 - Las pruebas de sistema con sesiones reales se hacen después de integrar la capa de sesiones de URG-002.
 - Camas confía en que quien tiene la credencial de servicio solo nombre turnos reales: no comprueba que la sesión
-  exista y no limita cuántos turnos guarda una instancia.
+  exista. El máximo de turnos de sesión acota cuántos puede crear, pero un turno guardado no caduca: al llegar al
+  máximo hay que subirlo o vaciar `beds.run_state`.
 - Una orden rechazada para siempre sigue en `transport_pending` sin otro aviso que el registro: el contrato no tiene
   un estado para ese rechazo.
