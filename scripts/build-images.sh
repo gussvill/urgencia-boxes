@@ -36,9 +36,11 @@ fi
 
 # Compose runs the :local tags. Move them only once every image has been built.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+# Images for publication set URGENCY_IMAGE_PLATFORM. A local start keeps the platform of the machine.
 services=(app assignments beds web)
 for service in "${services[@]}"; do
-    docker build --pull=false --network=none --tag "urgency-$service:next" "$service"
+    docker build ${URGENCY_IMAGE_PLATFORM:+"--platform=$URGENCY_IMAGE_PLATFORM"} --pull=false --network=none \
+        --tag "urgency-$service:next" "$service"
 done
 for service in "${services[@]}"; do
     docker image tag "urgency-$service:next" "urgency-$service:local"
