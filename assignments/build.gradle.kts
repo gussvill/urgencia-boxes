@@ -1,5 +1,10 @@
 val testSources = extensions.getByType<SourceSetContainer>().named("test")
 
+// The circuit of a run decides with Resilience4j. The platform of Spring Boot does not manage its version.
+dependencies {
+    "implementation"("io.github.resilience4j:resilience4j-circuitbreaker:2.4.0")
+}
+
 // The two suites of the orders run by name. Outside them, test runs the rest of the module.
 tasks.named<Test>("test") {
     useJUnitPlatform { excludeTags("assignment", "recovery") }
