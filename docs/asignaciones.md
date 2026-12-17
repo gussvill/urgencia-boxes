@@ -31,6 +31,7 @@ Cada turno tiene su propio circuito, guardado en la base de Asignaciones con una
 - Abierto el circuito no se envía nada y no se admiten despachos (409 `circuit_open`). La primera sonda se admite 30 segundos reales después de la apertura. El plazo se mide con el reloj monotónico y su vencimiento se guarda, así que un reinicio lo recupera y cambiar la hora del equipo no lo acorta.
 - Hay una sola sonda por turno entre réplicas, de 3 segundos como máximo y sin reservar nada. Antes del plazo, `reconcile` responde 409 `probe_not_due` con `retryAfterSeconds` redondeado hacia arriba. Una sonda que falla responde 503 `probe_failed` y vuelve a esperar 30 segundos. Solo una lectura válida de camas cierra el circuito; cambiar de modo o restaurar la red no lo cierra.
 - Asignaciones comunica cada cambio del circuito a Urgencia junto con el resultado de una orden del turno. Un aviso atrasado no revierte uno más reciente y una misma revisión con valores distintos es conflicto.
+- Resilience4j cuenta la fila de órdenes agotadas contra el umbral del modo y decide si el resultado de la sonda cierra el circuito. Su interruptor vive en memoria y mide la espera con la hora del equipo, así que cada llamada lo reconstruye desde la fila guardada y no conserva nada de él. La espera real, la sonda única y la revisión quedan en el servicio (`RealWait` y `bed_circuit`).
 
 ## Pausa, reanudación y controles
 
@@ -95,7 +96,6 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 ## Límites conocidos
 
 - La rama positiva del cierre definitivo no se puede ejercitar (ver «Cierre definitivo»).
-- La protección del turno usa un puerto propio (`CircuitBreaker`) con el estado guardado en PostgreSQL. El adaptador sobre Resilience4j y su dependencia quedan pendientes hasta que la imagen de construcción la incluya.
 - Con el perfil oficial, Asignaciones solo puede leer la lista completa de camas: una lista vacía no acredita ausencia y una lista ambigua no confirma a nadie. La lectura por clave solo existe en la extensión privada y tampoco termina una duda sin titular.
 - El ciclo de entrega lee hasta 256 órdenes pendientes por vuelta, las más antiguas primero. Más de 256 órdenes que Asignaciones rechace de forma permanente retrasarían a las siguientes.
 - El nombre del box de una alerta `box_conflict` se publica saneado: los caracteres fuera de `A-Z`, `a-z`, `0-9`, `_` y `-` se cambian por `_` y se corta en 128.

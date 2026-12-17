@@ -24,7 +24,7 @@ class AssignmentWorkerTest {
     private var worker: AssignmentWorker? = null
 
     private fun run(store: AssignmentStore = memory, width: Int = 8): Assignments {
-        val service = Assignments(store, beds, urgency, StoredCircuitBreaker(clock) { System.nanoTime() }, clock)
+        val service = Assignments(store, beds, urgency, Resilience4jCircuitBreaker(clock) { System.nanoTime() }, clock)
         worker = AssignmentWorker(service, store, clock, width).apply { start() }
         return service
     }

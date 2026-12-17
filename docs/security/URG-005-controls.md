@@ -38,8 +38,8 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída | `StoredCircuitBreaker`, `bed_circuit` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest` |
-| P2 | La sonda espera 30 segundos reales medidos con el reloj monotónico y un vencimiento guardado: ni un reinicio ni cambiar la hora del equipo la adelantan | `StoredCircuitBreaker` | reloj de pared adelantado; reinicio con el vencimiento guardado |
+| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída | `Resilience4jCircuitBreaker` (Resilience4j cuenta la fila y decide el cierre), `bed_circuit` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest` |
+| P2 | La sonda espera 30 segundos reales medidos con el reloj monotónico y un vencimiento guardado: ni un reinicio ni cambiar la hora del equipo la adelantan | `RealWait`, fuera de Resilience4j | reloj de pared adelantado; reinicio con el vencimiento guardado |
 | P3 | Una sola sonda por turno entre réplicas, sin reservar nada | `bed_circuit` bajo candado | una segunda sonda mientras la primera sigue, también desde otra instancia; sonda abandonada que se recupera |
 
 ## Fronteras
@@ -54,8 +54,6 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 
 ## Pendiente
 
-- El adaptador de Resilience4j para el circuito espera a que la imagen de construcción incluya la dependencia; hasta
-  entonces el circuito es un puerto propio con el mismo comportamiento probado.
 - Las pruebas de sistema con sesiones reales se hacen después de integrar la capa de sesiones de URG-002.
 - Camas confía en que quien tiene la credencial de servicio solo nombre turnos reales: no comprueba que la sesión
   exista y no limita cuántos turnos guarda una instancia.

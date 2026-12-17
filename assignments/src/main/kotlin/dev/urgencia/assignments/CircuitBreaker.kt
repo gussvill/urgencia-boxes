@@ -68,28 +68,31 @@ interface CircuitBreaker {
 }
 
 /**
- * The protection decided by this service itself, over the state stored for the run.
+ * The real wait of the protection of every run and its single probe: what a breaker of a library cannot keep, because
+ * it lives in memory and measures the wait with the date of the computer.
  *
- * The wait is real time. The process that opened the protection measures it with the monotonic [ticker], so a change
- * of the date cannot shorten it. Another process, or this one after a restart, starts from the stored deadline and
- * never waits more than the whole period.
+ * The process that opened the protection measures the wait with the monotonic [ticker], so a change of the date cannot
+ * shorten it. Another process, or this one after a restart, starts from the stored deadline and never waits more than
+ * the whole period. The probe belongs to the token stored for the run until its lease ends.
  */
-class StoredCircuitBreaker(private val clock: Clock, private val ticker: LongSupplier) : CircuitBreaker {
+internal class RealWait(private val clock: Clock, private val ticker: LongSupplier) {
     private class Deadline(val until: Instant, val nanos: Long)
 
     private val deadlines = ConcurrentHashMap<String, Deadline>()
 
-    override fun permits(circuit: Circuit): Boolean = !circuit.open
-
-    override fun answered(circuit: Circuit): Circuit = circuit.copy(streak = 0)
-
-    override fun exhausted(circuit: Circuit): Circuit = when {
-        circuit.open -> circuit
-        circuit.streak + 1 < CircuitBreaker.threshold(circuit.mode) -> circuit.copy(streak = circuit.streak + 1)
-        else -> circuit.copy(open = true, revision = circuit.revision + 1, streak = 0, openUntil = wait(circuit.runId))
+    /** Starts the whole wait of [runId] now and returns the deadline to store. */
+    fun start(runId: String): Instant {
+        val until = now() + CircuitBreaker.WAIT
+        deadlines[runId] = Deadline(until, ticker.asLong + CircuitBreaker.WAIT.toNanos())
+        return until
     }
 
-    override fun claim(circuit: Circuit, token: String): ProbeClaim {
+    /** The protection of [runId] closed: nothing is left to wait. */
+    fun forget(runId: String) {
+        deadlines.remove(runId)
+    }
+
+    fun claim(circuit: Circuit, token: String): ProbeClaim {
         val left = left(circuit)
         val now = now()
         return when {
@@ -97,19 +100,6 @@ class StoredCircuitBreaker(private val clock: Clock, private val ticker: LongSup
             circuit.probeUntil != null && circuit.probeUntil > now -> Probing
             else -> Granted(circuit.copy(probe = token, probeUntil = now + CircuitBreaker.PROBE_LEASE))
         }
-    }
-
-    override fun probed(circuit: Circuit, available: Boolean): Circuit {
-        val ended = circuit.copy(probe = null, probeUntil = null)
-        if (!available) return ended.copy(openUntil = wait(circuit.runId))
-        deadlines.remove(circuit.runId)
-        return ended.copy(open = false, revision = circuit.revision + 1, streak = 0, openUntil = null)
-    }
-
-    private fun wait(runId: String): Instant {
-        val until = now() + CircuitBreaker.WAIT
-        deadlines[runId] = Deadline(until, ticker.asLong + CircuitBreaker.WAIT.toNanos())
-        return until
     }
 
     /** Nanoseconds until the next probe. */

@@ -29,7 +29,7 @@ class AssignmentConfiguration {
             store,
             HttpBeds(beds, bedsToken, shared, bedInterface == "extension"),
             HttpUrgency(urgency, urgencyToken),
-            StoredCircuitBreaker(clock, System::nanoTime),
+            Resilience4jCircuitBreaker(clock, System::nanoTime),
             clock,
         )
     }

@@ -21,7 +21,7 @@ abstract class ServiceScenarios {
     }
 
     /** A second process over the same storage, or the same one after a restart: it remembers nothing but what is stored. */
-    protected fun open(): Assignments = Assignments(store, beds, urgency, StoredCircuitBreaker(time, time), time)
+    protected fun open(): Assignments = Assignments(store, beds, urgency, Resilience4jCircuitBreaker(time, time), time)
 
     protected fun order(id: String, patient: String = "PAC-$id", run: String = "run-1") = urgency.register(Identity(run, id, "visit-$id", patient))
 
