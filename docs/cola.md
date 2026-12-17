@@ -22,9 +22,9 @@ Este documento describe cómo el servicio de Urgencia calcula la cola de un turn
 | `POST /api/v1/imports` | Lee un JSONL completo en una corrida nueva de reproducción |
 | `GET /api/v1/runs/{runId}/evidence` | La evidencia de la corrida importada que es la activa de la sesión |
 
-Una lectura nunca escribe. El avance comprueba, en este orden, sesión (401 `session_required`), tipo de contenido (415), clave de idempotencia (400), tamaño (413 sobre 16 KiB), forma (400 `malformed_body`) y segundos (422 `invalid_seconds`). Más de 86400 segundos responde 422 `clock_advance_exceeded` y salir de las 48 horas del turno 422 `clock_horizon_exceeded`; ambos quedan guardados bajo la clave, como los del reloj de los eventos, y no cambian nada. En una reproducción el avance responde 409 `replay_read_only`.
+Una lectura nunca escribe y responde una sola revisión: si otra petición confirma una escritura mientras se leen el estado y los registros de la cola, la lectura se repite sobre la revisión nueva. El avance comprueba, en este orden, sesión (401 `session_required`), tipo de contenido (415), clave de idempotencia (400), tamaño (413 sobre 16 KiB), forma (400 `malformed_body`) y segundos (422 `invalid_seconds`). Más de 86400 segundos responde 422 `clock_advance_exceeded` y salir de las 48 horas del turno 422 `clock_horizon_exceeded`; ambos quedan guardados bajo la clave, como los del reloj de los eventos, y no cambian nada. En una reproducción el avance responde 409 `replay_read_only`.
 
-`POST /api/v1/imports` exige `application/x-ndjson`, una `Idempotency-Key`, hasta 2 MiB y 5000 líneas. El archivo se comprueba entero antes de abrir ninguna corrida: UTF-8 válido, una línea por objeto, esquema de cada evento y límites del reloj (422 `invalid_import`, `clock_advance_exceeded` o `clock_horizon_exceeded`, 413 `payload_too_large`). Un archivo que no pasa no cambia la corrida activa. La clave se exige pero no se deduplica: cada importación crea una corrida nueva.
+`POST /api/v1/imports` exige `application/x-ndjson`, una `Idempotency-Key`, hasta 2 MiB y 5000 líneas. La forma del archivo se comprueba entera antes de abrir ninguna corrida: UTF-8 válido (400 `malformed_body`), tamaño (413 `payload_too_large`), una línea por objeto y esquema de cada evento (422 `invalid_import`). Después, la corrida de la sesión se abre y las filas se aplican en una sola transacción, con las mismas reglas del reloj que un evento suelto: una fila admitida que lo adelante más de 86400 segundos o más allá de las 48 horas responde 422 `clock_advance_exceeded` o `clock_horizon_exceeded`, y una fila rechazada no está sujeta a esos límites. Un archivo que falla en cualquier fila no deja corrida ni cambia la corrida activa de la sesión. La clave se exige pero no se deduplica: cada importación crea una corrida nueva.
 
 ## Turno en vivo y reproducción
 
@@ -42,24 +42,25 @@ La migración `V4__queue_and_alerts.sql` crea `run_profile` (modo de la corrida 
 ./gradlew queueTest replayTest
 ```
 
-`queueTest` ejecuta `QueueRulesTest`, `QueueProcessorTest` y `QueueApiTest`; `replayTest` ejecuta `ReplayImportTest`. Ambos también se ejecutan dentro de `test` con un almacén en memoria, y `PostgresQueueTest` repite los escenarios en vivo sobre PostgreSQL con `postgresTest`. La prueba `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample` contrasta el día oficial solo si `URGENCY_OFFICIAL_EVENTS` y `URGENCY_OFFICIAL_EXAMPLES` nombran sus archivos; el repositorio no guarda nada del paquete.
+`queueTest` ejecuta `QueueRulesTest`, `QueueProcessorTest` y `QueueApiTest`; `replayTest` ejecuta `ReplayImportTest`. Cada clase corre en una sola tarea, y `test` deja fuera las etiquetas `queue`, `replay` y `postgres`. `PostgresQueueTest` y `PostgresReplayTest` repiten los escenarios en vivo y de reproducción sobre PostgreSQL con `postgresTest`, con reinicio, con la reversión de un archivo que falla a mitad y con el rechazo de la base a una segunda alerta, un segundo ascenso y una segunda corrección de una visita. Las pruebas de memoria deshacen sus cambios al fallar una transacción, como la base. La prueba `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample` contrasta el día oficial solo si `URGENCY_OFFICIAL_EVENTS` y `URGENCY_OFFICIAL_EXAMPLES` nombran sus archivos, y las dos variables son entradas de las tareas de prueba; el repositorio no guarda nada del paquete. Una jornada sintética con una alerta cada hora (`scn007_aBusyDayHasOneAlertPerHourAtTheNextAdmittedEvent`) corre siempre.
 
 Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del método:
 
 - SCN-001: `scn001_*` en `QueueScenariosTest` (orden de la cola a las 11:05, claves del contrato, persona sin triage, empate por llegada, lectura repetida, alerta con triage repetido).
 - SCN-002: `scn002_*` en `QueueScenariosTest` y `QueueRulesTest` (motivo literal, ascenso un segundo después del doble objetivo, una transición y un elemento del historial).
-- SCN-007: `scn007_*` en `QueueScenariosTest` (quinta C3 a las 10:55 y repetición una hora después, avance que cruza la hora, ascensos que cuentan) y `ReplayImportTest` (alerta fechada en el siguiente evento admitido).
-- SCN-014: `scn014_*` en `ReplayImportTest` (importación 202, cortes de las 12:00 y final, evidencia, 409 sin efectos, separación del turno en vivo, día oficial).
+- SCN-007: `scn007_*` en `QueueScenariosTest` (quinta C3 a las 10:55 y repetición una hora después, avance que cruza la hora, ascensos que cuentan) y `ReplayScenariosTest` (alerta fechada en el siguiente evento admitido y una alerta por hora a lo largo de una jornada).
+- SCN-014: `scn014_*` en `ReplayScenariosTest`, que ejecutan `ReplayImportTest` y `PostgresReplayTest` (importación 202, cortes de las 12:00 y final, evidencia, reinicio, 409 sin efectos también para una escritura que esperaba el bloqueo, archivo que falla sin dejar corrida, separación del turno en vivo, día oficial).
 - SCN-016: `scn016_*` en `QueueScenariosTest` y `QueueRulesTest` (T1: sin alerta a 600 segundos, una a 601).
 - SCN-017: `scn017_*` en `QueueScenariosTest` y `QueueRulesTest` (T2: C3 a C5 suben una vez, C1 y C2 nunca).
 - SCN-018: `scn018_*` en `QueueScenariosTest` (T3: triage de las 10:00 recibido a las 12:05, un ascenso y una alerta con 125 minutos de espera).
 - SCN-019: `scn019_*` en `QueueScenariosTest` (T4: la alerta se mantiene, una corrección con la espera real y sin exceso final).
-- SCN-034: `scn034_*` en `QueueScenariosTest` (X2a: tres excedidos y 9900 segundos en las dos lecturas, sin sumarse; avance de más de un día sin cambios).
+- SCN-034: `scn034_*` en `QueueScenariosTest` (X2a: tres excedidos y 9900 segundos en las dos lecturas, sin sumarse; avance de más de un día sin cambios; alertas e historial de una sola revisión aunque un avance se confirme entre las lecturas).
 
 ## Límites conocidos
 
-- El contrato no define la forma de la corrección de espera de T4. Se expone como elemento `wait_correction` del historial (hora, visita, paciente, evento y motivo `late_care_start`) y la espera corregida está en `waitSeconds` y `excessSeconds` de la visita en atención. La espera del momento de la detección se guarda en el registro del ascenso y no se publica.
+- El contrato no define la forma de la corrección de espera de T4. Se expone como elemento `wait_correction` del historial (hora, visita, paciente, evento y motivo `late_care_start: wait N s`, con la espera que dejó el inicio) y la misma espera está en `waitSeconds` y `excessSeconds` de la visita en atención. La espera del momento de la detección se guarda en el registro del ascenso y no se publica.
 - La evidencia se puede leer solo para la corrida activa de la sesión. Con otra corrida o un identificador desconocido responde 404 `evidence_not_found`.
 - No se producen alertas `box_conflict` ni `pending_box`: dependen de la asignación de boxes. Las rutas `/cases/{caseId}` y `/scenarios` del contrato no forman parte de esta tarea.
 - Las corridas, la sesión que las abre y el control de acceso los aporta la capa de sesiones al integrarse; las pruebas usan un `RunScope` y un `RunOpening` sencillos.
-- Las pruebas de PostgreSQL de esta tarea no se ejecutaron donde se escribió el código; se ejecutan con `postgresTest`.
+- Un archivo con fechas anteriores al origen del turno (16-12-2026 a las 00:00 de Santiago) se admite, pero el reloj queda en el origen y las esperas se miden desde ahí.
+- El reloj de una reproducción sigue las filas admitidas y no las rechazadas: una fila rechazada con fecha posterior no adelanta el aviso de saturación.
