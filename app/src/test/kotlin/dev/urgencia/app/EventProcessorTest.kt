@@ -88,6 +88,23 @@ class EventProcessorTest : EventScenariosTest() {
     override fun startRun(session: String, runId: String) = store.directory.add(session, runId)
 
     @Test
+    fun theRunIsDatedWithTheClockReadOnceTheSessionIsLockedNotBeforeWaitingForIt() {
+        val waiting = object : EventStore by store {
+            // Another request held the session while this one waited, so the clock moved on meanwhile.
+            override fun lockSession(session: String): Boolean {
+                clock.now = clock.now.plusSeconds(5)
+                return store.lockSession(session)
+            }
+        }
+        val processor = EventProcessor(waiting, clock)
+        val arrived = clock.now
+
+        assertEquals("accepted" to null, outcome(processor.record(session, "key-1", arrival("EV-1", "PAC-1", "10:00"))))
+
+        assertEquals(arrived.plusSeconds(5).toString(), requireNotNull(processor.history(session))["serverTime"])
+    }
+
+    @Test
     fun thePrimaryConstructorTakesTheClockOfTheApplicationOrFallsBackToUtc() {
         val withoutClock = StaticListableBeanFactory().getBeanProvider(Clock::class.java)
         val fallback = EventProcessor(store, withoutClock)
