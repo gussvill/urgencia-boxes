@@ -9,6 +9,7 @@ import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
 const later = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+const timeOfShift = () => screen.getByText('Hora del turno').nextElementSibling?.textContent
 
 describe('SCN-032 · only the active run changes the view', () => {
   function openEmptyRun(service: Service) {
@@ -128,7 +129,7 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
   })
 
-  it('forgets a lost start when the person decides to see the active shift', async () => {
+  it('shows the active shift only after the person ends a lost start', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
     service.on('startScenario', () => {
       service.shift = shift(0, { runId: 'run-2' })
@@ -136,7 +137,15 @@ describe('SCN-032 · only the active run changes the view', () => {
     })
     await startShift(user, 'Turno vacío')
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
-    await user.click(await screen.findByRole('button', { name: 'Ver el turno activo' }))
+    const show = await screen.findByRole('button', { name: 'Ver el turno activo' })
+    expect(show.getAttribute('aria-disabled')).toBe('true')
+    await user.click(show)
+    await later()
+    expect(screen.queryByText('La cola está vacía.')).toBeNull()
+
+    await user.click(await screen.findByRole('button', { name: 'Dar por terminada' }))
+    await waitFor(() => expect(show.getAttribute('aria-disabled')).toBe('false'))
+    await user.click(show)
     await screen.findByText('La cola está vacía.')
     expect(screen.queryByText('No sabemos si el servicio aplicó esta acción.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).toBe('false')
@@ -176,6 +185,8 @@ describe('SCN-032 · only the active run changes the view', () => {
 
 describe('SCN-032 · an action belongs to the run where it started', () => {
   const unresolved = 'Hay una acción sin resultado conocido. Espera su respuesta o resuélvela antes de seguir.'
+  const pending = 'Hay una acción sin resultado conocido y puede haberse aplicado al turno activo. '
+    + 'Espera su respuesta o resuélvela en su formulario antes de verlo.'
   const elsewhere = 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'
 
   type Opened = Awaited<ReturnType<typeof openConsole>>
@@ -220,7 +231,7 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
 
   it.each([
     ['recordEvent', 'recordEvent'], ['recordEvent', 'readQueue'], ['advanceClock', 'advanceClock'], ['advanceClock', 'readQueue'],
-  ] as const)('says nothing about %s when the visible shift is already another one and %s was late', async (name, late) => {
+  ] as const)('keeps the shift of %s until its result is known, although another page opened one and %s was late', async (name, late) => {
     const opened = await openConsole(example.atTheLimit)
     const { service, user } = opened
     const { prepare, button, accepted } = actions[name]
@@ -232,15 +243,25 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
     await waitFor(() => expect(service.requests(name)).toHaveLength(1))
     if (late === 'readQueue') await waitFor(() => expect(service.requests('readQueue').length).toBeGreaterThan(readings))
     await changeElsewhere(user, service, shift(3, { runId: 'run-9' }))
-    await user.click(screen.getByRole('button', { name: 'Ver el turno activo' }))
-    await screen.findByText('La cola está vacía.')
-    const before = announced()
+    const show = screen.getByRole('button', { name: 'Ver el turno activo' })
+    expect(show.getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(show)).toBe(pending)
+    await user.click(show)
+    await later()
+    expect(screen.queryByText('La cola está vacía.')).toBeNull()
+    const before = announced().length
 
     release()
-    await later()
-    expect(announced()).toEqual(before)
+    await screen.findByText('No sabemos si el servicio aplicó esta acción.')
     expect(screen.queryByText(/^El reloj del turno marca|^Aceptado/)).toBeNull()
-    expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 00:00:00')
+    await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText(elsewhere)
+    await user.click(screen.getByRole('button', { name: 'Dar por terminada' }))
+    await waitFor(() => expect(show.getAttribute('aria-disabled')).toBe('false'))
+    await user.click(show)
+    await screen.findByText('La cola está vacía.')
+    expect(announced().slice(before).filter((text) => /^(Aceptado|Reloj avanzado)/.test(text ?? ''))).toEqual([])
+    expect(timeOfShift()).toBe('16-12-2026 00:00:00')
   })
 
   it.each(names)('claims no result of %s for the visible shift when the active one changed on the way', async (name) => {

@@ -12,7 +12,8 @@ import { Confirmation, Facts } from './parts'
 export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
   const shift = useShift()
   const open = useOpenShift()
-  const { run, lost, changedElsewhere } = open
+  const id = useId()
+  const { run, lost, changedElsewhere, unresolved } = open
   const { runId, origin, queue } = run
   return (
     <>
@@ -46,20 +47,28 @@ export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
         <div className="notice warning">
           <p>El turno activo cambió fuera de esta página.</p>
           <p>Lo que ves es el turno anterior. Las acciones quedan detenidas hasta que decidas.</p>
+          {/* An action without a result may have reached the active run, and leaving would forget it (SCN-032). */}
           <button
             type="button"
+            aria-disabled={unresolved}
+            aria-describedby={unresolved ? `${id}-unresolved` : undefined}
             onClick={() => {
+              if (unresolved) return
               goToTitle()
               shift.showActiveRun()
             }}
           >
             Ver el turno activo
           </button>
+          {unresolved && <p id={`${id}-unresolved`} className="hint">{unresolvedBeforeLeaving}</p>}
         </div>
       )}
     </>
   )
 }
+
+const unresolvedBeforeLeaving =
+  'Hay una acción sin resultado conocido y puede haberse aplicado al turno activo. Espera su respuesta o resuélvela en su formulario antes de verlo.'
 
 const scenarios = [
   { name: 'empty', label: 'Turno vacío', about: 'Operación en vivo, sin visitas y con el reloj al inicio.' },
