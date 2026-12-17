@@ -1,0 +1,165 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Spending limit and private image repositories. First stack of every phase.",
+  "Parameters": {
+    "AlertAddress": {
+      "Type": "String",
+      "NoEcho": true,
+      "AllowedPattern": "^[^@ ]+@[^@ ]+$",
+      "Description": "Personal address for the budget alarms. Never commit its value"
+    },
+    "MonthlyLimitUsd": {
+      "Type": "Number",
+      "Default": 45,
+      "MinValue": 1,
+      "MaxValue": 45,
+      "Description": "Billing currency. plan.json keeps the limit in CLP and the assumed rate"
+    },
+    "RetireBy": {
+      "Type": "String",
+      "AllowedPattern": "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$",
+      "Description": "Approved retirement date, YYYY-MM-DD"
+    }
+  },
+  "Resources": {
+    "Budget": {
+      "Type": "AWS::Budgets::Budget",
+      "Properties": {
+        "Budget": {
+          "BudgetName": "urgency-demo-monthly",
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": {"Amount": {"Ref": "MonthlyLimitUsd"}, "Unit": "USD"},
+          "CostTypes": {"IncludeTax": true, "IncludeCredit": false, "IncludeRefund": false}
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 50,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [{"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertAddress"}}]
+          },
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 80,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [{"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertAddress"}}]
+          },
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 100,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [{"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertAddress"}}]
+          },
+          {
+            "Notification": {
+              "NotificationType": "FORECASTED",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 100,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [{"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertAddress"}}]
+          }
+        ],
+        "ResourceTags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "WebRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "urgency-web",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {"ScanOnPush": true},
+        "EncryptionConfiguration": {"EncryptionType": "AES256"},
+        "EmptyOnDelete": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "AppRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "urgency-app",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {"ScanOnPush": true},
+        "EncryptionConfiguration": {"EncryptionType": "AES256"},
+        "EmptyOnDelete": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "AssignmentsRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "urgency-assignments",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {"ScanOnPush": true},
+        "EncryptionConfiguration": {"EncryptionType": "AES256"},
+        "EmptyOnDelete": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "BedsRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "urgency-beds",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {"ScanOnPush": true},
+        "EncryptionConfiguration": {"EncryptionType": "AES256"},
+        "EmptyOnDelete": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "PostgresRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "urgency-postgres",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {"ScanOnPush": true},
+        "EncryptionConfiguration": {"EncryptionType": "AES256"},
+        "EmptyOnDelete": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    }
+  },
+  "Outputs": {
+    "WebRepository": {
+      "Value": {"Fn::GetAtt": ["WebRepository", "RepositoryUri"]},
+      "Export": {"Name": "urgency-demo-WebRepository"}
+    },
+    "AppRepository": {
+      "Value": {"Fn::GetAtt": ["AppRepository", "RepositoryUri"]},
+      "Export": {"Name": "urgency-demo-AppRepository"}
+    },
+    "AssignmentsRepository": {
+      "Value": {"Fn::GetAtt": ["AssignmentsRepository", "RepositoryUri"]},
+      "Export": {"Name": "urgency-demo-AssignmentsRepository"}
+    },
+    "BedsRepository": {
+      "Value": {"Fn::GetAtt": ["BedsRepository", "RepositoryUri"]},
+      "Export": {"Name": "urgency-demo-BedsRepository"}
+    },
+    "PostgresRepository": {
+      "Value": {"Fn::GetAtt": ["PostgresRepository", "RepositoryUri"]},
+      "Export": {"Name": "urgency-demo-PostgresRepository"}
+    },
+    "WebRepositoryArn": {"Value": {"Fn::GetAtt": ["WebRepository", "Arn"]}, "Export": {"Name": "urgency-demo-WebRepositoryArn"}},
+    "AppRepositoryArn": {"Value": {"Fn::GetAtt": ["AppRepository", "Arn"]}, "Export": {"Name": "urgency-demo-AppRepositoryArn"}},
+    "AssignmentsRepositoryArn": {
+      "Value": {"Fn::GetAtt": ["AssignmentsRepository", "Arn"]},
+      "Export": {"Name": "urgency-demo-AssignmentsRepositoryArn"}
+    },
+    "BedsRepositoryArn": {"Value": {"Fn::GetAtt": ["BedsRepository", "Arn"]}, "Export": {"Name": "urgency-demo-BedsRepositoryArn"}},
+    "PostgresRepositoryArn": {
+      "Value": {"Fn::GetAtt": ["PostgresRepository", "Arn"]},
+      "Export": {"Name": "urgency-demo-PostgresRepositoryArn"}
+    }
+  }
+}

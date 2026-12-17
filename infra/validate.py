@@ -1,0 +1,605 @@
+"""Offline review of the cloud definition. It never calls a provider and needs no credentials.
+
+python3 infra/validate.py                          check the templates and the plan
+python3 infra/validate.py --phase ENT-00 --approval FILE  also require the approval of that phase
+python3 infra/validate.py --release FILE           also require scans and a recorded way back
+python3 infra/validate.py --identity [--terms FILE]  search tracked files and history for private identity
+"""
+
+import argparse
+from datetime import date, datetime
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATES = ("foundation", "network", "services", "probe", "restore")
+IMAGES = ("web", "app", "assignments", "beds", "provision")
+ROUTES = {"GET /", "GET /assets/{proxy+}", "GET /api/v1/{proxy+}", "POST /api/v1/{proxy+}"}
+PUBLIC_PORT = {"Fn::If": ["InternalHttps", 443, 80]}
+FLOWS = [("Link", "Balancer", PUBLIC_PORT), ("Balancer", "Web", 8080), ("Web", "App", 8080), ("App", "Assignments", 8082),
+         ("Assignments", "App", 8080), ("Assignments", "Beds", 8081), ("App", "Database", 5432),
+         ("Assignments", "Database", 5432), ("Beds", "Database", 5432), ("Provision", "Database", 5432),
+         ("Task", "Endpoint", 443)]
+LOOPBACK_ONLY = [{"IpProtocol": "-1", "CidrIp": "127.0.0.1/32"}]
+# Each type with its exact properties ("?" marks the optional ones) and the attributes that can be read from it.
+# A type that is absent cannot be used: gateways, public addresses, functions and so on.
+TYPES = {
+    "ApiGatewayV2::Api": ("Name ProtocolType DisableExecuteApiEndpoint Tags",),
+    "ApiGatewayV2::Integration": ("ApiId IntegrationType IntegrationMethod PayloadFormatVersion ConnectionType ConnectionId "
+                                  "IntegrationUri RequestParameters TimeoutInMillis TlsConfig",),
+    "ApiGatewayV2::Route": ("ApiId RouteKey AuthorizationType Target",),
+    "ApiGatewayV2::Stage": ("ApiId StageName AutoDeploy DefaultRouteSettings AccessLogSettings Tags",),
+    "ApiGatewayV2::VpcLink": ("Name SubnetIds SecurityGroupIds Tags",),
+    "Budgets::Budget": ("Budget NotificationsWithSubscribers ResourceTags",),
+    "EC2::RouteTable": ("VpcId Tags",),
+    "EC2::SecurityGroup": ("GroupDescription VpcId SecurityGroupEgress Tags", "GroupId"),
+    "EC2::SecurityGroupEgress": ("GroupId DestinationSecurityGroupId? DestinationPrefixListId? IpProtocol FromPort ToPort",),
+    "EC2::SecurityGroupIngress": ("GroupId SourceSecurityGroupId IpProtocol FromPort ToPort",),
+    "EC2::Subnet": ("VpcId CidrBlock AvailabilityZone MapPublicIpOnLaunch Tags",),
+    "EC2::SubnetRouteTableAssociation": ("SubnetId RouteTableId",),
+    "EC2::VPC": ("CidrBlock EnableDnsSupport EnableDnsHostnames Tags",),
+    "EC2::VPCEndpoint": ("VpcId VpcEndpointType ServiceName RouteTableIds? PolicyDocument? PrivateDnsEnabled? SubnetIds? "
+                         "SecurityGroupIds?",),
+    "ECR::Repository": ("RepositoryName ImageTagMutability ImageScanningConfiguration EncryptionConfiguration EmptyOnDelete Tags",
+                        "Arn", "RepositoryUri"),
+    "ECS::Cluster": ("ClusterName ClusterSettings? Tags",),
+    "ECS::Service": ("Cluster ServiceName TaskDefinition LaunchType DesiredCount EnableExecuteCommand PropagateTags "
+                     "DeploymentConfiguration NetworkConfiguration Tags LoadBalancers? HealthCheckGracePeriodSeconds? "
+                     "ServiceRegistries?",),
+    "ECS::TaskDefinition": ("Family RequiresCompatibilities NetworkMode Cpu Memory RuntimePlatform ExecutionRoleArn Volumes "
+                            "ContainerDefinitions Tags",),
+    "ElasticLoadBalancingV2::Listener": ("LoadBalancerArn Port Protocol SslPolicy Certificates DefaultActions",),
+    "ElasticLoadBalancingV2::LoadBalancer": ("Name Type Scheme Subnets SecurityGroups LoadBalancerAttributes Tags",),
+    "ElasticLoadBalancingV2::TargetGroup": ("Name VpcId TargetType Protocol Port HealthCheckPath Matcher TargetGroupAttributes Tags",),
+    "IAM::Role": ("AssumeRolePolicyDocument Policies Tags", "Arn"),
+    "Logs::LogGroup": ("LogGroupName RetentionInDays Tags", "Arn"),
+    "RDS::DBInstance": ("DBSnapshotIdentifier? Engine EngineVersion? DBInstanceClass AllocatedStorage? StorageType StorageEncrypted? "
+                        "PubliclyAccessible MultiAZ DBName? MasterUsername? ManageMasterUserPassword? CACertificateIdentifier "
+                        "BackupRetentionPeriod CopyTagsToSnapshot AutoMinorVersionUpgrade DBSubnetGroupName DBParameterGroupName "
+                        "VPCSecurityGroups Tags", "Endpoint.Address", "MasterUserSecret.SecretArn"),
+    "RDS::DBParameterGroup": ("Description Family Parameters Tags",),
+    "RDS::DBSubnetGroup": ("DBSubnetGroupDescription SubnetIds Tags",),
+    "SecretsManager::Secret": ("Description GenerateSecretString Tags",),
+    "ServiceDiscovery::PrivateDnsNamespace": ("Name Vpc Tags", "Id"),
+    "ServiceDiscovery::Service": ("Name NamespaceId DnsConfig HealthCheckCustomConfig Tags", "Arn"),
+}
+TRUST = {"Version": "2012-10-17", "Statement": [{
+    "Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole",
+    "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}}]}
+UNTAGGED = {"ApiGatewayV2::Integration", "ApiGatewayV2::Route", "EC2::SecurityGroupEgress", "EC2::SecurityGroupIngress",
+            "EC2::SubnetRouteTableAssociation", "EC2::VPCEndpoint", "ElasticLoadBalancingV2::Listener"}
+NAMES = {"Name", "BudgetName", "ClusterName", "Family", "LogGroupName", "RepositoryName", "ServiceName"}
+ACTIONS = {"ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+           "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"}
+LOGGED = {"requestId", "routeKey", "status", "responseLatency", "integrationErrorMessage"}
+DIGEST = "sha256:[0-9a-f]{64}"
+
+
+def strict(pairs):
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise ValueError("Repeated key in a JSON document")
+    return document
+
+
+def load(folder=ROOT / "infra"):
+    return {name: json.loads((folder / f"{name}.json").read_text(), object_pairs_hook=strict) for name in (*TEMPLATES, "plan")}
+
+
+def walk(node):
+    yield node
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+        yield from walk(child)
+
+
+def get(node, *path):
+    """Read a path that may be missing in a broken definition."""
+    for key in path:
+        try:
+            node = node[key]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return node
+
+
+def items(value):
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def typed(template, kind):
+    return {name: item.get("Properties") or {} for name, item in template["Resources"].items() if item.get("Type") == "AWS::" + kind}
+
+
+def references(node):
+    """List (name, attribute) for each Ref, GetAtt and Sub below a node."""
+    for item in walk(node):
+        if not isinstance(item, dict):
+            continue
+        if "Ref" in item:
+            yield item["Ref"], None
+        if "Fn::GetAtt" in item:
+            yield tuple(item["Fn::GetAtt"])
+        if "Fn::Sub" in item:
+            text, local = item["Fn::Sub"] if isinstance(item["Fn::Sub"], list) else (item["Fn::Sub"], {})
+            for name in re.findall(r"\$\{([^!}]+)\}", text):
+                if name not in local:
+                    yield (*name.split(".", 1),) if "." in name else (name, None)
+
+
+def structure_problems(bundle):
+    exports, parents = {}, {}
+    for name in TEMPLATES:
+        for output in bundle[name].get("Outputs", {}).values():
+            if "Export" in output:
+                if output["Export"]["Name"] in exports:
+                    yield f"{name}: repeated export {output['Export']['Name']}"
+                exports[output["Export"]["Name"]] = name
+    for name in TEMPLATES:
+        template = bundle[name]
+        parameters, resources = template["Parameters"], template["Resources"]
+        for key, item in resources.items():
+            kind = item.get("Type", "").removeprefix("AWS::")
+            if kind not in TYPES:
+                yield f"{name}: resource type {kind} of {key} is not allowed"
+                continue
+            listed = TYPES[kind][0].split()
+            present = (item.get("Properties") or {}).keys()
+            if not {field for field in listed if field[-1] != "?"} <= present <= {field.rstrip("?") for field in listed}:
+                yield f"{name}: missing or unexpected properties in {key}"
+        used = set()
+        for target, attribute in references(template):
+            used.add(target)
+            if attribute:
+                kind = get(resources, target, "Type") or ""
+                if attribute not in TYPES.get(kind.removeprefix("AWS::"), ())[1:]:
+                    yield f"{name}: unknown attribute {target}.{attribute}"
+            elif target not in parameters and target not in resources and not target.startswith("AWS::"):
+                yield f"{name}: unknown reference {target}"
+        # Rules and conditions refer to parameters in the same way as resources.
+        for parameter in parameters.keys() - used - {"MonthlyLimitUsd"}:
+            yield f"{name}: unused parameter {parameter}"
+        conditions = template.get("Conditions", {})
+        for item in walk(template):
+            if isinstance(item, dict):
+                if "Fn::If" in item and item["Fn::If"][0] not in conditions:
+                    yield f"{name}: unknown condition {item['Fn::If'][0]}"
+                if "Fn::ImportValue" in item:
+                    owner = exports.get(item["Fn::ImportValue"])
+                    if owner is None or owner == name:
+                        yield f"{name}: missing export {item['Fn::ImportValue']}"
+                    else:
+                        parents.setdefault(name, set()).add(owner)
+        pending = {key: {target for target, _ in references(item) if target in resources} for key, item in resources.items()}
+        while ready := [key for key, needed in pending.items() if not needed & pending.keys()]:
+            for key in ready:
+                del pending[key]
+        if pending:
+            yield f"{name}: circular references between {', '.join(sorted(pending))}"
+    for phase, item in bundle["plan"]["phases"].items():
+        for position, name in enumerate(item["stacks"]):
+            if not parents.get(name, set()) <= set(item["stacks"][:position]):
+                yield f"plan: {phase} creates {name} before the stacks it needs"
+
+
+def exposure_problems(bundle):
+    network = bundle["network"]
+    apis = [(name, key, item) for name in TEMPLATES for key, item in typed(bundle[name], "ApiGatewayV2::Api").items()]
+    if [(name, key) for name, key, _ in apis] != [("network", "Api")]:
+        yield "network: there must be a single public API"
+    for _, _, api in apis:
+        if api.get("ProtocolType") != "HTTP" or "CorsConfiguration" in api:
+            yield "network: cross-origin access or another protocol on the public API"
+        if (api.get("DisableExecuteApiEndpoint") != {"Fn::If": ["PublicAccessEnabled", False, True]}
+                or get(network, "Parameters", "PublicAccess", "Default") != "disabled"
+                or get(network, "Conditions", "PublicAccessEnabled") != {"Fn::Equals": [{"Ref": "PublicAccess"}, "enabled"]}):
+            yield "network: public access must be disabled until it is requested"
+    routes = typed(network, "ApiGatewayV2::Route").values()
+    if {item.get("RouteKey") for item in routes} != ROUTES or len(routes) != len(ROUTES):
+        yield "network: unexpected public routes"
+    for item in typed(network, "ApiGatewayV2::Integration").values():
+        if item.get("ConnectionType") != "VPC_LINK" or item.get("IntegrationUri") != {"Ref": "Listener"}:
+            yield "network: the public API must reach only the private listener"
+        if item.get("TlsConfig") != {"Fn::If": ["InternalHttps", {"ServerNameToVerify": {"Ref": "InternalServerName"}},
+                                                {"Ref": "AWS::NoValue"}]}:
+            yield "network: the name in the private certificate is not verified"
+    for item in typed(network, "ApiGatewayV2::Stage").values():
+        limits = item.get("DefaultRouteSettings") or {}
+        if not 0 < limits.get("ThrottlingRateLimit", 0) <= 50 or not 0 < limits.get("ThrottlingBurstLimit", 0) <= 100:
+            yield "network: missing or excessive throttling"
+        text = get(item, "AccessLogSettings", "Format") or ""
+        if not text or set(re.findall(r"\$context\.([A-Za-z.]+)", text)) - LOGGED:
+            yield "network: the access log carries personal or unexpected fields"
+    for name in TEMPLATES:
+        for item in typed(bundle[name], "ElasticLoadBalancingV2::LoadBalancer").values():
+            if item.get("Scheme") != "internal":
+                yield f"{name}: only an internal balancer is allowed"
+            if {"Key": "routing.http.preserve_host_header.enabled", "Value": "true"} not in items(item.get("LoadBalancerAttributes")):
+                yield f"{name}: the balancer must keep the published name for web"
+    if (get(network, "Parameters", "InternalTransport", "Default") != "https"
+            or get(network, "Conditions", "InternalHttps") != {"Fn::Equals": [{"Ref": "InternalTransport"}, "https"]}):
+        yield "network: internal HTTPS must be the default"
+    rules = [rule for rule in network.get("Rules", {}).values()
+             if rule.get("RuleCondition") == {"Fn::Equals": [{"Ref": "InternalTransport"}, "https"]}]
+    required = {json.dumps(item["Assert"]) for rule in rules for item in rule["Assertions"]}
+    for parameter in ("InternalCertificateArn", "InternalServerName"):
+        if json.dumps({"Fn::Not": [{"Fn::Equals": [{"Ref": parameter}, ""]}]}) not in required:
+            yield f"network: {parameter} is not required together with the private certificate"
+    for item in typed(network, "ElasticLoadBalancingV2::Listener").values():
+        certificates = {"Fn::If": ["InternalHttps", [{"CertificateArn": {"Ref": "InternalCertificateArn"}}], {"Ref": "AWS::NoValue"}]}
+        if (item.get("Port") != PUBLIC_PORT or item.get("Protocol") != {"Fn::If": ["InternalHttps", "HTTPS", "HTTP"]}
+                or item.get("Certificates") != certificates
+                or not str(get(item, "SslPolicy", "Fn::If", 1)).startswith("ELBSecurityPolicy-TLS13-1-2-")):
+            yield "network: the private listener must present its certificate with a current policy"
+    layers = {"Fn::Sub": "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*"}
+    if [(entry.get("Action"), entry.get("Resource")) for item in typed(network, "EC2::VPCEndpoint").values()
+            for entry in items(get(item, "PolicyDocument", "Statement"))] != [("s3:GetObject", layers)]:
+        yield "network: the storage endpoint must only read image layers"
+    yield from flow_problems(bundle)
+    yield from attachment_problems(bundle)
+
+
+def flow_problems(bundle):
+    expected = {(source, target, json.dumps(port)) for source, target, port in FLOWS}
+    found = {"Ingress": [], "Egress": []}
+    for name in TEMPLATES:
+        template = bundle[name]
+        for key, item in typed(template, "EC2::SecurityGroup").items():
+            egress = [{field: value for field, value in rule.items() if field != "Description"}
+                      for rule in items(item.get("SecurityGroupEgress"))]
+            if egress != LOOPBACK_ONLY:
+                yield f"{name}: {key} keeps the default egress"
+            if "SecurityGroupIngress" in item:
+                yield f"{name}: {key} has an open rule outside the reviewed flows"
+        for direction, peer in (("Ingress", "SourceSecurityGroupId"), ("Egress", "DestinationSecurityGroupId")):
+            for key, item in typed(template, "EC2::SecurityGroup" + direction).items():
+                if item.keys() & {"CidrIp", "CidrIpv6", "SourcePrefixListId"}:
+                    yield f"{name}: {key} is an open rule"
+                if item.get("DestinationPrefixListId") == {"Ref": "StoragePrefixListId"} and item.get("ToPort") == 443:
+                    continue
+                own, other = (str(get(item, field, "Fn::GetAtt", 0)).removesuffix("Group") for field in ("GroupId", peer))
+                ends = (other, own) if direction == "Ingress" else (own, other)
+                if item.get("IpProtocol") != "tcp" or item.get("FromPort") != item.get("ToPort"):
+                    yield f"{name}: {key} opens more than one port"
+                found[direction].append((*ends, json.dumps(item.get("ToPort"))))
+        for key, item in typed(template, "EC2::Subnet").items():
+            if item.get("MapPublicIpOnLaunch") is not False:
+                yield f"{name}: {key} assigns a public address"
+    for direction, flows in found.items():
+        if len(flows) != len(expected) or set(flows) != expected:
+            yield f"network: {direction.lower()} flow differs from the reviewed list: {sorted(set(flows) ^ expected)}"
+
+
+def attachment_problems(bundle):
+    """The reviewed flows only hold if every component carries its own security group."""
+    network = bundle["network"]
+
+    def local(group):
+        return {"Fn::GetAtt": [group + "Group", "GroupId"]}
+
+    def shared(group):
+        return {"Fn::ImportValue": f"urgency-demo-{group}Group"}
+    expected = [("network", "LoadBalancer", "SecurityGroups", [local("Balancer")]), ("network", "Link", "SecurityGroupIds", [local("Link")])]
+    expected += [("network", key, "SecurityGroupIds", [local("Endpoint")]) for key, item in typed(network, "EC2::VPCEndpoint").items()
+                 if item.get("VpcEndpointType") == "Interface"]
+    expected += [(name, key, "VPCSecurityGroups", [shared("Database")]) for name in TEMPLATES
+                 for key in typed(bundle[name], "RDS::DBInstance")]
+    for output, item in network["Outputs"].items():
+        if output.endswith("Group") and item["Value"] != {"Fn::GetAtt": [output, "GroupId"]}:
+            yield f"network: the output {output} names another security group"
+    for name, key, field, value in expected:
+        if get(bundle, name, "Resources", key, "Properties", field) != value:
+            yield f"{name}: {key} does not use its own security group"
+    for name in TEMPLATES:
+        for key, item in typed(bundle[name], "ECS::Service").items():
+            own = "Web" if name == "probe" else key.removesuffix("Service")
+            placement = get(item, "NetworkConfiguration", "AwsvpcConfiguration") or {}
+            if placement.get("SecurityGroups") != [shared("Task"), shared(own)]:
+                yield f"{name}: {key} does not use its own security group"
+            if ("LoadBalancers" in item) != (own == "Web"):
+                yield f"{name}: only web can be a target of the balancer, not {key}"
+
+
+def workload_problems(bundle):
+    for name in TEMPLATES:
+        template = bundle[name]
+        for key, item in typed(template, "ECS::Service").items():
+            if get(item, "NetworkConfiguration", "AwsvpcConfiguration", "AssignPublicIp") != "DISABLED":
+                yield f"{name}: {key} asks for a public address"
+            deployment = item.get("DeploymentConfiguration") or {}
+            if (deployment.get("DeploymentCircuitBreaker") != {"Enable": True, "Rollback": True}
+                    or deployment.get("MinimumHealthyPercent") != 100):
+                yield f"{name}: {key} has no automatic rollback"
+            if item.get("EnableExecuteCommand") is not False:
+                yield f"{name}: {key} allows a remote shell"
+        if name == "services" and (get(template, "Parameters", "DesiredCount", "Default") != 0 or any(
+                item.get("DesiredCount") != {"Ref": "DesiredCount"} for item in typed(template, "ECS::Service").values())):
+            yield "services: the services must be stopped by default"
+        for key, item in typed(template, "ECS::TaskDefinition").items():
+            yield from (f"{name}: {key} {text}" for text in task_problems(template, item))
+        for key, item in typed(template, "Logs::LogGroup").items():
+            if not 0 < (item.get("RetentionInDays") or 0) <= 14:
+                yield f"{name}: {key} has no short log retention"
+        for key, item in typed(template, "IAM::Role").items():
+            if item.get("AssumeRolePolicyDocument") != TRUST:
+                yield f"{name}: {key} can be assumed by something other than the tasks"
+            for statement in (entry for policy in items(item.get("Policies")) for entry in policy["PolicyDocument"]["Statement"]):
+                actions = set(items(statement.get("Action")))
+                if actions - ACTIONS or statement.get("Resource") == "*" and actions != {"ecr:GetAuthorizationToken"}:
+                    yield f"{name}: {key} breaks least privilege"
+        for key, item in typed(template, "SecretsManager::Secret").items():
+            if "SecretString" in item or get(item, "GenerateSecretString", "PasswordLength") is None:
+                yield f"{name}: {key} must be generated by the provider"
+        yield from database_problems(name, template)
+        for key, item in typed(template, "ECR::Repository").items():
+            if get(item, "ImageScanningConfiguration", "ScanOnPush") is not True:
+                yield f"{name}: {key} has no scan on push"
+            if item.get("ImageTagMutability") != "IMMUTABLE":
+                yield f"{name}: {key} must have immutable tags"
+
+
+def task_problems(template, task):
+    if "TaskRoleArn" in task:
+        yield "grants cloud permissions to the process"
+    containers = items(task.get("ContainerDefinitions"))
+    for item in containers:
+        image = get(item, "Image", "Fn::Sub", 0) or ""
+        parameter = re.fullmatch(r"\$\{Repository\}@\$\{([A-Za-z]+ImageDigest)\}", image)
+        if not parameter or get(template, "Parameters", parameter[1], "AllowedPattern") != f"^{DIGEST}$" or \
+                "Default" in template["Parameters"][parameter[1]]:
+            yield "does not select its image by digest"
+        prepare = item.get("Name") == "prepare" and item.get("Essential") is False and \
+            (item.get("EntryPoint"), item.get("Command")) == (["chmod"], ["1777", "/tmp"])
+        if item.get("User") != ("0:0" if prepare else "10001:10001") or item.get("Privileged"):
+            yield "must run unprivileged"
+        if item.get("ReadonlyRootFilesystem") is not True:
+            yield "must have a read-only root"
+        if get(item, "LinuxParameters", "Capabilities") != {"Drop": ["ALL"]}:
+            yield "must drop all capabilities"
+        for variable in items(item.get("Environment")):
+            if re.search("PASSWORD|TOKEN|SECRET|CREDENTIAL", variable["Name"]):
+                yield f"passes the credential {variable['Name']} in clear"
+    wanted = {json.dumps(item["ValueFrom"]).replace(":password::", "") for entry in containers for item in items(entry.get("Secrets"))}
+    owner = get(task, "ExecutionRoleArn", "Fn::GetAtt", 0)
+    granted = {json.dumps(resource) for policy in items(get(template, "Resources", owner, "Properties", "Policies"))
+               for statement in policy["PolicyDocument"]["Statement"] if statement.get("Action") == "secretsmanager:GetSecretValue"
+               for resource in items(statement["Resource"])}
+    if wanted != granted:
+        yield "has a secret access that differs from the secrets it uses"
+
+
+def database_problems(name, template):
+    for key, database in typed(template, "RDS::DBInstance").items():
+        restored = "DBSnapshotIdentifier" in database
+        if database.get("PubliclyAccessible") is not False:
+            yield f"{name}: {key} must be a private database"
+        if (database.get("DBInstanceClass"), database.get("MultiAZ")) != ("db.t4g.micro", False):
+            yield f"{name}: {key} is not the priced instance"
+        if not restored and database.get("StorageEncrypted") is not True:
+            yield f"{name}: {key} must be encrypted"
+        if "MasterUserPassword" in database or not restored and database.get("ManageMasterUserPassword") is not True:
+            yield f"{name}: the password of {key} must be generated by the provider"
+        if not 1 <= (database.get("BackupRetentionPeriod") or 0) <= 35:
+            yield f"{name}: {key} has no backups"
+        if database.get("DBParameterGroupName") not in ({"Ref": "DatabaseParameters"},
+                                                        {"Fn::ImportValue": "urgency-demo-DatabaseParameters"}):
+            yield f"{name}: {key} does not require database TLS"
+        if {template["Resources"][key].get(policy) for policy in ("DeletionPolicy", "UpdateReplacePolicy")} != {"Snapshot"}:
+            yield f"{name}: {key} must leave a final snapshot"
+    for key, item in typed(template, "RDS::DBParameterGroup").items():
+        if get(item, "Parameters", "rds.force_ssl") != "1":
+            yield f"{name}: {key} does not require database TLS"
+
+
+def label_problems(bundle):
+    expected = {"project": "urgency-demo", "retire-by": {"Ref": "RetireBy"}}
+    for name in TEMPLATES:
+        for key, item in bundle[name]["Resources"].items():
+            kind, properties = item.get("Type", "").removeprefix("AWS::"), item.get("Properties") or {}
+            tags = properties.get("ResourceTags" if kind == "Budgets::Budget" else "Tags")
+            if isinstance(tags, list):
+                tags = {tag["Key"]: tag["Value"] for tag in tags}
+            if tags != (None if kind in UNTAGGED else expected):
+                yield f"{name}: {key} must carry exactly the reviewed tags"
+            names = {**properties, **(get(properties, "Budget") or {})}
+            for field in NAMES & names.keys() - ({"Family"} if kind == "RDS::DBParameterGroup" else set()):
+                if isinstance(names[field], str) and not re.fullmatch(r"/?(urgency[-./a-z]*|app|assignments|beds)", names[field]):
+                    yield f"{name}: {key} needs a neutral name"
+
+
+def usage(bundle, phase):
+    """Count in the templates what is billed by the hour or by the month."""
+    found = dict.fromkeys(("fargate-vcpu", "fargate-gb", "load-balancer", "interface-endpoint", "database-instance",
+                           "database-storage-gb", "secret"), 0)
+    for name in bundle["plan"]["phases"][phase]["stacks"]:
+        template = bundle[name]
+        for service in typed(template, "ECS::Service").values():
+            task = get(template, "Resources", get(service, "TaskDefinition", "Ref"), "Properties") or {}
+            found["fargate-vcpu"] += int(task.get("Cpu", 0)) / 1024
+            found["fargate-gb"] += int(task.get("Memory", 0)) / 1024
+        found["load-balancer"] += len(typed(template, "ElasticLoadBalancingV2::LoadBalancer"))
+        found["interface-endpoint"] += sum(len(items(item.get("SubnetIds"))) for item in typed(template, "EC2::VPCEndpoint").values()
+                                           if item.get("VpcEndpointType") == "Interface")
+        found["secret"] += len(typed(template, "SecretsManager::Secret"))
+        for database in typed(template, "RDS::DBInstance").values():
+            found["database-instance"] += 1
+            found["database-storage-gb"] += int(database.get("AllocatedStorage", 0))
+            found["secret"] += database.get("ManageMasterUserPassword") is True
+    return found
+
+
+def estimate_clp(plan, phase):
+    hours = plan["phases"][phase]["hours"]
+    factor = {"hour": hours, "month": hours / 730, "total": 1}
+    usd = sum(rate["usd"] * rate["units"][phase] * factor[rate["basis"]] for rate in plan["rates"])
+    return usd * (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
+
+
+def cost_problems(bundle):
+    plan, foundation = bundle["plan"], bundle["foundation"]
+    rates = {rate["item"]: rate for rate in plan["rates"]}
+    for phase, item in plan["phases"].items():
+        for name, amount in usage(bundle, phase).items():
+            if get(rates, name, "units", phase) != amount:
+                yield f"plan: {phase} usage of {name} is {amount} in the templates"
+        if not 0 < estimate_clp(plan, phase) <= item["limitClp"]:
+            yield f"plan: the estimate of {phase} exceeds its limit"
+    if sum(item["limitClp"] for item in plan["phases"].values()) > plan["limitClp"]:
+        yield "plan: the phases exceed the total limit"
+    limit = foundation["Parameters"]["MonthlyLimitUsd"]
+    if not 0 < limit["Default"] <= limit["MaxValue"] or limit["MaxValue"] * plan["clpPerUsd"]["value"] > plan["limitClp"]:
+        yield "foundation: the budget exceeds the limit in CLP"
+    budgets = list(typed(foundation, "Budgets::Budget").values())
+    if [get(item, "Budget", "BudgetLimit") for item in budgets] != [{"Amount": {"Ref": "MonthlyLimitUsd"}, "Unit": "USD"}]:
+        yield "foundation: there must be one budget with the approved limit"
+    alarms = {(get(entry, "Notification", "NotificationType"), get(entry, "Notification", "Threshold"))
+              for item in budgets for entry in items(item.get("NotificationsWithSubscribers")) if entry.get("Subscribers")}
+    if not {("ACTUAL", 50), ("ACTUAL", 80), ("ACTUAL", 100), ("FORECASTED", 100)} <= alarms:
+        yield "foundation: missing budget alarm"
+
+
+def image_problems(bundle):
+    images = bundle["plan"]["images"]
+    if tuple(images) != IMAGES:
+        yield "plan: unexpected image inventory"
+    repositories = {item.get("RepositoryName") for item in typed(bundle["foundation"], "ECR::Repository").values()}
+    if {item["repository"] for item in images.values()} != repositories:
+        yield "plan: the inventory and the repositories differ"
+    for name, item in images.items():
+        if not item["base"] or not all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"]):
+            yield f"plan: {name} needs a base image with version and digest"
+        if item["digest"] is not None:
+            yield f"plan: {name} declares a published digest. Keep it in the release record"
+        if item["context"]:
+            recipe = (ROOT / item["context"] / "Dockerfile").read_text()
+            if re.findall(r"^FROM (\S+)", recipe, re.M) != item["base"]:
+                yield f"plan: the base image of {name} differs from its Dockerfile"
+            if f"EXPOSE {item['port']}\n" not in recipe:
+                yield f"plan: the port of {name} differs from its Dockerfile"
+            start = re.search(r'^ENTRYPOINT (\["java".*\])$', recipe, re.M)
+            task = get(bundle["services"], "Resources", name.capitalize() + "TaskDefinition", "Properties")
+            command = json.dumps(get(task, "ContainerDefinitions", 1, "Command"))
+            if start and json.dumps("exec " + " ".join(json.loads(start[1])))[1:-1] not in command:
+                yield f"services: {name} does not start with the command of its image"
+
+
+def size_problems(folder=ROOT / "infra"):
+    """A larger document cannot be sent without an intermediate bucket."""
+    return [f"{name}: the template is too large" for name in TEMPLATES if (folder / f"{name}.json").stat().st_size > 51200]
+
+
+def problems(bundle):
+    checks = (structure_problems, exposure_problems, workload_problems, label_problems, cost_problems, image_problems)
+    return [line for check in checks for line in check(bundle)]
+
+
+def phase_problems(bundle, phase, approval):
+    """Each phase needs its own approval, with the prices confirmed for it. One never opens the other."""
+    plan = bundle["plan"]
+    item = plan["phases"][phase]
+    if not approval or approval.get("phase") != phase:
+        return [f"{phase} is not authorized"]
+    prices = approval.get("usd") or {}
+    found = [f"{phase}: unconfirmed price of {rate['item']}" for rate in plan["rates"] if rate["item"] not in prices]
+    found += [f"{phase}: unconfirmed {name}" for name in ("clpPerUsd", "taxPercent") if name not in approval]
+    if found:
+        return found
+    confirmed = {**plan, "rates": [{**rate, "usd": prices[rate["item"]]} for rate in plan["rates"]],
+                 **{name: {"value": approval[name]} for name in ("clpPerUsd", "taxPercent")}}
+    if not 0 < estimate_clp(confirmed, phase) <= approval["limitClp"] <= item["limitClp"]:
+        found.append(f"{phase}: the approved limit does not cover the estimate or exceeds the planned limit")
+    if bundle["foundation"]["Parameters"]["MonthlyLimitUsd"]["MaxValue"] * approval["clpPerUsd"] > plan["limitClp"]:
+        found.append(f"{phase}: the budget exceeds the limit in CLP at the confirmed rate")
+    start, end = (datetime.fromisoformat(approval[name]) for name in ("startsAt", "retireAt"))
+    if (not date.fromisoformat(approval["approvedOn"]) <= start.date() or not start < end
+            or (end - start).total_seconds() > item["hours"] * 3600):
+        found.append(f"{phase}: the retirement must follow the approved start within {item['hours']} hours")
+    return found
+
+
+def release_problems(release):
+    """A release record names what is published, its scans and the revision to go back to."""
+    found, images = [], release.get("images") or {}
+    digests = {name: get(images, name, "digest") or "" for name in IMAGES}
+    if not re.fullmatch("[0-9a-f]{40}", release.get("commit") or ""):
+        found.append("release: the commit must be complete")
+    if set(images) != set(IMAGES):
+        found.append("release: the images must be exactly those of the inventory")
+    if not all(re.fullmatch(DIGEST, digest) for digest in digests.values()) or len(set(digests.values())) != len(IMAGES):
+        found.append("release: each image needs its own digest")
+    for name in images:
+        scan = images[name].get("scan") or {}
+        if scan.get("status") != "COMPLETE":
+            found.append(f"release: the scan of {name} is not complete")
+        if scan.get("critical") != 0:
+            found.append(f"release: {name} has critical findings")
+        if scan.get("high") != 0 and scan.get("highAccepted") is not True:
+            found.append(f"release: {name} has high findings without a recorded decision")
+    previous = release.get("previous")
+    if not previous:
+        return found + ([] if release.get("first") is True else ["release: missing previous revision to go back to"])
+    stable = previous.get("images") or {}
+    if (set(stable) != set(IMAGES) or not all(re.fullmatch(DIGEST, digest) for digest in stable.values())
+            or not re.fullmatch("[0-9a-f]{40}", previous.get("commit") or "") or previous["commit"] == release.get("commit")):
+        found.append("release: the previous revision is incomplete")
+    if not previous.get("snapshot"):
+        found.append("release: missing database snapshot taken before the update")
+    return found
+
+
+IDENTITY = {
+    "email address": r"[\w.+-]+@(?!users\.noreply\.github\.com)[\w-]+\.[a-z]{2,}",
+    "account number": r"arn:aws[\w-]*:[^\s$\"]*:\d{12}:",
+    "access key": r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+    "legal name": r"\b[A-Z]\w+,? (?:SpA|S\.A\.|Ltda|Limitada|Inc|LLC|GmbH|Corp)\b",
+    "host path": r"(?:/home/|/Users/|[A-Z]:\\Users)\w+",
+    "external domain": r"https?://(?!(?:(?:docs\.)?aws\.amazon\.com|127\.0\.0\.1|localhost|[\w.-]+\.urgency\.internal)\b)"
+                       r"[\w-]+(?:\.[\w-]+)+",
+}
+
+# Generated by build tools, with many legitimate addresses. The other patterns still apply to them.
+THIRD_PARTY = {"gradlew", "gradlew.bat", "web/package-lock.json"}
+
+
+def identity_problems(texts, terms=()):
+    """Report where identity appears, never the text itself."""
+    patterns = {**IDENTITY, **{f"private term {number}": re.escape(term) for number, term in enumerate(terms, 1)}}
+    return [f"{name}:{text.count(chr(10), 0, match.start()) + 1}: {kind}" for name, text in texts.items()
+            for kind, pattern in patterns.items() if kind != "external domain" or name not in THIRD_PARTY
+            for match in re.finditer(pattern, text, re.I if kind.startswith("private") else 0)]
+
+
+def published_texts():
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    texts = {name: (ROOT / name).read_text("utf-8", "replace") for name in git("ls-files", "-z").split("\0") if name}
+    for entry in git("log", "-z", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B").split("\0"):
+        texts["commit " + entry[:12]] = entry[41:]
+    return texts
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Offline review of the cloud definition")
+    parser.add_argument("--phase", choices=("ENT-00", "ENT-04"))
+    parser.add_argument("--approval", type=Path, help="approval of that phase, kept outside the repository")
+    parser.add_argument("--release", type=Path)
+    parser.add_argument("--identity", action="store_true")
+    parser.add_argument("--terms", type=Path, help="private list, one term per line, kept outside the repository")
+    options = parser.parse_args()
+    bundle = load()
+    found = problems(bundle) + size_problems()
+    if options.phase:
+        found += phase_problems(bundle, options.phase, json.loads(options.approval.read_text()) if options.approval else None)
+    if options.release:
+        found += release_problems(json.loads(options.release.read_text()))
+    if options.identity:
+        terms = options.terms.read_text().splitlines() if options.terms else []
+        found += identity_problems(published_texts(), [term.strip() for term in terms if term.strip()])
+    for phase, item in bundle["plan"]["phases"].items():
+        print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP")
+    raise SystemExit("\n".join(found) if found else 0)
+
+
+if __name__ == "__main__":
+    main()

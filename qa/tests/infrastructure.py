@@ -88,7 +88,7 @@ class DefinitionTest(InfrastructureCase):
         self.assertEqual(resources["restore"]["RestoredDatabase"]["Properties"]["DBSnapshotIdentifier"], {"Ref": "SnapshotId"})
         # Nothing is approved or published by this repository.
         plan = self.bundle["plan"]
-        self.assertEqual([phase["authorization"] for phase in plan["phases"].values()], [None, None])
+        self.assertFalse([phase for phase in plan["phases"].values() if phase.keys() & {"approvedOn", "authorization"}])
         self.assertEqual({image["digest"] for image in plan["images"].values()}, {None})
 
     def test_scn_015_unsafe_definitions_are_rejected(self):
@@ -112,6 +112,25 @@ class DefinitionTest(InfrastructureCase):
             ("network", resource("AppGroup", "SecurityGroupIngress"), [{"IpProtocol": "-1", "CidrIp": "0.0.0.0/0"}], "open rule"),
             ("network", resource("WebGroup", "SecurityGroupEgress"), REMOVED, "default egress"),
             ("network", resource("SubnetA", "MapPublicIpOnLaunch"), True, "public address"),
+            ("network", resource("LoadBalancer", "SecurityGroups"), REMOVED, "properties"),
+            ("network", resource("LoadBalancer", "SecurityGroups"), [{"Fn::GetAtt": ["WebGroup", "GroupId"]}], "security group"),
+            ("network", resource("LoadBalancer", "LoadBalancerAttributes|1|Value"), "false", "published name"),
+            ("services", resource("Database", "DBInstanceClass"), "db.r8g.large", "priced"),
+            ("restore", resource("RestoredDatabase", "MultiAZ"), True, "priced"),
+            ("network", "Outputs|BedsGroup|Value", {"Fn::GetAtt": ["AppGroup", "GroupId"]}, "security group"),
+            ("network", resource("Link", "SecurityGroupIds"), [{"Fn::GetAtt": ["TaskGroup", "GroupId"]}], "security group"),
+            ("network", resource("SecretsEndpoint", "SecurityGroupIds"), [{"Fn::GetAtt": ["AppGroup", "GroupId"]}], "security group"),
+            ("network", resource("Listener", "SslPolicy"), {"Fn::If": ["InternalHttps", "ELBSecurityPolicy-2016-08", ""]}, "certificate"),
+            ("network", resource("StorageEndpoint", "PolicyDocument|Statement|0|Resource"), "*", "storage endpoint"),
+            ("network", resource("WebTargets", "HealthCheckPth"), "/", "properties"),
+            ("services", resource("BedsService", "NetworkConfiguration|AwsvpcConfiguration|SecurityGroups|1"),
+             {"Fn::ImportValue": "urgency-demo-AppGroup"}, "security group"),
+            ("services", resource("Database", "VPCSecurityGroups"), [{"Fn::ImportValue": "urgency-demo-WebGroup"}], "security group"),
+            ("restore", resource("RestoredDatabase", "VPCSecurityGroups"), [{"Fn::ImportValue": "urgency-demo-WebGroup"}], "security group"),
+            ("services", resource("AppService", "LoadBalancers"), [], "only web"),
+            ("services", resource("AppExecutionRole", "ManagedPolicyArns"), ["AdministratorAccess"], "properties"),
+            ("services", resource("AppExecutionRole", "AssumeRolePolicyDocument|Statement|0|Principal"), {"AWS": "*"}, "assumed"),
+            ("services", resource("Database", "DBParameterGroupName"), "default.postgres18", "database TLS"),
             ("services", resource("AppService", "NetworkConfiguration|AwsvpcConfiguration|AssignPublicIp"), "ENABLED", "public address"),
             ("services", resource("AppService", "DeploymentConfiguration|DeploymentCircuitBreaker|Rollback"), False, "automatic rollback"),
             ("services", resource("AppService", "EnableExecuteCommand"), True, "remote shell"),
@@ -134,7 +153,7 @@ class DefinitionTest(InfrastructureCase):
             ("services", resource("AppExecutionRole", "Policies|0|PolicyDocument|Statement|1|Resource"), "*", "least privilege"),
             ("services", resource("AppTaskDefinition", "TaskRoleArn"), "role", "cloud permissions"),
             ("services", resource("AppService", "Tags"), REMOVED, "tags"),
-            ("services", resource("Cluster", "ClusterName"), "Example Corp", "neutral name"),
+            ("services", resource("Cluster", "ClusterName"), "Example" + " Corp", "neutral name"),
             ("services", resource("AppTaskDefinition", "ExecutionRoleArn"), {"Fn::GetAtt": ["Missing", "Arn"]}, "unknown"),
             ("services", resource("AppService", "Cluster"), {"Fn::ImportValue": "urgency-demo-Missing"}, "export"),
             ("foundation", "Parameters|MonthlyLimitUsd|MaxValue", 500, "budget"),
@@ -173,24 +192,25 @@ class DefinitionTest(InfrastructureCase):
             self.assertTrue(rate["source"])
 
     def test_ent_00_needs_its_own_authorization(self):
-        plan = copy.deepcopy(self.bundle["plan"])
+        plan = self.bundle["plan"]
+
+        def found(phase, approval, **changes):
+            return self.validator.phase_problems(self.bundle, phase, approval and {**approval, **changes})
+        approval = {"phase": "ENT-00", "approvedOn": "2030-01-02", "limitClp": plan["phases"]["ENT-00"]["limitClp"],
+                    "startsAt": "2030-01-02T10:00:00-03:00", "retireAt": "2030-01-02T13:00:00-03:00",
+                    "clpPerUsd": 950, "taxPercent": 19, "usd": {rate["item"]: rate["usd"] for rate in plan["rates"]}}
+        self.assertEqual(found("ENT-00", approval), [])
         for phase in ("ENT-00", "ENT-04"):
-            self.assertTrue(any("not authorized" in line for line in self.validator.phase_problems(plan, phase)))
-        approval = {"approvedOn": "2030-01-01", "limitClp": plan["phases"]["ENT-00"]["limitClp"],
-                    "startsAt": "2030-01-02T10:00:00-03:00", "retireAt": "2030-01-02T13:00:00-03:00"}
-        plan["phases"]["ENT-00"]["authorization"] = approval
-        self.assertTrue(any("unconfirmed" in line for line in self.validator.phase_problems(plan, "ENT-00")))
-        for rate in (*plan["rates"], plan["clpPerUsd"], plan["taxPercent"]):
-            rate["confirmed"] = True
-        self.assertEqual(self.validator.phase_problems(plan, "ENT-00"), [])
-        self.assertTrue(any("not authorized" in line for line in self.validator.phase_problems(plan, "ENT-04")),
-                        "The connectivity trial must not authorize the publication")
-        for field, value, expected in (("limitClp", 1, "limit"), ("limitClp", 10**9, "limit"),
-                                       ("retireAt", "2030-02-02T13:00:00-03:00", "retirement"),
-                                       ("retireAt", "2030-01-02T09:00:00-03:00", "retirement")):
-            with self.subTest(field=field, value=value):
-                plan["phases"]["ENT-00"]["authorization"] = {**approval, field: value}
-                self.assertTrue(any(expected in line for line in self.validator.phase_problems(plan, "ENT-00")))
+            self.assertEqual(found(phase, None), [f"{phase} is not authorized"])
+        # The connectivity trial must not authorize the publication.
+        self.assertEqual(found("ENT-04", approval), ["ENT-04 is not authorized"])
+        for changes, expected in (({"usd": {}}, "unconfirmed price"), ({"limitClp": 1}, "limit"), ({"limitClp": 10**9}, "limit"),
+                                  ({"usd": {**approval["usd"], "load-balancer": 5}}, "limit"), ({"clpPerUsd": 1200}, "budget"),
+                                  ({"approvedOn": "2030-01-03"}, "retirement"),
+                                  ({"retireAt": "2030-02-02T13:00:00-03:00"}, "retirement"),
+                                  ({"retireAt": "2030-01-02T09:00:00-03:00"}, "retirement")):
+            with self.subTest(changes=changes):
+                self.assertTrue(any(expected in line for line in found("ENT-00", approval, **changes)))
 
     def test_scn_015_release_needs_scans_and_a_way_back(self):
         names = (*SERVICES, "provision")
@@ -308,6 +328,8 @@ class RehearsalTest(InfrastructureCase):
                 return self.values[value]
             if name == "Fn::GetAtt":
                 return self.values[".".join(value)]
+            if name == "Fn::Join":
+                return value[0].join(self.resolve(value[1]))
             if name == "Fn::If":
                 return self.resolve(value[2])  # No optional parameter is set in the rehearsal.
             if name == "Fn::Sub":
@@ -377,8 +399,8 @@ class RehearsalTest(InfrastructureCase):
         self.docker("run", "--rm", "--pull=never", "--network=none", "--user", "0:0", "-v", certificates + ":/certs",
                     "--entrypoint", "sh", POSTGRES, "-ec",
                     "cd /certs && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout server.key -out server.crt "
-                    f"-subj /CN={DATABASE_HOST} -addext subjectAltName=DNS:{DATABASE_HOST} 2>/dev/null "
-                    "&& chown postgres server.key server.crt && chmod 0600 server.key")
+                    f"-subj /CN={DATABASE_HOST} -addext subjectAltName=DNS:{DATABASE_HOST}"
+                    " && chown postgres server.key server.crt && chmod 0600 server.key")
         authority = self.docker("run", "--rm", "--pull=never", "--network=none", "-v", certificates + ":/certs:ro",
                                 "--entrypoint", "base64", POSTGRES, "-w0", "/certs/server.crt").strip()
         self.containers.append(name)
