@@ -10,6 +10,7 @@ import java.util.Collections
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -109,6 +110,18 @@ class HttpGatewaysTest {
         assertTrue(System.nanoTime() - late in 2_900_000_000..3_500_000_000, "the wait is three seconds")
         assertTrue(System.nanoTime() - begun < 8_000_000_000)
         assertEquals(2, requests.size, "the connector repeats nothing by itself")
+    }
+
+    @Test
+    fun scn022_theLimitItselfIsStillInTime() {
+        assertTrue(inTime(Duration.ofMillis(2_999), Budget.WAIT))
+        assertTrue(inTime(Duration.ofMillis(3_000), Budget.WAIT))
+        assertFalse(inTime(Duration.ofMillis(3_001), Budget.WAIT))
+    }
+
+    @Test
+    fun anAnswerLargerThanAnyValidOneIsNotRead() {
+        assertEquals(Expired, assign(200, "{\"paciente_id\":\"PAC-103\",\"box\":\"BOX-3\",\"more\":\"${"x".repeat(300_000)}\"}"))
     }
 
     /** The limit covers the body: an answer that starts in time and never ends is not an answer. */

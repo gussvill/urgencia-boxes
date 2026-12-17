@@ -47,6 +47,10 @@ object AssignmentsDatabase {
 
     fun dataSource(): DataSource = DriverManagerDataSource(url, USER, password)
 
+    /** The properties the service needs to use this database. */
+    fun properties(): Map<String, String> =
+        mapOf("spring.datasource.url" to url, "spring.datasource.username" to USER, "spring.datasource.password" to password)
+
     /** An empty schema with the migrations of the service, as the service leaves it when it starts. */
     fun reset() {
         admin().use { connection ->
