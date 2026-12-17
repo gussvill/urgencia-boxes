@@ -32,9 +32,10 @@ val officialInputsCheck = tasks.register("officialInputsCheck") {
 }
 tasks.named("check") { dependsOn(officialInputsCheck) }
 
-// Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test.
+// Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test. The queue and
+// the replay have their own tasks below, so each of their classes runs in exactly one task.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("postgres") }
+    useJUnitPlatform { excludeTags("postgres", "queue", "replay") }
     // OfficialPackageContrastTest reads the two files these variables name and is skipped without them. Both the
     // variables and the files are inputs, so exporting them or changing the files runs the task again instead of
     // reusing a result that never contrasted them. Neither is required, and the files are not part of the repository.
@@ -59,23 +60,30 @@ tasks.register<Test>("postgresTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
-// The scenarios of the queue and of the replay also run on their own, so each one can be asked for by name.
-// Both stay part of test, which is the run that measures coverage.
-mapOf(
-    "queueTest" to ("queue" to "Compute the queue, the limits, the rises and the alerts of a live shift"),
-    "replayTest" to ("replay" to "Replay an imported day without changing the live shift"),
-).forEach { (name, tagged) ->
-    tasks.register<Test>(name) {
-        group = "verification"
-        description = tagged.second
-        testClassesDirs = testSources.get().output.classesDirs
-        classpath = testSources.get().runtimeClasspath
-        useJUnitPlatform {
-            includeTags(tagged.first)
-            excludeTags("postgres")
-        }
-        shouldRunAfter(tasks.named("test"))
+// The scenarios of the queue and of the replay run on their own, so each one can be asked for by name. Their coverage
+// is measured like that of test, because only postgresTest is left out of the instrumentation.
+tasks.register<Test>("queueTest") {
+    group = "verification"
+    description = "Compute the queue, the limits, the rises and the alerts of a live shift"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("queue")
+        excludeTags("postgres")
     }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Replay an imported day without changing the live shift"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("replay")
+        excludeTags("postgres")
+    }
+    shouldRunAfter(tasks.named("test"))
 }
 
 // The tests that need Docker must not become a requirement of check: leave them out of the coverage run.

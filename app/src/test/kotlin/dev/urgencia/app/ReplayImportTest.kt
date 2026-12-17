@@ -24,8 +24,10 @@ import tools.jackson.databind.json.JsonMapper
 @Suppress("UNCHECKED_CAST")
 class ReplayImportTest {
     companion object {
-        private fun line(id: String, patient: String, kind: String, time: String, extra: String = "") =
-            """{"event_id":"$id","paciente_id":"$patient","tipo":"$kind","fecha_hora":"2026-12-16T$time"$extra}"""
+        private fun line(id: String, patient: String, kind: String, time: String, category: Int? = null, box: String? = null): String {
+            val extra = (category?.let { ",\"categoria\":$it" } ?: "") + (box?.let { ",\"box\":\"$it\"" } ?: "")
+            return """{"event_id":"$id","paciente_id":"$patient","tipo":"$kind","fecha_hora":"2026-12-16T$time"$extra}"""
+        }
 
         /**
          * A short day with a duplicate and a rejection before noon, a row dated after noon that closes the cut, and a row
@@ -33,32 +35,32 @@ class ReplayImportTest {
          */
         fun syntheticDay(): ByteArray = listOf(
             line("visit-104", "PAC-104", "llegada", "06:55"),
-            line("triage-104", "PAC-104", "triage", "07:00", ""","categoria":4"""),
+            line("triage-104", "PAC-104", "triage", "07:00", 4),
             line("visit-101", "PAC-101", "llegada", "09:55"),
-            line("triage-101", "PAC-101", "triage", "10:00", ""","categoria":3"""),
+            line("triage-101", "PAC-101", "triage", "10:00", 3),
             line("visit-102", "PAC-102", "llegada", "10:00"),
-            line("triage-102", "PAC-102", "triage", "10:05", ""","categoria":4"""),
+            line("triage-102", "PAC-102", "triage", "10:05", 4),
             line("visit-103", "PAC-103", "llegada", "10:15"),
-            line("triage-103", "PAC-103", "triage", "10:20", ""","categoria":2"""),
-            line("triage-103", "PAC-103", "triage", "10:20", ""","categoria":2"""),
+            line("triage-103", "PAC-103", "triage", "10:20", 2),
+            line("triage-103", "PAC-103", "triage", "10:20", 2),
             line("end-102", "PAC-102", "alta", "11:00"),
             line("visit-105", "PAC-105", "llegada", "11:50"),
-            line("triage-105", "PAC-105", "triage", "11:55", ""","categoria":3"""),
+            line("triage-105", "PAC-105", "triage", "11:55", 3),
             line("visit-106", "PAC-106", "llegada", "12:05"),
-            line("start-103", "PAC-103", "inicio_atencion", "12:10", ""","box":"BOX-1""""),
-            line("start-101", "PAC-101", "inicio_atencion", "11:58", ""","box":"BOX-2""""),
-            line("triage-106", "PAC-106", "triage", "13:00", ""","categoria":4"""),
+            line("start-103", "PAC-103", "inicio_atencion", "12:10", box = "BOX-1"),
+            line("start-101", "PAC-101", "inicio_atencion", "11:58", box = "BOX-2"),
+            line("triage-106", "PAC-106", "triage", "13:00", 4),
         ).joinToString("\n", postfix = "\n").toByteArray()
 
         /** Four C3 of 10:40 and a C4 of 07:00 that rises at 11:00:01, then an arrival at 11:05. */
         fun saturatedDay(): ByteArray = (
             listOf(
                 line("visit-old", "PAC-OLD", "llegada", "06:55"),
-                line("triage-old", "PAC-OLD", "triage", "07:00", ""","categoria":4"""),
+                line("triage-old", "PAC-OLD", "triage", "07:00", 4),
             ) + (1..4).flatMap { n ->
                 listOf(
                     line("visit-b$n", "PAC-B$n", "llegada", "10:35"),
-                    line("triage-b$n", "PAC-B$n", "triage", "10:40", ""","categoria":3"""),
+                    line("triage-b$n", "PAC-B$n", "triage", "10:40", 3),
                 )
             } + line("visit-z", "PAC-Z", "llegada", "11:05")
             ).joinToString("\n", postfix = "\n").toByteArray()
