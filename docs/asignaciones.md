@@ -40,6 +40,7 @@ Cada turno tiene su propio circuito, guardado en la base de Asignaciones con una
 - `outage` y `restore` cambian el simulador del turno a través de Asignaciones. `restore` no cierra el circuito ni reanuda.
 - `reconcile` consulta las dudas por turnos, primero la menos consultada, o hace la sonda si el circuito está abierto. No envía nada ni reanuda a nadie.
 - Repetir una acción con la misma `Idempotency-Key` devuelve su primera respuesta; otro contenido con la misma clave da 409 `idempotency_conflict`. En una reproducción toda acción nueva da 409 `replay_read_only`.
+- Cada acción actúa sobre el turno activo de la sesión, y su clave es de la sesión: la comparte con los eventos, las importaciones y los escenarios, y la repetición responde lo mismo aunque la sesión ya haya empezado otro turno. Una acción que primero pregunta a Asignaciones (`outage`, `restore`, `reconcile`, `simulation`) guarda su respuesta en el turno por el que preguntó, aunque entretanto la sesión haya cambiado de turno.
 
 ## Rutas
 
@@ -101,4 +102,4 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 - Con el perfil oficial, Asignaciones solo puede leer la lista completa de camas: una lista vacía no acredita ausencia y una lista ambigua no confirma a nadie. La lectura por clave solo existe en la extensión privada y tampoco termina una duda sin titular.
 - Una orden que Asignaciones rechazó para siempre sigue en `transport_pending`: el contrato no tiene un estado para ese rechazo, así que la vista del despacho no lo muestra y solo queda en el registro y en la fila guardada.
 - El nombre del box de una alerta `box_conflict` se publica saneado: los caracteres fuera de `A-Z`, `a-z`, `0-9`, `_` y `-` se cambian por `_` y se corta en 128.
-- Las pruebas de sistema con sesiones reales y con el turno de camas abierto por sesión se hacen después de integrar la capa de sesiones; las pruebas de esta tarea usan un `RunScope` de prueba.
+- Las rutas de las órdenes se prueban por HTTP con la capa de sesiones real (`OrdersHttpTest`): cookie, token CSRF, turno activo y clave de la sesión. Asignaciones es ahí un doble, y que camas sirva el turno de una sesión se prueba en camas (`BedsSessionRunTest`); todavía no hay una prueba con los tres servicios levantados a la vez.
