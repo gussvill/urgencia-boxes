@@ -16,7 +16,7 @@ Las imágenes base (Temurin 21, nginx, PostgreSQL 18 y Kafka) se fijan por versi
 
 El arranque deja en marcha:
 
-- `urgency-web:local`: nginx con la interfaz compilada. Es el único servicio que publica un puerto, `127.0.0.1:8080`. Solo reenvía al servicio de Urgencia las rutas y métodos públicos bajo `/api/v1` y deniega Actuator, las rutas internas y Camas.
+- `urgency-web:local`: nginx con la interfaz compilada. Es el único servicio que publica un puerto, `127.0.0.1:8080`. Solo reenvía al servicio de Urgencia las rutas y métodos públicos bajo `/api/v1` y deniega Actuator, las rutas internas y Camas. Solo atiende `http://127.0.0.1:8080` y `http://localhost:8080`; con cualquier otro nombre en `Host` responde 421.
 - `urgency-app:local` (Urgencia, puerto interno 8080), `urgency-assignments:local` (Asignaciones, 8082) y `urgency-beds:local` (Camas, 8081). Cada servicio tiene su imagen, su sonda de salud y sus migraciones Flyway.
 - PostgreSQL 18 con la base `urgency` y el volumen `pgdata`. Cada servicio usa su propio par esquema y rol: `urgency` con `urgency_app`, `assignments` con `assignments_app` y `beds` con `beds_app`. El administrador de la base solo se usa para aprovisionar.
 - Redes internas separadas para la API, el despacho, la simulación, los eventos, cada esquema de datos y el perfil de QA oficial. La base y el broker no se exponen al host.

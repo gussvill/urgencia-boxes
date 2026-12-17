@@ -21,8 +21,9 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 | P1 | Único puerto publicado `127.0.0.1:8080`, solo en `web` | servicio `web` | `PortBindings` de web igual a ese par; vacío en todos los demás servicios | E |
 | P2 | `/healthz`, `/` y `GET /api/v1/health` responden; la salud pública devuelve solo `{"status":"ok"}` | configuración Nginx y `app` | estado 200; página base con HTML; igualdad exacta del cuerpo JSON | E |
 | P3 | Denegar rutas internas, Actuator y Camas desde el proxy | configuración Nginx | `GET /internal/v1/assignments`, `GET /actuator/health`, `GET /estado`, `POST /asignar` y `POST /api/v1/health` dan 403, 404 o 405 | E |
-| P4 | Denegar sondas de Actuator anidadas y métodos no admitidos en la salud pública | configuración Nginx | `GET /actuator/health/readiness` y `DELETE /api/v1/health` dan 403, 404 o 405 | N |
+| P4 | Denegar sondas de Actuator anidadas y métodos no admitidos en la salud pública | configuración Nginx | `GET /actuator/health/readiness` y `DELETE /api/v1/health` dan 403, 404 o 405. Con `app` detenido y confirmado fuera de ejecución, `GET /api/v1/health` da 502 o 504 y `POST` y `DELETE` siguen dando 404: la denegación es del proxy, no del servicio | E |
 | P5 | Ninguna respuesta refleja cabeceras internas | Nginx y servicios | ninguna respuesta HTTP de la suite contiene las cabeceras `X-Run-Id` ni `X-Service-Token` | E |
+| P6 | Atender solo los nombres publicados, `127.0.0.1:8080` y `localhost:8080`, para que un nombre DNS reasignado a la dirección local no alcance la consola ni la API | configuración Nginx | con cuatro valores de `Host` ajenos (dominio con y sin puerto, dominio que empieza por la dirección local y nombre interno `app:8080`), `/`, `/healthz` y `GET /api/v1/health` dan 421; con `localhost:8080` dan 200. El proxy reenvía `Origin` sin validarlo: compararlo con el `Host` admitido corresponde al servicio y no se acredita en OPS-001 | E |
 
 ## Redes: alcance efectivo
 
@@ -55,7 +56,7 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 | S3 | Cada servicio recibe por configtree en `/run/secrets` solo las claves que necesita | `compose.yaml` | conjunto exacto de destinos montados por servicio (ninguno en beds-official) y lectura de cada archivo por el usuario del contenedor | E |
 | S4 | Volumen existente con credenciales faltantes: arranque fallido, sin regenerar y volumen intacto | `./dev up` | retirar `db-app`, `./dev up` falla, el archivo no se recrea y el volumen sigue presente | E |
 | S5 | Ningún valor en registros, entorno de contenedor ni respuestas | salida de `./dev`, configuración de contenedores, HTTP | búsqueda de cada valor en la salida de cada arranque (también el fallido), en la configuración inspeccionada y en cada respuesta | E |
-| S6 | Ningún secreto dentro de una imagen | construcción de imágenes y Dockerfiles | historial y configuración de las cuatro imágenes sin ningún valor generado, ninguna capa que copie `/run/secrets` y, en un contenedor sin red ni montajes, `/run/secrets` ausente o vacío | N |
+| S6 | Ningún secreto dentro de una imagen | construcción de imágenes y Dockerfiles | historial y configuración de las cuatro imágenes sin ningún valor generado, ninguna capa que copie `/run/secrets` y, en un contenedor sin red ni montajes, `/run/secrets` ausente o vacío; si el directorio no se puede listar, el caso falla | E |
 
 ## Roles de base de datos
 
@@ -64,7 +65,7 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 | D1 | Pares esquema/rol `urgency/urgency_app`, `assignments/assignments_app`, `beds/beds_app` con Flyway por esquema | provisión idempotente | consulta con el rol propietario sobre su historial y su centinela | E |
 | D2 | Lectura y escritura en esquemas ajenos rechazadas por separado | privilegios de la base | `SELECT` e `INSERT` cruzados dan SQLSTATE `42501` | E |
 | D3 | `PUBLIC` sin privilegio de creación en `public` ni en los esquemas de servicio | provisión y migraciones `V1` | `CREATE TABLE` en `public` y en cada esquema ajeno con cada rol de servicio da `42501` | N |
-| D4 | El administrador solo se usa en la provisión | provisión y servicios | la suite comprueba que cada rol propietario opera su esquema (D1) y que los servicios montan solo sus claves de destino (S3). Pendiente: no se afirma el origen de cada montaje (que ningún servicio reciba `db-admin`) ni que el historial Flyway lo instale el rol propietario; propuesta para QA: origen del montaje de `spring.datasource.password` igual al archivo `db-*` del servicio e `installed_by` igual a su rol | E (parcial) |
+| D4 | El administrador solo se usa en la provisión | provisión y servicios | la suite comprueba que cada rol propietario opera su esquema (D1), que los servicios montan solo sus claves de destino (S3), que el origen del montaje de `spring.datasource.password` es el archivo `db-*` del propio servicio y que `installed_by` en el historial Flyway es su rol. No se afirma el origen de los montajes de credenciales de servicio (`service.*`) | E (parcial) |
 
 ## Perfiles y permisos de servicio
 
@@ -72,8 +73,19 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 |---|---|---|---|---|
 | K1 | Base sin broker; `kafka` solo con `URGENCY_KAFKA_ENABLED=true` y solo en red `events` | `compose.yaml` y `./dev up` | inventario de cinco servicios y luego seis; variable reflejada en app; redes según R1 | E |
 | K2 | Urgencia sigue disponible sin assignments, beds ni kafka | servicio `app` | con esos servicios detenidos y confirmados fuera de ejecución, la readiness de app y `GET /api/v1/health` por el proxy siguen respondiendo | N |
-| Q1 | `official-qa`: `beds-official` efímero, `BEDS_SCOPE=isolated`, escenario de éxito, solo red `official_qa`, sin puertos, secretos ni base de datos (y por tanto sin Flyway); salud por `GET /estado` | `compose.yaml` | inventario, variables, ausencia de montajes de secretos y de datasource, y `GET /estado` desde la red `official_qa` | E |
-| H1 | En `shared`, `GET /estado` y `POST /asignar` exigen `X-Run-Id` y `X-Service-Token` válidos | servicio `beds` | desde assignments, cinco combinaciones ausentes o erróneas dan 403 en ambas rutas sin revelar datos | E |
+| Q1 | `official-qa`: `beds-official` efímero, `BEDS_SCOPE=isolated`, escenario de éxito, solo red `official_qa`, sin puertos, secretos ni base de datos (y por tanto sin Flyway); salud por `GET /estado` | `compose.yaml` | inventario, variables, ausencia de montajes de secretos y de datasource, y `GET /estado` desde la red `official_qa`. Las pruebas de `beds` añaden que otro almacén, otro escenario o un `BEDS_SCOPE` desconocido dan 403 en ambas rutas | E |
+| H1 | En `shared`, `GET /estado` y `POST /asignar` exigen `X-Run-Id` y `X-Service-Token` válidos | servicio `beds` | desde assignments, cinco combinaciones ausentes o erróneas dan 403 en ambas rutas sin revelar datos. Las pruebas de `beds` añaden que repetir cualquiera de las dos cabeceras da 403 en ambas rutas | E |
+
+## Limitaciones conocidas
+
+- El perfil `kafka` no tiene almacenamiento durable. El broker guarda sus registros en
+  `/tmp/kraft-combined-logs`, dentro del contenedor, sin volumen: temas, mensajes y posiciones de consumo
+  se pierden cuando el contenedor se elimina o se recrea, lo que incluye `./dev down`. En OPS-001 ningún
+  servicio publica ni consume mensajes, por lo que no hay datos en riesgo. Antes de depender del broker,
+  MSG-001 debe decidir entre un volumen propio y la reconstrucción desde la base de datos.
+- Las etiquetas `:local` se mueven solo después de construir las cuatro imágenes. Si una construcción
+  falla, las anteriores quedan intactas. El cambio de las cuatro etiquetas no es atómico: una
+  interrupción entre dos de ellas aún puede mezclar versiones, y se corrige repitiendo `./dev up`.
 
 ## Fuera de alcance
 
