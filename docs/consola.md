@@ -28,19 +28,21 @@ npm run contract
 
 ## Comportamiento
 
-- **Turnos.** Cada lectura recuerda el turno para el que se pidió. Su respuesta se descarta si ese turno ya no es el activo o si trae una revisión anterior a la visible. Si otra página de la sesión cambia el turno, la consola lo avisa y detiene las acciones hasta que la persona decide.
-- **Tipo de turno.** La cabecera distingue la operación en vivo, los ejemplos aislados y la reproducción de un archivo. El contrato no informa qué escenario inició un turno, por lo que cada pestaña recuerda los que abrió. Una pestaña que no abrió el turno lo indica.
-- **Acciones.** Cada acción nueva lleva su propia clave de idempotencia. Si se pierde la respuesta, la consola conserva la clave y el contenido, pide consultar el estado y solo entonces ofrece reenviar la misma acción.
-- **Errores.** Se muestran en español, con el código del servicio y su referencia. Sin conexión quedan visibles los últimos datos con su revisión, y las lecturas se espacian hasta 30 segundos.
-- **Importación.** Antes de enviar se revisan el tamaño, la cantidad de líneas, la codificación UTF-8 y que cada línea sea un objeto JSON. Los campos los valida el servicio. Como su error no trae línea ni campo, la consola compara el archivo con el contrato después del rechazo y señala lo que no cumple.
+- **Turnos.** Cada lectura recuerda el turno para el que se pidió. Su respuesta se descarta si ese turno ya no es el activo o si trae una revisión anterior a la visible. Si otra página de la sesión cambia el turno, la consola lo avisa y detiene las acciones, también los reenvíos, hasta que la persona decide. Iniciar otro turno o importar un archivo pide confirmación.
+- **Tipo de turno.** La cabecera distingue la operación en vivo, los ejemplos aislados y la reproducción de un archivo. El contrato no informa qué escenario inició un turno, por lo que cada pestaña recuerda los que abrió. Una pestaña que no abrió el turno muestra "No informado por el servicio".
+- **Acciones.** Hay una acción a la vez. Mientras una no tiene resultado conocido, la consola no inicia otra ni cambia de turno. Cada acción nueva lleva su propia clave de idempotencia. Si se pierde la respuesta, la consola conserva la clave y el contenido, pide consultar el estado y solo entonces ofrece reenviar la misma acción.
+- **Errores.** Se muestran en español según el código del servicio, junto con ese código y su referencia. Un campo inválido recibe el foco y la región de anuncios dice que la acción no se envió. Sin conexión quedan visibles los últimos datos con su revisión, y las lecturas se espacian hasta 30 segundos.
+- **Importación.** Antes de enviar se revisan el tamaño, la cantidad de líneas, la codificación UTF-8 y que cada línea sea un objeto JSON. Los campos los valida el servicio. Como su error no trae línea ni campo, la consola compara el archivo con el contrato después del rechazo y señala lo que no cumple. La fecha sin zona es el formato del archivo del desafío, y así lo dice. Mientras el servicio procesa el archivo, la cabecera avisa que la cola y las alertas pueden estar incompletas.
 - **Reproducción.** Es de solo lectura. Los cortes de las 12:00 y las 18:37 llegan ya calculados y cambiar entre ellos no pide datos.
-- **Lectura accesible.** Hay una sola región de anuncios: una nueva cabeza de cola, un ascenso, una alerta o el resultado de una acción se anuncian una vez. El paso del tiempo no se anuncia. Todos los estados tienen texto.
+- **Lectura accesible.** Hay una sola región de anuncios: una nueva cabeza de cola, un ascenso, una alerta, una respuesta que tarda más de 2 segundos o el resultado de una acción se anuncian una vez. El paso del tiempo no se anuncia. Todos los estados tienen texto.
 
 ## Pruebas de componente
 
 ```sh
 ./gradlew componentTest
 ```
+
+El informe JUnit queda en `build/suite-reports/componentTest.xml`.
 
 Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se comprueba contra el contrato, y una diferencia hace fallar la prueba. Los datos son ficticios.
 
@@ -51,7 +53,7 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 | SCN-003 | `scn_003_repeated_event.test.tsx` | Evento repetido, identificador usado con otro contenido, respuesta perdida y archivo con un triage repetido |
 | SCN-004 | `scn_004_early_discharge.test.tsx` | Alta antes del triage, rechazada e informada |
 | SCN-007 | `scn_007_saturation.test.tsx` | Alertas de saturación de S1 y S2, sin deducir ninguna |
-| SCN-032 | `scn_032_runs.test.tsx` | Ninguna respuesta de un turno anterior cambia la vista activa |
+| SCN-032 | `scn_032_runs.test.tsx` | Ninguna respuesta de un turno anterior cambia la vista activa, y ninguna acción se reenvía a un turno que no se ve |
 | W1 | `w1_live_shift.test.tsx` | De la cola vacía al alta y a la hospitalización |
 | W2 | `scn_003_repeated_event.test.tsx` | Dos líneas aceptadas, un rechazo, un duplicado y una visita en cola |
 | W3 | `w3_import_errors.test.tsx` | Archivos rechazados, corrección y reintento |
