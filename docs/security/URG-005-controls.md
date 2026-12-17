@@ -22,6 +22,7 @@ compartido de `beds`. Las amenazas son THR-002 (una orden enviada dos veces o un
 | E4 | Una pestaña que no vio la última revisión no despacha; la misma clave devuelve la misma orden | `OrderService.dispatch`, `session_action` | ocho pestañas a la vez: un 202 y siete 409; la misma petición ocho veces: el mismo cuerpo |
 | E5 | El paciente de una orden sale de la visita guardada, nunca del navegador | `OrderService.dispatch`, `OrdersApi` | un cuerpo con `visitId` o campos de más da 422 |
 | E6 | La pausa y el circuito abierto impiden despachar; una orden retenida no envía sin un `resume` posterior a la retención | `OrderService`, `eligibility` | pausa y despacho simultáneos; resume con circuito abierto; reapertura que retira permisos |
+| E7 | Una orden o una devolución que Asignaciones rechaza por la propia petición sale del ciclo de entrega sin cambiar de estado, así que no ocupa para siempre un lugar en la lectura de 256 | `OrderService.tell`, columna `refusal` de `bed_order` | 257 órdenes rechazadas antes de una válida, en memoria (`OrderRelayTest`) y en PostgreSQL (`PostgresOrdersTest`); respuestas que no hablan de la orden se repiten |
 
 ## Dudas y cierre
 
@@ -57,5 +58,5 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 - Las pruebas de sistema con sesiones reales se hacen después de integrar la capa de sesiones de URG-002.
 - Camas confía en que quien tiene la credencial de servicio solo nombre turnos reales: no comprueba que la sesión
   exista y no limita cuántos turnos guarda una instancia.
-- El ciclo de entrega de Urgencia lee 256 órdenes pendientes por vuelta; más de 256 rechazadas para siempre
-  retrasarían a las siguientes.
+- Una orden rechazada para siempre sigue en `transport_pending` sin otro aviso que el registro: el contrato no tiene
+  un estado para ese rechazo.

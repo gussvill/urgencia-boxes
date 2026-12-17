@@ -285,8 +285,10 @@ class OrderService(
     fun tell(runId: String, operationId: String): Boolean {
         val order = store.transaction { orders.order(runId, operationId) } ?: return true
         if (order.status == OrderStatus.TRANSPORT_PENDING) {
-            val answer = assignments.request(runId, order)?.takeIf { it.status == 202 && it.fields["operationId"] == operationId }
-            val result = answer?.let { OrderResult.of(it.fields - "operationId") } ?: return false
+            val answer = assignments.request(runId, order) ?: return false
+            if (answer.status in REFUSALS) return refused(runId, operationId, answer) { it.status == OrderStatus.TRANSPORT_PENDING }
+            val result = answer.takeIf { it.status == 202 && it.fields["operationId"] == operationId }
+                ?.let { OrderResult.of(it.fields - "operationId") } ?: return false
             val refusal = store.transaction {
                 val now = now()
                 apply(store.lock(runId, now), now, operationId, result)
@@ -294,7 +296,9 @@ class OrderService(
             return refusal == null
         }
         if (order.release != Release.WANTED) return true
-        if (assignments.release(runId, order)?.status != 204) return false
+        val released = assignments.release(runId, order) ?: return false
+        if (released.status in REFUSALS) return refused(runId, operationId, released) { it.release == Release.WANTED }
+        if (released.status != 204) return false
         store.transaction {
             val now = now()
             val run = store.lock(runId, now)
@@ -303,6 +307,20 @@ class OrderService(
             ledger(run, numbers).move(current, current.copy(release = Release.DONE), "released", "$operationId-release")
             if (numbers.last != run.sequence) store.save(run.copy(revision = run.revision + 1, confirmedAt = now, sequence = numbers.last))
         }
+        return true
+    }
+
+    /**
+     * Asignaciones refused for good the step the order waits for: the same request would get the same answer. The order
+     * keeps its state and leaves the delivery, so it does not hold a place in it, until something changes it.
+     */
+    private fun refused(runId: String, operationId: String, answer: GatewayAnswer, waiting: (Order) -> Boolean): Boolean {
+        val code = (answer.fields["code"] as? String)?.takeIf { OrderResult.identifier(it) } ?: "refused"
+        store.transaction {
+            store.lock(runId, now())
+            orders.order(runId, operationId)?.takeIf(waiting)?.let { orders.refuse(runId, operationId, code) }
+        }
+        log.warn("order_refused {} {}", answer.status, code)
         return true
     }
 
@@ -377,6 +395,9 @@ class OrderService(
     private companion object {
         /** A key that can never get a box. The contract has it for a bed system that can guarantee it. */
         const val CLOSED = "sealed_absent"
+
+        /** Answers about the request itself, which never changes: repeating it would get the same answer. */
+        val REFUSALS = setOf(400, 409, 413, 415, 422)
     }
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)

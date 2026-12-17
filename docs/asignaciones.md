@@ -63,6 +63,8 @@ Las escrituras públicas comprueban, en este orden, sesión (401 `session_requir
 
 Urgencia guarda la orden y su clave antes de enviarla. Un ciclo propio (`OrderRelay`) envía cada orden que Asignaciones aún no conoce y cada devolución pendiente hasta recibir respuesta, siempre con la misma clave, esperando 1, 2 y luego 5 segundos entre silencios. Asignaciones, a su vez, guarda cada resultado antes de comunicarlo y lo reintenta hasta que Urgencia confirma la recepción. Un resultado repetido o más antiguo no cambia nada; uno con el mismo número y otro contenido da 409.
 
+Cada vuelta del ciclo lee hasta 256 órdenes, las más antiguas primero, y envía ocho a la vez; con las ocho en curso espera la primera respuesta en lugar de la vuelta siguiente. Si Asignaciones rechaza la orden o la devolución por la propia petición (400, 409, 413, 415 o 422), repetirla daría la misma respuesta: la orden conserva su estado, guarda el código del rechazo y sale del ciclo, y el registro anota `order_refused` con el estado HTTP y el código. Vuelve al ciclo solo cuando algo la cambia, por ejemplo un resultado que Asignaciones comunique igualmente. Cualquier otra respuesta (401, 403, 404, 429 o 5xx) o un silencio no dice nada de la orden y se repite.
+
 La dirección de Asignaciones sale de `ASSIGNMENTS_BASE_URL` y su credencial del secreto `service.assignments-token`. Sin dirección no sale nada: las órdenes esperan en `transport_pending` y los controles que necesitan a Asignaciones responden 503 `assignments_unavailable`. Una dirección mal formada impide el arranque.
 
 ## Almacenamiento
@@ -97,6 +99,6 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 
 - La rama positiva del cierre definitivo no se puede ejercitar (ver «Cierre definitivo»).
 - Con el perfil oficial, Asignaciones solo puede leer la lista completa de camas: una lista vacía no acredita ausencia y una lista ambigua no confirma a nadie. La lectura por clave solo existe en la extensión privada y tampoco termina una duda sin titular.
-- El ciclo de entrega lee hasta 256 órdenes pendientes por vuelta, las más antiguas primero. Más de 256 órdenes que Asignaciones rechace de forma permanente retrasarían a las siguientes.
+- Una orden que Asignaciones rechazó para siempre sigue en `transport_pending`: el contrato no tiene un estado para ese rechazo, así que la vista del despacho no lo muestra y solo queda en el registro y en la fila guardada.
 - El nombre del box de una alerta `box_conflict` se publica saneado: los caracteres fuera de `A-Z`, `a-z`, `0-9`, `_` y `-` se cambian por `_` y se corta en 128.
 - Las pruebas de sistema con sesiones reales y con el turno de camas abierto por sesión se hacen después de integrar la capa de sesiones; las pruebas de esta tarea usan un `RunScope` de prueba.

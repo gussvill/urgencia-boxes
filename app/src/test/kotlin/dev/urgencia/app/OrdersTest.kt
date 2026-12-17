@@ -14,6 +14,7 @@ class OrdersTest : OrderScenariosTest() {
 /** Everything about the orders, kept in memory with the limits the database also enforces. */
 class MemoryOrderStore : OrderStore {
     private val runs = LinkedHashMap<String, OrderRecords>()
+    private val refused = HashSet<Pair<String, String>>()
 
     override fun records(runId: String): OrderRecords = runs[runId] ?: OrderRecords()
 
@@ -37,7 +38,12 @@ class MemoryOrderStore : OrderStore {
 
     override fun save(runId: String, order: Order) = change(runId) { records ->
         check(!order.holds || records.orders.none { it.operationId != order.operationId && it.holds && it.box == order.box }) { "two holders" }
+        refused -= runId to order.operationId
         records.copy(orders = records.orders.map { if (it.operationId == order.operationId) order else it })
+    }
+
+    override fun refuse(runId: String, operationId: String, code: String) {
+        refused += runId to operationId
     }
 
     override fun add(runId: String, transition: OrderTransition) = change(runId) { it.copy(transitions = it.transitions + transition) }
@@ -48,5 +54,5 @@ class MemoryOrderStore : OrderStore {
 
     override fun untold(limit: Int): List<Pair<String, String>> = runs.flatMap { (run, records) ->
         records.orders.filter { it.status == OrderStatus.TRANSPORT_PENDING || it.release == Release.WANTED }.map { run to it.operationId }
-    }.take(limit)
+    }.filter { it !in refused }.take(limit)
 }

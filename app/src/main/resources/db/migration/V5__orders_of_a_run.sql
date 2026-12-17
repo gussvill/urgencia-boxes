@@ -29,6 +29,8 @@ CREATE TABLE bed_order (
     alert_closed boolean NOT NULL,
     conflict boolean NOT NULL,
     release text NOT NULL CHECK (release IN ('none', 'wanted', 'done')),
+    -- Asignaciones refused the step the order waits for, for good: the order leaves the delivery until it changes.
+    refusal text CHECK (refusal ~ '^[A-Za-z0-9_-]{1,128}$'),
     -- The states an order can have, so a wrong decision cannot be stored. A closure is not one: nobody can prove it.
     CHECK (
         (status = 'transport_pending' AND resolution = 'processing')
@@ -51,7 +53,7 @@ CREATE UNIQUE INDEX bed_order_visit ON bed_order (run_id, visit_id)
     WHERE status <> 'cancelled' AND resolution <> 'no_capacity';
 -- One live reservation per box.
 CREATE UNIQUE INDEX bed_order_holder ON bed_order (run_id, box) WHERE status = 'reserved' AND release = 'none';
-CREATE INDEX bed_order_untold ON bed_order (order_no) WHERE status = 'transport_pending' OR release = 'wanted';
+CREATE INDEX bed_order_untold ON bed_order (order_no) WHERE refusal IS NULL AND (status = 'transport_pending' OR release = 'wanted');
 
 -- The changes of state of the orders. Their sequence is taken from the counter of the run, like that of the visits.
 CREATE TABLE order_transition (

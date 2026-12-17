@@ -160,7 +160,11 @@ interface OrderStore {
 
     fun add(runId: String, order: Order)
 
+    /** Saves a change of the order. A refusal of the step it waited for no longer applies. */
     fun save(runId: String, order: Order)
+
+    /** Asignaciones refused for good the step the order waits for, with [code]: it leaves the delivery until it changes. */
+    fun refuse(runId: String, operationId: String, code: String)
 
     fun records(runId: String): OrderRecords
 
@@ -170,7 +174,7 @@ interface OrderStore {
 
     fun add(runId: String, conflict: BoxConflict)
 
-    /** The orders of any run that Asignaciones still has to hear about, the oldest first, as run and operation. */
+    /** The orders of any run that Asignaciones still has to hear about and did not refuse, the oldest first, as run and operation. */
     fun untold(limit: Int): List<Pair<String, String>>
 }
 

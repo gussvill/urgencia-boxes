@@ -72,10 +72,13 @@ class JdbcOrderStore(@Lazy private val jdbc: JdbcClient) : OrderStore {
 
     override fun save(runId: String, order: Order) = change(
         """UPDATE bed_order SET status = ?, resolution = ?, attempts = ?, box = ?, error_code = ?, hold = ?, version = ?, granted = ?,
-               checks = ?, alerted_at = ?, alert_closed = ?, conflict = ?, release = ?
+               checks = ?, alerted_at = ?, alert_closed = ?, conflict = ?, release = ?, refusal = NULL
            WHERE run_id = ? AND operation_id = ?""",
         *values(runId, order),
     )
+
+    override fun refuse(runId: String, operationId: String, code: String) =
+        change("UPDATE bed_order SET refusal = ? WHERE run_id = ? AND operation_id = ?", code, runId, operationId)
 
     private fun values(runId: String, order: Order): Array<Any?> = arrayOf(
         order.status.wire, order.resolution.wire, order.attempts, order.box, order.errorCode, order.hold, order.version,
@@ -112,7 +115,7 @@ class JdbcOrderStore(@Lazy private val jdbc: JdbcClient) : OrderStore {
 
     override fun untold(limit: Int): List<Pair<String, String>> =
         sql(
-            "SELECT run_id, operation_id FROM bed_order WHERE status = 'transport_pending' OR release = 'wanted' " +
+            "SELECT run_id, operation_id FROM bed_order WHERE refusal IS NULL AND (status = 'transport_pending' OR release = 'wanted') " +
                 "ORDER BY order_no LIMIT ?",
             limit,
         ).query(RowMapper { row, _ -> row.getString(1) to row.getString(2) }).list()

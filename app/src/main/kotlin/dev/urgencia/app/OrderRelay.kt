@@ -100,7 +100,8 @@ class OrderRelay(
             val silence = silences[operationId]
             if (silence != null && now - silence.due < 0) continue
             if (!busy.add(operationId)) continue
-            if (!slots.tryAcquire()) {
+            // A full width waits for the first answer instead of the next round, so a long read is told at its pace.
+            if (!slots.tryAcquire(poll.toMillis(), TimeUnit.MILLISECONDS)) {
                 busy.remove(operationId)
                 return
             }
