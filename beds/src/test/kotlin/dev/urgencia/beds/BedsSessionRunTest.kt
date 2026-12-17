@@ -11,7 +11,8 @@ import org.springframework.http.HttpHeaders
 /**
  * The turns of real sessions are named by Urgencia when a session opens them, so no deployment can list them. The
  * shared profile serves them too, but only to a caller with the service credential; any other name is refused unless
- * the deployment lists it.
+ * the deployment lists it. An instance serves a limited number of them: the ones it knows keep being served, and a new
+ * one beyond the limit is refused like any turn that is not served.
  */
 class BedsSessionRunTest {
     private val credential = "synthetic-credential"
@@ -22,6 +23,16 @@ class BedsSessionRunTest {
         "shared", "", "", runs, credential,
         BedSimulator(MemoryRunStore(), Pause {}, 7, true, 10, SimulationMode.SUCCESS),
     )
+
+    private fun limited(limit: Int, store: RunStore = MemoryRunStore()) = BedsAvailability(
+        "shared", "", "", "run-a,run-b", credential,
+        BedSimulator(store, Pause {}, 7, true, 10, SimulationMode.SUCCESS),
+        limit,
+    )
+
+    private fun session() = "run-" + UUID.randomUUID()
+
+    private fun served(beds: BedsAvailability, run: String): Int = beds.status(headers(run, credential)).statusCode.value()
 
     private fun headers(run: String?, vararg tokens: String) = HttpHeaders().apply {
         run?.let { add("X-Run-Id", it) }
@@ -87,5 +98,70 @@ class BedsSessionRunTest {
         assertEquals(403, isolated.status(headers(session)).statusCode.value())
         assertEquals(403, isolated.status(headers(session, credential)).statusCode.value())
         assertFalse(isolated.authorizes(headers(null, credential), session))
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aNewSessionTurnBeyondTheLimitIsRefusedAndTheKnownOnesStayServed() {
+        val beds = limited(2)
+        val (first, second, third) = List(3) { session() }
+        assertEquals(200, beds.assign(headers(first, credential), body).statusCode.value())
+        assertEquals(200, served(beds, second), "a reading takes a place too")
+        assertEquals(403, served(beds, third))
+        assertEquals(403, beds.assign(headers(third, credential), body).statusCode.value())
+        assertEquals(403, beds.unsupportedMediaType(headers(third, credential)).statusCode.value())
+        assertFalse(beds.authorizes(headers(null, credential), third))
+        assertEquals(1, (beds.status(headers(first, credential)).body as List<*>).size)
+        assertEquals(200, beds.assign(headers(second, credential), body).statusCode.value())
+        assertTrue(beds.authorizes(headers(null, credential), first))
+        assertEquals(200, served(beds, "run-a"), "a listed turn takes no place")
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun theTurnsStoredBeforeARestartKeepTheirPlace() {
+        val store = MemoryRunStore()
+        val (first, second, third) = List(3) { session() }
+        val before = limited(2, store)
+        for (run in listOf(first, second)) assertEquals(200, before.assign(headers(run, credential), body).statusCode.value())
+        for (limit in listOf(2, 1)) {
+            val after = limited(limit, store)
+            assertEquals(403, served(after, third), "limit $limit")
+            assertEquals(listOf(1, 1), listOf(first, second).map { (after.status(headers(it, credential)).body as List<*>).size }, "limit $limit")
+        }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aCallerWithoutTheCredentialTakesNoPlace() {
+        val beds = limited(1)
+        val (first, second) = List(2) { session() }
+        assertEquals(403, beds.status(headers(first)).statusCode.value())
+        assertEquals(403, beds.status(headers(first, "another-credential")).statusCode.value())
+        assertFalse(beds.authorizes(headers(null, "another-credential"), first))
+        assertFalse(beds.authorizes(headers(second, credential), first), "nor does a request that claims another turn")
+        assertEquals(200, served(beds, second))
+        assertEquals(403, served(beds, first))
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun byDefaultAThousandSessionTurnsAreServed() {
+        val beds = shared()
+        repeat(1000) { assertEquals(200, served(beds, session()), "turn ${it + 1}") }
+        assertEquals(403, served(beds, session()))
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aStoreThatCannotListItsTurnsServesNoNewSessionTurn() {
+        val memory = MemoryRunStore()
+        val beds = limited(10, object : RunStore {
+            override fun load(run: String): String? = memory.load(run)
+
+            override fun save(run: String, state: String) = memory.save(run, state)
+        })
+        assertEquals(403, served(beds, session()))
+        assertEquals(200, beds.assign(headers("run-a", credential), body).statusCode.value())
     }
 }

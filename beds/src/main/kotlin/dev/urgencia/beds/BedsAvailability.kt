@@ -22,6 +22,7 @@ class BedsAvailability @Autowired constructor(
     @Value("\${beds.test-run-id:}") private val testRun: String,
     @Value("\${service.beds-token:}") private val token: String,
     private val simulator: BedSimulator,
+    @Value("\${beds.session-runs:1000}") private val sessionRuns: Int = 1000,
 ) {
     constructor(scope: String, store: String, scenario: String, testRun: String, token: String) : this(
         scope, store, scenario, testRun, token,
