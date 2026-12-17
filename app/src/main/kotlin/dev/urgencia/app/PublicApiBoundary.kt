@@ -51,9 +51,16 @@ class PublicApiBoundary(
     @Value("\${urgency.allowed-origins}") private val origins: Set<String>,
 ) : WebMvcConfigurer {
     override fun addInterceptors(registry: InterceptorRegistry) {
+        // Each route has one body limit. A new route gets the small one unless it is listed here.
+        registry.addInterceptor(RequestGuard(origins, limits.importBody.toBytes())).addPathPatterns(IMPORTS)
         registry.addInterceptor(RequestGuard(origins, limits.body.toBytes())).addPathPatterns("/api/v1/**")
+            .excludePathPatterns(IMPORTS)
         // New routes need a session unless they are listed here.
         registry.addInterceptor(SessionGuard(sessions)).addPathPatterns("/api/v1/**")
             .excludePathPatterns("/api/v1/health", "/api/v1/bootstrap", "/api/v1/sessions")
+    }
+
+    private companion object {
+        const val IMPORTS = "/api/v1/imports"
     }
 }

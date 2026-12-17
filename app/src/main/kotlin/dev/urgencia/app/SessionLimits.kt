@@ -10,9 +10,11 @@ class SessionLimits(
     val writesPerMinute: Int,
     val runsPerSession: Int,
     val body: DataSize,
+    val importBody: DataSize,
 ) {
     init {
         val counts = listOf(openingsPerMinute, writesPerMinute, runsPerSession)
-        require(counts.all { it > 0 } && body.toBytes() > 0) { "Every session limit must be positive" }
+        val sizes = listOf(body, importBody)
+        require(counts.all { it > 0 } && sizes.all { it.toBytes() > 0 }) { "Every session limit must be positive" }
     }
 }
