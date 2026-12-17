@@ -73,6 +73,33 @@ describe('Console over the running product', () => {
     return (await read(context, 'queue')).runId
   }
 
+  const raised = 'C3 (original C4, escalada)'
+  const overdue = ['PAC-104 · 16-12-2026 09:00:01', 'PAC-103 · 16-12-2026 10:30:01', 'PAC-101 · 16-12-2026 11:00:01']
+  /** The isolated example at 11:05, as the criteria of the challenge give it. */
+  const elevenOhFive = {
+    time: '11:05:00',
+    screen: [
+      ['1', 'PAC-103', 'C2', '45 min', '10 min', '+35 min', 'Sin box', 'Siguiente elegible'],
+      ['2', 'PAC-104', raised, '245 min', '120 min', '+125 min', 'Sin box', ''],
+      ['3', 'PAC-101', 'C3', '65 min', '60 min', '+5 min', 'Sin box', ''],
+      ['4', 'PAC-102', 'C4', '60 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+    ],
+    service: [['PAC-103', 2, 2700, 2100], ['PAC-104', 3, 14700, 7500], ['PAC-101', 3, 3900, 300], ['PAC-102', 4, 3600, 0]],
+    alerts: overdue,
+  }
+
+  /** The screen, the queue and the alerts of the service at one cut, all against the values the test writes down. */
+  async function compareCut(context, page, cut) {
+    await goTo(page, 'Reloj y alertas')
+    await eventually(async () => assert.deepEqual(await alerts(page), cut.alerts.map((alert) => `Exceso del objetivo · ${alert}`)))
+    const { items } = await read(context, 'alerts')
+    assert.equal(items.length, cut.alerts.length)
+    const queue = await read(context, 'queue')
+    assert.deepEqual(queue.items.map((item) => [item.patientId, item.category, item.waitSeconds, item.excessSeconds]), cut.service)
+    await goTo(page, 'Cola')
+    await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), cut.screen))
+  }
+
   /** The parts of the projections that an event without effect must leave as they were. */
   async function projections(context) {
     const [queue, history] = [await read(context, 'queue'), await read(context, 'history')]
@@ -93,8 +120,6 @@ describe('Console over the running product', () => {
       { type: 'Triage', patient: 'PAC-103', time: '10:20:00', category: 'C2' },
     ]) await record(page, event)
 
-    const raised = 'C3 (original C4, escalada)'
-    const overdue = ['PAC-104 · 16-12-2026 09:00:01', 'PAC-103 · 16-12-2026 10:30:01', 'PAC-101 · 16-12-2026 11:00:01']
     const cuts = [
       {
         time: '11:00:00',
@@ -118,27 +143,11 @@ describe('Console over the running product', () => {
         service: [['PAC-103', 2, 2401, 1801], ['PAC-104', 3, 14401, 7201], ['PAC-101', 3, 3601, 1], ['PAC-102', 4, 3301, 0]],
         alerts: overdue,
       },
-      {
-        time: '11:05:00',
-        screen: [
-          ['1', 'PAC-103', 'C2', '45 min', '10 min', '+35 min', 'Sin box', 'Siguiente elegible'],
-          ['2', 'PAC-104', raised, '245 min', '120 min', '+125 min', 'Sin box', ''],
-          ['3', 'PAC-101', 'C3', '65 min', '60 min', '+5 min', 'Sin box', ''],
-          ['4', 'PAC-102', 'C4', '60 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
-        ],
-        service: [['PAC-103', 2, 2700, 2100], ['PAC-104', 3, 14700, 7500], ['PAC-101', 3, 3900, 300], ['PAC-102', 4, 3600, 0]],
-        alerts: overdue,
-      },
+      elevenOhFive,
     ]
     for (const cut of cuts) {
       await advanceUntil(page, cut.time)
-      await eventually(async () => assert.deepEqual(await alerts(page), cut.alerts.map((alert) => `Exceso del objetivo · ${alert}`)))
-      const { items } = await read(context, 'alerts')
-      assert.equal(items.length, cut.alerts.length)
-      const queue = await read(context, 'queue')
-      assert.deepEqual(queue.items.map((item) => [item.patientId, item.category, item.waitSeconds, item.excessSeconds]), cut.service)
-      await goTo(page, 'Cola')
-      await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), cut.screen))
+      await compareCut(context, page, cut)
     }
     await button(page, 'PAC-104').click()
     await seen(text(page, 'escalada de C4 a C3: espera 245 min > 2 x 120 min'))
@@ -252,6 +261,47 @@ describe('Console over the running product', () => {
     assert.deepEqual(await saturations(page), [])
     await button(page, 'Avanzar 1 segundo').click()
     await eventually(async () => assert.deepEqual(await saturations(page), ['Saturación · 16-12-2026 11:00:01']))
+  })
+
+  journey('SCN-001 SCN-002 starts the isolated example of 11:05 as the service loads it, and calls its first visit', async (context) => {
+    const page = await openShift(context)
+    await startShift(page, 'Ejemplo aislado de las 11:05')
+    await seen(text(page, 'Ejemplo aislado de las 11:05'))
+    await compareCut(context, page, elevenOhFive)
+    await button(page, 'PAC-104').click()
+    await seen(text(page, 'escalada de C4 a C3: espera 245 min > 2 x 120 min'))
+
+    await button(page, 'PAC-103').click()
+    await button(page, 'Preparar inicio de atención').click()
+    assert.equal(await page.getByLabel('Paciente', { exact: true }).inputValue(), 'PAC-103')
+    await page.getByLabel('Box', { exact: true }).fill('BOX-3')
+    await confirm(page)
+    await seen(text(lastResult(page), 'Aceptado: inicio de atención de PAC-103.'))
+    await goTo(page, 'Cola')
+    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[7]]), [
+      ['PAC-104', 'Siguiente elegible'], ['PAC-101', ''], ['PAC-102', ''],
+    ]))
+    assert.deepEqual((await rows(page, 'En atención')).map((row) => [row[0], row[4]]), [['PAC-103', 'BOX-3']])
+  })
+
+  journey('SCN-007 starts the saturation example with its alert of 10:55, and shows the next one an hour later', async (context) => {
+    const page = await openShift(context)
+    await startShift(page, 'Ejemplo de saturación')
+    await seen(text(page, 'Ejemplo de saturación'))
+    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[2], row[3]]), [
+      ['PAC-201', 'C3', '25 min'], ['PAC-202', 'C3', '20 min'], ['PAC-203', 'C3', '15 min'], ['PAC-204', 'C3', '10 min'], ['PAC-205', 'C3', '0 min'],
+    ]))
+    const first = 'Saturación · 16-12-2026 10:55:00'
+    await goTo(page, 'Reloj y alertas')
+    await eventually(async () => assert.deepEqual(await saturations(page), [first]))
+    await advanceUntil(page, '11:54:59')
+    assert.deepEqual(await saturations(page), [first])
+    await button(page, 'Avanzar 1 segundo').click()
+    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 16-12-2026 11:55:00']))
+    const { items } = await read(context, 'alerts')
+    assert.deepEqual(items.filter((alert) => alert.type === 'saturation').map((alert) => alert.at), [
+      '2026-12-16T10:55:00-03:00', '2026-12-16T11:55:00-03:00',
+    ])
   })
 
   journey('SCN-003 imports a file with its repeated triage, and shows the same replay after a reload', async (context) => {

@@ -40,7 +40,8 @@ export function createProduct() {
     async start() {
       directory = await mkdtemp(join(tmpdir(), 'e2e-'))
       environment = {
-        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('COMPOSE_'))),
+        // As in the startup suite, the settings of the caller for Compose and the simulator do not leak in.
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(COMPOSE|BEDS)_/.test(name))),
         COMPOSE_PROJECT_NAME: project,
         URGENCY_SECRETS_DIR: join(directory, 'keys'),
         BEDS_TEST_RUN_ID: 'ops-startup',
