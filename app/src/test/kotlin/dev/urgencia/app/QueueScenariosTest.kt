@@ -22,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper
  * Every event is synthetic and dated in the day of the run.
  */
 @Tag("queue")
+@OptIn(RequiresOwnedRun::class)
 abstract class QueueScenariosTest {
     /** Everything the queue decided, kept in memory. */
     class MemoryQueueStore : QueueStore, EventProcessorTest.MemoryStore.Restorable {

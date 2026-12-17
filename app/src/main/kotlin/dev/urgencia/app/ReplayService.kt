@@ -13,6 +13,8 @@ import tools.jackson.databind.json.JsonMapper
 
 /** The evidence a run keeps for the session that owns it: null when the run keeps none, which is every run but a replay. */
 fun interface RunEvidence {
+    /** The caller must know that the run is the session's own: nothing here checks whose it is. */
+    @RequiresOwnedRun
     fun of(runId: String): Map<String, Any?>?
 }
 
@@ -80,6 +82,7 @@ class ReplayService(
      * The evidence of an imported run: its totals, its two cuts and the projections of its last revision, which
      * share one runId and one revision. A run that was not imported has none.
      */
+    @RequiresOwnedRun
     override fun of(runId: String): Map<String, Any?>? = store.transaction {
         val profile = queue.profile(runId)
         if (profile == null || profile.mode != RunMode.REPLAY || profile.source != SOURCE) return@transaction null

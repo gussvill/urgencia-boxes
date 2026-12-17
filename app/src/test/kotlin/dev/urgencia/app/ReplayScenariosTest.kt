@@ -24,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper
  */
 @Tag("replay")
 @Suppress("UNCHECKED_CAST")
+@OptIn(RequiresOwnedRun::class)
 abstract class ReplayScenariosTest {
     companion object {
         private fun line(id: String, patient: String, kind: String, time: String, category: Int? = null, box: String? = null): String {

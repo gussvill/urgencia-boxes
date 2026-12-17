@@ -27,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper
  * route of the session layer, which [QueueHttpTest] covers too.
  */
 @Tag("queue")
+@OptIn(RequiresOwnedRun::class)
 class QueueApiTest {
     private val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
     private val session = "b".repeat(64)

@@ -20,6 +20,7 @@ import tools.jackson.databind.json.JsonMapper
  * over each storage: the in-memory one in `test` and PostgreSQL in `postgresTest`. A restart builds a new
  * processor over the data that was already stored. The events are synthetic and the day is the one of the run.
  */
+@OptIn(RequiresOwnedRun::class)
 abstract class EventScenariosTest {
     /** A clock the tests move by hand. */
     class Ticking(var now: Instant) : Clock() {

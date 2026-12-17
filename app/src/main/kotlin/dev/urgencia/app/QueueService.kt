@@ -24,11 +24,13 @@ class QueueService(
     private val json = JsonMapper()
 
     /** The queue of the active run of [session], or null when the session has none. A read stores nothing. */
+    @OptIn(RequiresOwnedRun::class)
     fun queue(session: String): Map<String, Any?>? = store.transaction {
         store.activeRun(session)?.let { queueOfRun(it.runId) }
     }
 
-    /** The queue of the run at its last revision. */
+    /** The queue of the run at its last revision. The caller must know that the run is the session's own. */
+    @RequiresOwnedRun
     fun queueOfRun(runId: String): Map<String, Any?> = store.transaction {
         store.stable(runId, now()) { state ->
             QueueView.queue(state, store.events(runId, state.receipts), queue.records(runId), queue.mode(runId))
@@ -36,11 +38,13 @@ class QueueService(
     }
 
     /** The alerts of the active run of [session], or null when the session has none. A read stores nothing. */
+    @OptIn(RequiresOwnedRun::class)
     fun alerts(session: String): Map<String, Any?>? = store.transaction {
         store.activeRun(session)?.let { alertsOfRun(it.runId) }
     }
 
-    /** The alerts the run emitted up to its last revision, each one once. */
+    /** The alerts the run emitted up to its last revision, each one once. The caller must know that the run is the session's own. */
+    @RequiresOwnedRun
     fun alertsOfRun(runId: String): Map<String, Any?> = store.transaction {
         store.stable(runId, now()) { state -> QueueView.alerts(state, queue.records(runId), queue.mode(runId)) }
     }

@@ -86,6 +86,7 @@ class SessionBoundaryTest(
         /** This context has no storage for events, so no run keeps evidence and every run reports its identity. */
         @Bean
         @Primary
+        @OptIn(RequiresOwnedRun::class)
         fun noEvidence() = RunEvidence { null }
     }
 

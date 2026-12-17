@@ -48,6 +48,7 @@ class SessionApi(private val sessions: Sessions, private val evidence: ObjectPro
      * reports it. Any other run reports its identity alone, without a result.
      */
     @GetMapping("/runs/{runId}/evidence")
+    @OptIn(RequiresOwnedRun::class)
     fun evidence(
         @RequestAttribute(SESSION_ATTRIBUTE) session: StoredSession,
         @PathVariable runId: String,

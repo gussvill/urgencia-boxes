@@ -60,11 +60,16 @@ class EventProcessor(
     }
 
     /** The history of the active run of [session], or null when the session has none. A read never writes. */
+    @OptIn(RequiresOwnedRun::class)
     fun history(session: String): Map<String, Any?>? = store.transaction {
         store.activeRun(session)?.let { historyOfRun(it.runId) }
     }
 
-    /** The coherent view of the run: its last revision with every event received up to it and what the queue decided. */
+    /**
+     * The coherent view of the run: its last revision with every event received up to it and what the queue decided.
+     * The caller must know that the run is the session's own.
+     */
+    @RequiresOwnedRun
     fun historyOfRun(runId: String): Map<String, Any?> = store.transaction {
         store.stable(runId, now()) { state ->
             QueueView.history(state, store.events(runId, state.receipts), queue.records(runId))
