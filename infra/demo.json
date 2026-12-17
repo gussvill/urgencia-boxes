@@ -225,6 +225,7 @@
                 "set -euo pipefail",
                 "mkdir -p /etc/systemd/system /usr/local/sbin /usr/local/lib/docker/cli-plugins /opt/urgency-demo /var/lib/urgency-demo",
                 "chmod 0700 /var/lib/urgency-demo",
+                "touch /var/lib/urgency-demo/started",
                 "cat > /usr/local/sbin/urgency-sync <<'END'",
                 "#!/bin/bash",
                 "# Read what the stack asks for, retire the machine on its date and hand over to the files of that release.",
@@ -234,9 +235,12 @@
                 "flock -w 1800 9",
                 "export AWS_DEFAULT_REGION=us-east-1",
                 "if aws ssm get-parameter --name /urgency-demo/release --query Parameter.Value --output text > wanted.new; then mv wanted.new wanted; fi",
+                "# Without its release the machine does not know its date: after an hour without reading it, it retires.",
+                "if [[ ! -s wanted && -n $(find started -mmin +60) ]]; then echo \"No release in an hour: retiring\"; shutdown -h now; exit 0; fi",
                 "[[ -s wanted ]] || { echo \"There is no release yet\"; exit 0; }",
                 "value() { sed -n \"s/^$1=//p\" wanted; }",
-                "if [[ ! $(date -u +%FT%T) < $(value RETIRE_AT) ]]; then shutdown -h now; exit 0; fi",
+                "# A quarter of an hour before the schedule of the provider, so that each way of retiring leaves its own trace.",
+                "if [[ ! $(date -u -d '+15 minutes' +%FT%T) < $(value RETIRE_AT) ]]; then shutdown -h now; exit 0; fi",
                 "plugin=/usr/local/lib/docker/cli-plugins/docker-compose",
                 "if ! sha256sum --check --status <<< \"$(value COMPOSE_SHA256)  $plugin\"; then",
                 "  curl -fsSL --retry 3 -o $plugin.new \"https://github.com/docker/compose/releases/download/$(value COMPOSE_VERSION)/docker-compose-linux-x86_64\"",
@@ -282,9 +286,11 @@
                 "[Install]",
                 "WantedBy=timers.target",
                 "END",
-                "for _ in 1 2 3 4 5; do dnf install -y docker && break; sleep 20; done",
                 "systemctl daemon-reload",
-                "systemctl enable --now docker urgency-sync.timer urgency-reset.timer"
+                "# The retirement does not wait for Docker: if it cannot be installed, the rounds still retire the machine.",
+                "systemctl enable --now urgency-sync.timer urgency-reset.timer",
+                "for _ in 1 2 3 4 5; do dnf install -y docker && break; sleep 20; done",
+                "systemctl enable --now docker"
               ]
             ]
           }
@@ -428,6 +434,7 @@
             {"ErrorCode": 404, "ErrorCachingMinTTL": 0},
             {"ErrorCode": 405, "ErrorCachingMinTTL": 0},
             {"ErrorCode": 414, "ErrorCachingMinTTL": 0},
+            {"ErrorCode": 416, "ErrorCachingMinTTL": 0},
             {"ErrorCode": 500, "ErrorCachingMinTTL": 0},
             {"ErrorCode": 501, "ErrorCachingMinTTL": 0},
             {"ErrorCode": 502, "ErrorCachingMinTTL": 0},

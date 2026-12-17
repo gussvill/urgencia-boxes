@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REGION, PLATFORM = "us-east-1", "linux/amd64"
 TEMPLATES = ("foundation", "demo")
 IMAGES = ("web", "app", "assignments", "beds", "deploy")
-RATES = {"machine", "public-address", "disk-gb", "image-gb", "outbound-gb", "firewall-month"}
+RATES = {"machine", "public-address", "disk-gb", "image-gb", "outbound-gb", "firewall-month", "threat-logs-gb", "threat-events-million"}
+SCOPE = {"TagKeyValue": ["user:project$urgency-demo"]}  # What a budget of a shared account counts: the label of the demo.
 APPROVAL_DAYS = 7  # Confirmed prices and rates get old.
 DIGEST = "sha256:[0-9a-f]{64}"
 # Each type with its exact properties ("?" marks the optional ones) and the attributes that can be read from it.
@@ -230,7 +231,7 @@ def exposure_problems(bundle):
     if {item.get("OriginRequestPolicyId") for item in (everything, *files)} != {"216adef6-5c7f-47e4-b989-5492eafa07d3"}:
         yield "demo: web needs the published name and the session of each visitor"
     kept = {item.get("ErrorCode") for item in config.get("CustomErrorResponses") or [] if item.get("ErrorCachingMinTTL") == 0}
-    if kept != {400, 403, 404, 405, 414, 500, 501, 502, 503, 504}:
+    if kept != {400, 403, 404, 405, 414, 416, 500, 501, 502, 503, 504}:
         yield "demo: the error of one visitor would be shown to the others"
     leg = {"HTTPPort": 8080, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only"}
     nothing = ref("AWS::NoValue")
@@ -371,6 +372,11 @@ def cost_problems(bundle):
     budgets = list(typed(foundation, "Budgets::Budget").values())
     if [get(item, "Budget", "BudgetLimit") for item in budgets] != [{"Amount": ref("MonthlyLimitUsd"), "Unit": "USD"}]:
         yield "foundation: there must be one budget with the approved limit"
+    scope = foundation["Parameters"].get("BudgetScope") or {}
+    if scope.get("AllowedValues") != ["account", "project"] or "Default" in scope or foundation.get("Conditions") != {"Tagged": equals("BudgetScope", "project")}:
+        yield "foundation: whether the budget counts the whole account or only the demo must be decided, not assumed"
+    if [get(item, "Budget", "CostFilters") for item in budgets] != [when("Tagged", SCOPE, ref("AWS::NoValue"))]:
+        yield "foundation: in a shared account the budget must count only the resources of the demo"
     alarms = {(get(entry, "Notification", "NotificationType"), get(entry, "Notification", "Threshold")) for item in budgets
               for entry in item.get("NotificationsWithSubscribers") or []
               if entry.get("Subscribers") == [{"SubscriptionType": "EMAIL", "Address": ref("AlertAddress")}]}
@@ -472,8 +478,11 @@ def utc(text):
     return moment(text).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def phase_problems(plan, phase, approval, now=None):
-    """Each phase needs its own approval, with the prices confirmed for it. One never opens the other."""
+def phase_problems(plan, phase, approval, now=None, running=False):
+    """Each phase needs its own approval, with the prices confirmed for it. One never opens the other.
+
+    running: the change leaves the machine on. Turned on before its window, it runs from that moment until its
+    retirement, so its hours and its cost count from then and never from the approved start."""
     found = list(approval_problems(plan, phase, approval))
     if found:
         return found
@@ -484,11 +493,19 @@ def phase_problems(plan, phase, approval, now=None):
     hours = (end - start).total_seconds() / 3600
     if not 0 < hours <= item["hours"]:
         return [f"{phase}: the retirement must follow the approved start within {item['hours']} hours"]
+    begin = now if running and now < start else start
+    if begin != start:
+        hours = (end - begin).total_seconds() / 3600
+        if hours > item["hours"]:
+            return [f"{phase}: turned on now, the machine would run {math.ceil(hours)} hours until its retirement, more than the {item['hours']} of the phase"]
     if approval["limitClp"] > item["limitClp"]:
         found.append(f"{phase}: the approved limit exceeds the planned one")
     if amount_clp(confirmed, phase, "worst", hours) > approval["limitClp"]:
         found.append(f"{phase}: the approved limit does not cover the worst case")
-    first, last = (value.astimezone(timezone.utc) for value in (start, end))
+    for rate in plan["rates"]:
+        if rate.get("validUntil") and end.astimezone(timezone.utc).date() > date.fromisoformat(rate["validUntil"]):
+            found.append(f"{phase}: the price of {rate['item']} is only known until {rate['validUntil']}")
+    first, last = (value.astimezone(timezone.utc) for value in (begin, end))
     months = (last.year - first.year) * 12 + last.month - first.month + 1
     if approval["budgetUsd"] * months * approval["clpPerUsd"] > approval["limitClp"]:
         found.append(f"{phase}: the budget starts again each month and {months} of them exceed the approved limit")
@@ -539,11 +556,13 @@ def change_problems(bundle, phase, stack, documents, now=None):
         elif not running:
             return found  # Removing the machine never needs an approval, even after its date.
     approval = documents.get(phase)
-    listed = phase_problems(plan, phase, approval, now)
+    listed = phase_problems(plan, phase, approval, now, running)
     if listed or found:
         return found + listed
     approved = approved_values(phase, approval)[stack]
     found += [f"{stack}: {name} differs from the approved value" for name in approved if values[name] != approved[name]]
+    if running:
+        found += window_problems(phase, approval, documents.get("windows"))
     if stack == "demo":
         release = documents.get("release")
         found += release_problems(release)
@@ -551,6 +570,21 @@ def change_problems(bundle, phase, stack, documents, now=None):
             found += [f"demo: {name.capitalize()}Digest is not the recorded image of {name}" for name in IMAGES
                       if values[name.capitalize() + "Digest"] != release["images"][name]["digest"]]
     return found
+
+
+def window(approval):
+    return {"startsAt": approval["startsAt"], "retireAt": approval["retireAt"]}
+
+
+def window_problems(phase, approval, windows):
+    """Each phase runs in one window. Its limit holds only once, so the total limit needs that record."""
+    if windows is None:
+        return []
+    if not isinstance(windows, dict) or not all(isinstance(item, dict) and item.keys() == {"startsAt", "retireAt"} for item in windows.values()):
+        return ["windows: the record of the windows already used cannot be read"]
+    if windows.get(phase, window(approval)) != window(approval):
+        return [f"{phase}: the machine was already on in another window of this phase. Another window is a new decision of the owner"]
+    return []
 
 
 def release_problems(release):

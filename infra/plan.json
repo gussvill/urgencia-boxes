@@ -32,7 +32,7 @@
       "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/ec2/pricing/on-demand/",
       "units": {"ENT-00": {"usual": 1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 1}},
-      "control": "One instance of a fixed class with standard credits, retired by two independent mechanisms"
+      "control": "One instance of a fixed class with standard credits, retired on its date by a schedule of the provider and by the machine itself. Both read the same date"
     },
     {
       "item": "public-address",
@@ -85,6 +85,24 @@
       "units": {"ENT-00": {"usual": 0, "worst": 1}, "ENT-04": {"usual": 0, "worst": 1}},
       "control": "Included in the free plan. The worst case pays a month in case the list outlives the plan",
       "validUntil": "2027-01-31"
+    },
+    {
+      "item": "threat-logs-gb",
+      "basis": "total",
+      "usd": 1.0,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/guardduty/pricing/",
+      "units": {"ENT-00": {"usual": 0.01, "worst": 0.1}, "ENT-04": {"usual": 0.1, "worst": 1}},
+      "control": "Flow and name logs of one machine that only talks to the content network and to the provider. publish.py services stops if the detection also watches its processes or its disk"
+    },
+    {
+      "item": "threat-events-million",
+      "basis": "total",
+      "usd": 4.0,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/guardduty/pricing/",
+      "units": {"ENT-00": {"usual": 0.001, "worst": 0.01}, "ENT-04": {"usual": 0.01, "worst": 0.1}},
+      "control": "Calls to the provider: the machine reads its release every five minutes"
     }
   ],
   "contentPlan": {
