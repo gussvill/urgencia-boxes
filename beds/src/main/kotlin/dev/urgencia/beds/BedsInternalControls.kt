@@ -1,15 +1,17 @@
 package dev.urgencia.beds
 
+import jakarta.servlet.http.HttpServletRequest
+import java.nio.charset.StandardCharsets
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpHeaders
 import org.springframework.http.InvalidMediaTypeException
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -31,8 +33,8 @@ class BedsInternalControls(
     private class Gate(val run: String?, val fields: Map<String, Any?>?, val denied: ResponseEntity<Any>?)
 
     @PostMapping("/simulation")
-    fun simulate(@RequestHeader headers: HttpHeaders, @RequestBody body: String?): ResponseEntity<Any> =
-        guarded(headers, body) { run, fields ->
+    fun simulate(@RequestHeader headers: HttpHeaders, request: HttpServletRequest): ResponseEntity<Any> =
+        guarded(headers, request) { run, fields ->
             val name = fields["mode"] as? String
             val mode = name?.let { SimulationMode.parse(it) }
             when {
@@ -51,8 +53,8 @@ class BedsInternalControls(
     fun reserve(
         @RequestHeader headers: HttpHeaders,
         @RequestHeader("Idempotency-Key", required = false) idempotencyKey: String?,
-        @RequestBody body: String?,
-    ): ResponseEntity<Any> = guarded(headers, body) { run, fields ->
+        request: HttpServletRequest,
+    ): ResponseEntity<Any> = guarded(headers, request) { run, fields ->
         val visit = fields.identifier("visitId")
         val key = fields.identifier("operationId")
         val patient = fields.identifier("patientId")
@@ -89,10 +91,10 @@ class BedsInternalControls(
     fun release(
         @RequestHeader headers: HttpHeaders,
         @PathVariable("operationId") operationId: String,
-        @RequestBody body: String?,
-    ): ResponseEntity<Any> = guarded(headers, body) { run, fields ->
+        request: HttpServletRequest,
+    ): ResponseEntity<Any> = guarded(headers, request) { run, fields ->
         val visit = fields.identifier("visitId")
-        val box = fields.identifier("box")
+        val box = fields.text("box")
         if (fields.keys != RELEASE_FIELDS || visit == null || box == null || !IDENTIFIER.matches(operationId)) {
             return@guarded invalid()
         }
@@ -107,35 +109,36 @@ class BedsInternalControls(
     /**
      * Runs [action] for a request that carries the service credential, a JSON content type and a well-formed JSON
      * object whose `runId` is a turn served here. The credential is checked first, so that an unauthorized caller
-     * learns nothing from the media type; then the media type, before the body is read; the turn comes before its
+     * learns nothing from the media type, and a content type that cannot even be read is a wrong media type like
+     * any other; then the media type, before the body is read (the body is not read before the credential: it is
+     * taken from the request here and not resolved by the framework ahead of the method); the turn comes before its
      * fields. An outage of the store of the turn is a 503 like any other simulated outage.
      */
     private fun guarded(
         headers: HttpHeaders,
-        body: String?,
+        request: HttpServletRequest,
         action: (String, Map<String, Any?>) -> ResponseEntity<Any>,
     ): ResponseEntity<Any> {
-        val gate = gate(headers, body)
+        val gate = gate(headers, request)
         return gate.denied ?: storeGuard { action(gate.run!!, gate.fields!!) }
     }
 
-    private fun gate(headers: HttpHeaders, body: String?): Gate {
+    private fun gate(headers: HttpHeaders, request: HttpServletRequest): Gate {
         if (!availability.hasCredential(headers)) return Gate(null, null, forbidden())
-        if (!isJson(headers)) {
-            return Gate(null, null, ResponseEntity.status(415).body(JsonBody.error("unsupported_media_type")))
-        }
-        val fields = JsonBody.parseObject(body)
+        val type = jsonType(headers)
+            ?: return Gate(null, null, ResponseEntity.status(415).body(JsonBody.error("unsupported_media_type")))
+        val fields = JsonBody.parseObject(String(request.inputStream.readAllBytes(), type.charset ?: StandardCharsets.UTF_8))
             ?: return Gate(null, null, ResponseEntity.status(400).body(JsonBody.error("malformed_request")))
         val run = fields.identifier("runId") ?: return Gate(null, null, invalid())
         if (!availability.authorizes(headers, run)) return Gate(null, null, forbidden())
         return Gate(run, fields - "runId", null)
     }
 
-    private fun isJson(headers: HttpHeaders): Boolean = try {
-        val type = headers.contentType
-        type != null && type.type == "application" && type.subtype == "json"
+    /** The content type when it is `application/json`; null when it is anything else, unreadable ones included. */
+    private fun jsonType(headers: HttpHeaders): MediaType? = try {
+        headers.contentType?.takeIf { it.type == "application" && it.subtype == "json" }
     } catch (e: InvalidMediaTypeException) {
-        false
+        null
     }
 
     private fun storeGuard(action: () -> ResponseEntity<Any>): ResponseEntity<Any> = try {
