@@ -82,6 +82,11 @@ class SessionBoundaryTest(
         @Bean
         @Primary
         fun memorySessionStore() = MemorySessionStore()
+
+        /** This context has no storage for events, so no run keeps evidence and every run reports its identity. */
+        @Bean
+        @Primary
+        fun noEvidence() = RunEvidence { null }
     }
 
     private data class Session(val cookie: String, val csrf: String, val run: String)
