@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import tempfile
@@ -28,12 +29,44 @@ MOUNTS = {
 FILES = {"db-admin", "db-app", "db-assignments", "db-beds",
          "app-token", "assignments-token", "beds-token"}
 BASE = {"web", "db", "app", "assignments", "beds"}
+IMAGES = ("web", "app", "assignments", "beds")
 RUN = "ops-startup"
 
 
 class StartupTest(unittest.TestCase):
     def test_unprivileged_runner(self):
         self.assertNotEqual(os.geteuid(), 0, "Run startup verification as a regular user")
+
+    def assert_base_images_pinned(self, service):
+        pinned = re.compile(r"[^\s@$]+:[^\s@:/$]*\d[^\s@:/$]*@sha256:[0-9a-f]{64}")
+        dockerfile = Path(service) / "Dockerfile"
+        self.assertTrue(dockerfile.is_file(), f"Missing {dockerfile}")
+        stages, bases = set(), 0
+        for line in dockerfile.read_text().splitlines():
+            words = line.split()
+            if not words or words[0].upper() != "FROM":
+                continue
+            words = [word for word in words[1:] if not word.startswith("--")]
+            self.assertTrue(words, f"FROM without an image in {dockerfile}")
+            if words[0].lower() not in stages:
+                self.assertTrue(pinned.fullmatch(words[0]),
+                                f"Base image without version tag and digest in {dockerfile}")
+                bases += 1
+            if len(words) == 3 and words[1].upper() == "AS":
+                stages.add(words[2].lower())
+        self.assertGreater(bases, 0, f"No external base image in {dockerfile}")
+
+    def test_scn_030_web_base_images_are_pinned(self):
+        self.assert_base_images_pinned("web")
+
+    def test_scn_030_app_base_images_are_pinned(self):
+        self.assert_base_images_pinned("app")
+
+    def test_scn_030_assignments_base_images_are_pinned(self):
+        self.assert_base_images_pinned("assignments")
+
+    def test_scn_030_beds_base_images_are_pinned(self):
+        self.assert_base_images_pinned("beds")
 
     def test_scn_030_repeatable_startup(self):
         self.assertTrue(Path("dev").is_file() and os.access("dev", os.X_OK),
@@ -54,6 +87,8 @@ class StartupTest(unittest.TestCase):
                 self.check_keys()
                 first = self.inventory(BASE)
                 self.connectivity()
+                self.isolation(first)
+                self.image_metadata()
                 self.sentinel = "probe_" + secrets.token_hex(6)
                 versions = self.storage(create=True)
                 self.denied_queries()
@@ -65,14 +100,85 @@ class StartupTest(unittest.TestCase):
                 self.assertEqual(versions, self.storage(create=False))
                 self.connectivity()
                 self.missing_key(first)
+                self.stop_and_resume(first, versions)
                 self.official()
                 self.env["URGENCY_KAFKA_ENABLED"] = "true"
                 self.up()
                 self.check_keys()
                 self.assertEqual(self.volume(first), self.volume(self.inventory(BASE | {"kafka"})))
                 self.assertEqual(versions, self.storage(create=False))
+                self.app_without_dependencies()
             finally:
                 self.down(self.project)
+
+    def probe(self, source, address, connects):
+        result = self.command("docker", "compose", "exec", "-T", source, "curl", "-s", "-o", "/dev/null",
+                              "--connect-timeout", "3", "--max-time", "5", "-w", "%{time_connect}",
+                              "http://" + address, expect_error=not connects)
+        if not connects:
+            # Only resolution, connection or timeout failures count: a broken probe proves nothing.
+            self.assertIn(result.returncode, (6, 7, 28), f"Inconclusive probe {source} -> {address}")
+        established = float(result.stdout) > 0
+        self.assertEqual(established, connects, f"{source} -> {address}")
+
+    def isolation(self, stack):
+        # Positive controls: each source must be able to connect before its failures are trusted.
+        for source, address in (("web", "app:8080"), ("app", "assignments:8082"), ("beds", "assignments:8082")):
+            self.probe(source, address, connects=True)
+        # beds -> assignments is not denied: both belong to `simulation` (needed by assignments -> beds).
+        for source, target, port in (("web", "assignments", 8082), ("web", "beds", 8081), ("web", "db", 5432),
+                                     ("app", "beds", 8081), ("beds", "app", 8080)):
+            self.probe(source, f"{target}:{port}", connects=False)
+            attachments = stack[target]["NetworkSettings"]["Networks"].values()
+            self.assertTrue(attachments, f"No addresses to probe for {target}")
+            for attachment in attachments:
+                self.assertTrue(attachment["IPAddress"], f"Empty address for {target}")
+                self.probe(source, f'{attachment["IPAddress"]}:{port}', connects=False)
+        for network in ("assignments_data", "beds_data"):
+            address = stack["db"]["NetworkSettings"]["Networks"][f"{self.project}_{network}"]["IPAddress"]
+            self.assertTrue(address, f"Empty database address on {network}")
+            self.probe("app", f"{address}:5432", connects=False)
+
+    def image_metadata(self):
+        for service in IMAGES:
+            image = f"urgency-{service}:local"
+            history = self.command("docker", "image", "history", "--no-trunc",
+                                   "--format", "{{.CreatedBy}}", image).stdout
+            self.assertTrue(history.strip(), f"Empty history for {image}")
+            self.assert_redacted(history)
+            self.assert_redacted(self.command("docker", "image", "inspect", image).stdout)
+            self.assertFalse(any("/run/secrets" in line and ("COPY" in line or "ADD" in line)
+                                 for line in history.splitlines()), f"Secret path copied into {image}")
+            self.command("docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+                         "--cap-drop=ALL", "--entrypoint", "sh", image, "-ec",
+                         'test ! -e /run/secrets || test -z "$(ls -A /run/secrets)"')
+
+    def stop_and_resume(self, initial, versions):
+        stopped = self.command("./dev", "down", timeout=120)
+        self.assert_redacted(stopped.stdout + stopped.stderr)
+        self.inventory_empty()
+        self.command("docker", "volume", "inspect", self.volume(initial))
+        self.up()
+        self.check_keys()
+        self.assertEqual(self.volume(initial), self.volume(self.inventory(BASE)))
+        self.assertEqual(versions, self.storage(create=False))
+
+    def inventory_empty(self):
+        ids = self.command("docker", "ps", "-a", "-q", "--filter",
+                           f"label=com.docker.compose.project={self.project}").stdout.split()
+        self.assertEqual(ids, [], "Containers left behind by ./dev down")
+
+    def app_without_dependencies(self):
+        stopped = ("assignments", "beds", "kafka")
+        self.command("docker", "compose", "--profile", "kafka", "stop", *stopped, timeout=90)
+        for service in stopped:
+            running = self.command("docker", "ps", "-q", "--filter",
+                                   f"label=com.docker.compose.project={self.project}", "--filter",
+                                   f"label=com.docker.compose.service={service}").stdout.split()
+            self.assertEqual(running, [], f"{service} is still running")
+        body = self.http("web", "http://app:8080/actuator/health/readiness")
+        self.assertEqual(json.loads(body)["status"], "UP")
+        self.assertEqual(json.loads(self.http(None, "http://127.0.0.1:8080/api/v1/health")), {"status": "ok"})
 
     def command(self, *args, project=None, data="", expect_error=False, timeout=25):
         # Never send raw output, inspect metadata, or credential-bearing stdin to the test log.
@@ -130,8 +236,14 @@ class StartupTest(unittest.TestCase):
             self.assertEqual(config["User"].split(":")[0], "10001", name)
             self.assertTrue(host["ReadonlyRootfs"] and "ALL" in host["CapDrop"], name)
             self.assertFalse(host["CapAdd"] or host["Privileged"], name)
-            mounted = {m["Destination"].removeprefix("/run/secrets/") for m in c["Mounts"]
-                       if m["Destination"].startswith("/run/secrets/")}
+            # Docker reports short-syntax tmpfs in HostConfig.Tmpfs and long-syntax tmpfs as a mount.
+            tmpfs = set(host.get("Tmpfs") or {}) | {m["Destination"] for m in c["Mounts"] if m["Type"] == "tmpfs"}
+            self.assertEqual(tmpfs, {"/tmp"}, name)
+            writable = {m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs" and m["RW"]}
+            self.assertEqual(writable, set(), name)
+            secret_mounts = [m for m in c["Mounts"] if m["Destination"].startswith("/run/secrets/")]
+            self.assertFalse(any(m["RW"] for m in secret_mounts), name)
+            mounted = {m["Destination"].removeprefix("/run/secrets/") for m in secret_mounts}
             self.assertEqual(mounted, MOUNTS.get(name, set()), name)
             if mounted:
                 self.command("docker", "exec", c["Id"], "sh", "-ec",
@@ -182,6 +294,9 @@ class StartupTest(unittest.TestCase):
                             "WHERE version IS NOT NULL ORDER BY installed_rank;")
             self.assertTrue(rows, "Missing versioned migration")
             self.assertEqual(len(rows), len({row.split("|")[0] for row in rows}))
+            # D4: migrations run as the owning role, never as the administrator.
+            self.assertEqual(self.sql(schema, f"SELECT DISTINCT installed_by FROM {history} "
+                                      "WHERE version IS NOT NULL;"), [OWNERS[schema]])
             histories[schema] = rows
             table = f"{schema}.{self.sentinel}"
             if create:
@@ -192,10 +307,12 @@ class StartupTest(unittest.TestCase):
 
     def denied_queries(self):
         for schema in OWNERS:
+            self.sql(schema, f"BEGIN; CREATE TABLE public.{self.sentinel} (id text); ROLLBACK;", denied=True)
             for other in OWNERS.keys() - {schema}:
                 table = f"{other}.{self.sentinel}"
                 self.sql(schema, f"BEGIN; SELECT id FROM {table}; ROLLBACK;", denied=True)
                 self.sql(schema, f"BEGIN; INSERT INTO {table} VALUES ('other'); ROLLBACK;", denied=True)
+                self.sql(schema, f"BEGIN; CREATE TABLE {table}_new (id text); ROLLBACK;", denied=True)
 
     def http(self, source, url, status=200, method="GET", headers=""):
         args = ["curl", "-sS", "--max-time", "9", "-i", "-w", "\n%{http_code}", "-X", method]
@@ -228,7 +345,9 @@ class StartupTest(unittest.TestCase):
         self.assertIn("<html", self.http(None, origin + "/").lower())
         self.assertEqual(json.loads(self.http(None, origin + "/api/v1/health")), {"status": "ok"})
         for path, method in (("/internal/v1/assignments", "GET"), ("/actuator/health", "GET"),
-                             ("/estado", "GET"), ("/asignar", "POST"), ("/api/v1/health", "POST")):
+                             ("/actuator/health/readiness", "GET"),
+                             ("/estado", "GET"), ("/asignar", "POST"),
+                             ("/api/v1/health", "POST"), ("/api/v1/health", "DELETE")):
             self.http(None, origin + path, (403, 404, 405), method)
 
     def shared(self):
