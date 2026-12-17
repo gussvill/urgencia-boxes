@@ -1,6 +1,6 @@
 {
   "recordedOn": "2026-12-17",
-  "note": "Nothing here authorizes spending. Prices are public list prices of the region written down from memory, not consulted on that date. Approvals and confirmed prices stay outside the repository.",
+  "note": "Nothing here authorizes spending. Confirmed prices come from the public page of each source, on the date of consultedOn. Each approval confirms them again and stays outside the repository.",
   "region": "us-east-1",
   "machine": "t3a.medium",
   "limitClp": 45000,
@@ -28,7 +28,8 @@
       "item": "machine",
       "basis": "hour",
       "usd": 0.0376,
-      "confirmed": false,
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/ec2/pricing/on-demand/",
       "units": {"ENT-00": {"usual": 1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 1}},
       "control": "One instance of a fixed class with standard credits, retired by two independent mechanisms"
@@ -37,7 +38,8 @@
       "item": "public-address",
       "basis": "hour",
       "usd": 0.005,
-      "confirmed": false,
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/vpc/pricing/",
       "units": {"ENT-00": {"usual": 1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 1}},
       "control": "It belongs to the machine and goes with it"
@@ -46,7 +48,8 @@
       "item": "disk-gb",
       "basis": "month",
       "usd": 0.08,
-      "confirmed": false,
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/ebs/pricing/",
       "units": {"ENT-00": {"usual": 16, "worst": 16}, "ENT-04": {"usual": 16, "worst": 16}},
       "control": "Deleted with the machine"
@@ -55,7 +58,8 @@
       "item": "image-gb",
       "basis": "total",
       "usd": 0.1,
-      "confirmed": false,
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/ecr/pricing/",
       "units": {"ENT-00": {"usual": 0.5, "worst": 1}, "ENT-04": {"usual": 2, "worst": 4}},
       "control": "A whole month. Only what the owner uploads, one build for each commit"
@@ -64,21 +68,59 @@
       "item": "outbound-gb",
       "basis": "total",
       "usd": 0.09,
-      "confirmed": false,
-      "source": "https://aws.amazon.com/ec2/pricing/on-demand/",
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
+      "source": "https://aws.amazon.com/vpc/pricing/",
       "units": {"ENT-00": {"usual": 0.1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 10}},
-      "control": "The containers cannot open connections to the Internet and the answers leave through the content network"
+      "control": "The containers cannot open connections to the Internet and the answers leave through the content network",
+      "sourceNote": "Page of another service that states the same price"
     },
     {
       "item": "firewall-month",
       "basis": "total",
       "usd": 5,
-      "confirmed": false,
+      "confirmed": true,
+      "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/waf/pricing/",
       "units": {"ENT-00": {"usual": 0, "worst": 1}, "ENT-04": {"usual": 0, "worst": 1}},
-      "control": "Included in the free plan. The worst case pays a month in case the list outlives the plan"
+      "control": "Included in the free plan. The worst case pays a month in case the list outlives the plan",
+      "validUntil": "2027-01-31"
     }
   ],
+  "contentPlan": {
+    "tier": "FREE",
+    "millionRequests": 1,
+    "gb": 100,
+    "confirmed": true,
+    "consultedOn": "2026-12-17",
+    "source": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html"
+  },
+  "withoutContentPlan": {
+    "note": "Extra worst case if the account cannot join the free plan, for the same traffic as its allowance. Nothing limits that traffic, so the public address stays closed in that case.",
+    "rates": [
+      {
+        "item": "visits-million",
+        "usd": 2.2,
+        "confirmed": false,
+        "source": "https://aws.amazon.com/cloudfront/pricing/",
+        "units": {"ENT-00": 0.1, "ENT-04": 1}
+      },
+      {
+        "item": "visits-gb",
+        "usd": 0.11,
+        "confirmed": false,
+        "source": "https://aws.amazon.com/cloudfront/pricing/",
+        "units": {"ENT-00": 10, "ENT-04": 100}
+      },
+      {
+        "item": "firewall-million",
+        "usd": 0.6,
+        "confirmed": false,
+        "source": "https://aws.amazon.com/waf/pricing/",
+        "units": {"ENT-00": 0.1, "ENT-04": 1}
+      }
+    ]
+  },
   "images": {
     "web": {
       "repository": "urgency-web",

@@ -22,7 +22,7 @@
     "OriginLeg": {
       "Type": "String",
       "AllowedValues": ["http", "private"],
-      "Description": "How the content network reaches the machine: its filtered public address or a private origin"
+      "Description": "How the content network reaches the machine. Its free plan only admits http, the filtered public address"
     },
     "OriginPrefixList": {
       "Type": "String",
@@ -32,7 +32,7 @@
     "AvailabilityZone": {
       "Type": "AWS::EC2::AvailabilityZone::Name",
       "AllowedPattern": "^us-east-1[a-f]$",
-      "Description": "Zone that offers the machine. The access list of the content network only exists in this region"
+      "Description": "Zone that offers the machine"
     },
     "MachineImage": {
       "Type": "AWS::EC2::Image::Id",

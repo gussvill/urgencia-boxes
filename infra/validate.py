@@ -332,13 +332,25 @@ def amount_clp(plan, phase, case, hours=None):
     hours = (hours or plan["phases"][phase]["hours"]) + (plan["lateHours"] if case == "worst" else 0)
     factor = {"hour": hours, "month": hours / 730, "total": 1}
     usd = sum(rate["usd"] * rate["units"][phase][case] * factor[rate["basis"]] for rate in plan["rates"])
+    return in_clp(plan, usd)
+
+
+def in_clp(plan, usd):
     return usd * (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
+
+
+def without_plan_clp(plan, phase):
+    """Worst case for an account that cannot join the free plan, with the traffic that the plan would have covered."""
+    return amount_clp(plan, phase, "worst") + in_clp(plan, sum(
+        rate["usd"] * rate["units"][phase] for rate in plan["withoutContentPlan"]["rates"]))
 
 
 def cost_problems(bundle):
     plan, foundation = bundle["plan"], bundle["foundation"]
     if plan["phases"].keys() != {"ENT-00", "ENT-04"} or any(item["stacks"] != list(TEMPLATES) for item in plan["phases"].values()):
         yield "plan: the phases or their stacks differ from the reviewed ones"
+    if plan["contentPlan"]["tier"] != "FREE":
+        yield "plan: only the free plan of the content network bounds the cost of the visits"
     if plan["lateHours"] < 24:
         yield "plan: the worst case must include a day of late retirement"
     for name in sorted(RATES ^ {rate["item"] for rate in plan["rates"]}):
@@ -440,8 +452,10 @@ def approval_problems(plan, phase, approval):
         date.fromisoformat(approval.get("approvedOn"))
     except (TypeError, ValueError):
         yield "approval: approvedOn must be a date"
-    if approval.get("originLeg") not in ("http", "private"):
-        yield "approval: originLeg must record how the content network reaches the machine: http or private"
+    if approval.get("originLeg") == "private" and plan["contentPlan"]["tier"] == "FREE":
+        yield "approval: the free plan of the content network does not admit a private origin. originLeg must be http"
+    elif approval.get("originLeg") not in ("http", "private"):
+        yield "approval: originLeg must record how the content network reaches the machine"
 
 
 def approved_values(phase, approval):
@@ -671,6 +685,8 @@ def main():
         for phase, item in plan["phases"].items():
             print(f"{phase}: {item['hours']} hours, estimate {round(amount_clp(plan, phase, 'usual'))} CLP, "
                   f"worst case {round(amount_clp(plan, phase, 'worst'))} CLP, limit {item['limitClp']} CLP")
+        print(f"Without the free plan the address stays closed: the same traffic would reach "
+              f"{round(sum(without_plan_clp(plan, phase) for phase in plan['phases']))} of {plan['limitClp']} CLP")
     if options.phase:
         documents = {path.stem: read(path, path.stem) for path in sorted(options.folder.glob("*.json"))}
         found += change_problems(bundle, options.phase, options.stack, documents)

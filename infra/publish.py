@@ -1,12 +1,13 @@
 """Orders of docs/aws.md that use more than one document. They contact the provider: run them only with an authorization.
 
+python3 infra/publish.py eligible                        stop if the account cannot join the free flat-rate plan
 python3 infra/publish.py phase PHASE FOLDER              copy what was approved to the parameters
 python3 infra/publish.py set FOLDER STACK Name=Value...  write other parameters
 python3 infra/publish.py push FOLDER                     build, check, upload and record the images of this commit
 python3 infra/publish.py back FOLDER                     choose again the images that were published before
 python3 infra/publish.py change PHASE FOLDER STACK       review, show the changes and apply them after a confirmation
-python3 infra/publish.py plan                            put the public address under the free flat-rate plan
-python3 infra/publish.py leave                           cancel that plan
+python3 infra/publish.py plan                            put the public address under that plan, or keep it there
+python3 infra/publish.py leave                           cancel that plan and show when it ends
 python3 infra/publish.py output STACK NAME               print an output of a stack
 python3 infra/publish.py remove STACK                    delete a stack
 """
@@ -21,7 +22,6 @@ sys.dont_write_bytecode = True  # The tree must stay clean.
 import validate
 
 ROOT = validate.ROOT
-TOKEN = "urgency-demo-free-plan"
 
 
 def run(*command, data=None, env=None, quiet=True):
@@ -139,19 +139,35 @@ def subscription():
     return next((item for item in listed if address in item["resourceArns"]), None)
 
 
+def eligible():
+    """The flat-rate plans refuse an account that uses the free tier of the provider. Without a plan nothing limits the visits."""
+    kind = aws("freetier", "get-account-plan-state").get("accountPlanType")
+    if kind != "PAID":
+        raise SystemExit(f"This account is in the plan {kind} of the provider and cannot join the free plan of the content network. Do not go on")
+    print("The account can ask for the free plan. Only the order plan shows that it is granted")
+
+
 def plan():
-    if subscription() is None:
+    found = subscription()
+    if found is None:
         aws("pricing-plan-manager", "create-subscription", "--plan-family", "CloudFront", "--plan-tier", "FREE", "--resource-arns",
-            output("demo", "DistributionArn"), output("demo", "FirewallArn"), "--client-token", TOKEN)
+            output("demo", "DistributionArn"), output("demo", "FirewallArn"), "--client-token", "urgency-demo-" + os.urandom(8).hex())
+    elif found.get("scheduledChange"):
+        aws("pricing-plan-manager", "cancel-subscription-change", "--arn", found["arn"], "--if-match", found["eTag"])
     found = subscription() or {}
     print(f"Plan {found.get('planTier')}: {found.get('status')}")
 
 
 def leave():
+    """The documents of the provider disagree about when a free plan ends, so this shows what happened."""
     found = subscription()
-    if found:
+    if found and not found.get("scheduledChange"):
         aws("pricing-plan-manager", "cancel-subscription", "--arn", found["arn"], "--if-match", found["eTag"])
-        print("The plan ends with the billing period")
+        found = subscription()
+    if found:
+        print(f"The plan is still {found.get('status')} until {(found.get('scheduledChange') or {}).get('effectiveDate', 'a date that is not known yet')}")
+    else:
+        print("There is no plan")
 
 
 def change(phase, folder, name):
@@ -194,6 +210,8 @@ def main(arguments):
             change(phase, Path(folder), name)
         case ["back", folder]:
             back(Path(folder))
+        case ["eligible"]:
+            eligible()
         case ["plan"]:
             plan()
         case ["leave"]:
