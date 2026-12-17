@@ -1,13 +1,14 @@
 """Offline review of the cloud definition. It never calls a provider and needs no credentials.
 
 python3 infra/validate.py                          check the templates and the plan
-python3 infra/validate.py --phase ENT-00 --approval FILE  also require the approval of that phase
+python3 infra/validate.py --phase ENT-00 --approval FILE --parameters FOLDER
+                                                   also require the approval of that phase and what it approved
 python3 infra/validate.py --release FILE           also require scans and a recorded way back
 python3 infra/validate.py --identity [--terms FILE]  search tracked files and history for private identity
 """
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
@@ -120,6 +121,7 @@ VERIFIED = {"App": SPRING_TLS, "Assignments": SPRING_TLS, "Beds": SPRING_TLS, "P
 RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity", "interface-endpoint", "interface-endpoint-gb",
          "database-instance", "database-storage-gb", "secret", "snapshot-gb-month", "restored-database-hour", "one-off-task-hour",
          "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
+APPROVAL_DAYS = 7  # Confirmed prices and rates get old.
 LOGGED = {"requestId", "routeKey", "status", "responseLatency", "integrationErrorMessage"}
 DIGEST = "sha256:[0-9a-f]{64}"
 HOST = "^([A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?)?$"
@@ -682,56 +684,134 @@ def problems(bundle):
     return found
 
 
-def phase_problems(bundle, phase, approval):
+def positive(value):
+    """A real number above zero. A logical value or a text is not a number, although it may look like one."""
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def moment(value):
+    try:
+        found = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.tzinfo else None
+
+
+def approval_problems(plan, approval):
+    """The form of an approval, before its figures are compared with anything."""
+    prices = approval.get("usd") if isinstance(approval.get("usd"), dict) else {}
+    for name in ("limitClp", "budgetUsd", "clpPerUsd"):
+        if not positive(approval.get(name)):
+            yield f"approval: {name} must be a positive number"
+    if not positive(approval.get("taxPercent")) and (type(approval.get("taxPercent")) is not int or approval["taxPercent"] != 0):
+        yield "approval: taxPercent must be zero or a positive number"
+    for rate in plan["rates"]:
+        price = prices.get(rate["item"])
+        if not positive(price) and not (rate.get("mayBeZero") and type(price) in (int, float) and price == 0):
+            yield f"approval: the confirmed price of {rate['item']} must be a positive number"
+    for name in ("startsAt", "retireAt"):
+        if moment(approval.get(name)) is None:
+            yield f"approval: {name} must be a date and time with its offset"
+    try:
+        date.fromisoformat(approval.get("approvedOn"))
+    except (TypeError, ValueError):
+        yield "approval: approvedOn must be a date"
+    if approval.get("internalName") not in ("owned", "registered", "http"):
+        yield "approval: internalName must record the decision about the private certificate: owned, registered or http"
+    if approval.get("internalName") == "registered" and not positive(approval.get("registrationClp")):
+        yield "approval: registrationClp must record the amount approved to register the name, outside the limit of the phase"
+
+
+def phase_problems(bundle, phase, approval, parameters=None, now=None):
     """Each phase needs its own approval, with the prices confirmed for it. One never opens the other."""
-    plan = bundle["plan"]
+    plan, now = bundle["plan"], now or datetime.now(timezone.utc)
     item = plan["phases"][phase]
-    if not approval or approval.get("phase") != phase:
+    if not isinstance(approval, dict) or approval.get("phase") != phase:
         return [f"{phase} is not authorized"]
-    prices = approval.get("usd") or {}
-    found = [f"{phase}: unconfirmed price of {rate['item']}" for rate in plan["rates"] if rate["item"] not in prices]
-    found += [f"{phase}: unconfirmed {name}" for name in ("clpPerUsd", "taxPercent") if name not in approval]
+    found = list(approval_problems(plan, approval))
     if found:
         return found
-    confirmed = {**plan, "rates": [{**rate, "usd": prices[rate["item"]]} for rate in plan["rates"]],
+    confirmed = {**plan, "rates": [{**rate, "usd": approval["usd"][rate["item"]]} for rate in plan["rates"]],
                  **{name: {"value": approval[name]} for name in ("clpPerUsd", "taxPercent")}}
-    if not 0 < estimate_clp(confirmed, phase) <= approval["limitClp"] <= item["limitClp"]:
-        found.append(f"{phase}: the approved limit does not cover the estimate or exceeds the planned limit")
-    if bundle["foundation"]["Parameters"]["MonthlyLimitUsd"]["MaxValue"] * approval["clpPerUsd"] > plan["limitClp"]:
-        found.append(f"{phase}: the budget exceeds the limit in CLP at the confirmed rate")
-    start, end = (datetime.fromisoformat(approval[name]) for name in ("startsAt", "retireAt"))
-    if (not date.fromisoformat(approval["approvedOn"]) <= start.date() or not start < end
-            or (end - start).total_seconds() > item["hours"] * 3600):
+    if not worst_clp(confirmed, phase) <= approval["limitClp"] <= item["limitClp"]:
+        found.append(f"{phase}: the approved limit does not cover the worst case or exceeds the planned limit")
+    if approval["budgetUsd"] * approval["clpPerUsd"] > approval["limitClp"]:
+        found.append(f"{phase}: the budget exceeds the approved limit at the confirmed rate")
+    approved, start, end = date.fromisoformat(approval["approvedOn"]), moment(approval["startsAt"]), moment(approval["retireAt"])
+    if not approved <= now.astimezone(start.tzinfo).date() or now > end or not approved <= start.date() <= approved + timedelta(days=APPROVAL_DAYS):
+        found.append(f"{phase}: the approval is not valid now: it lasts until the retirement and must start within {APPROVAL_DAYS} days")
+    if not start < end or (end - start).total_seconds() > item["hours"] * 3600:
         found.append(f"{phase}: the retirement must follow the approved start within {item['hours']} hours")
-    return found
+    if parameters is None:
+        return [*found, f"{phase}: the parameters to apply are missing"]
+    return found + [line for stack in item["stacks"] for line in parameter_problems(bundle, stack, approval, parameters.get(stack))]
+
+
+def parameter_problems(bundle, stack, approval, listed):
+    """What is applied must be what was approved. The values are never shown."""
+    if not isinstance(listed, list) or not all(
+            isinstance(item, dict) and item.keys() == {"ParameterKey", "ParameterValue"} and all(isinstance(value, str) for value in item.values())
+            for item in listed):
+        yield f"{stack}: the parameters must be a list of ParameterKey and ParameterValue texts"
+        return
+    declared, values = bundle[stack]["Parameters"], {item["ParameterKey"]: item["ParameterValue"] for item in listed}
+    if len(values) != len(listed):
+        yield f"{stack}: repeated parameter"
+    for name in sorted(values.keys() - declared.keys()):
+        yield f"{stack}: unknown parameter {name}"
+    for name, rules in declared.items():
+        if name not in values:
+            if "Default" not in rules:
+                yield f"{stack}: missing parameter {name}"
+        elif (not re.fullmatch(rules.get("AllowedPattern", ".*"), values[name], re.S)
+                or values[name] not in map(str, rules.get("AllowedValues", [values[name]]))):
+            yield f"{stack}: the value of {name} is not accepted by the template"
+    if values.get("RetireBy") != moment(approval["retireAt"]).date().isoformat():
+        yield f"{stack}: RetireBy differs from the approved retirement"
+    if stack == "foundation" and values.get("MonthlyLimitUsd") != str(approval["budgetUsd"]):
+        yield "foundation: MonthlyLimitUsd differs from the approved budget"
+    if stack == "network" and (values.get("InternalTransport") == "http") != (approval["internalName"] == "http"):
+        yield "network: InternalTransport differs from the approved decision"
 
 
 def release_problems(release):
     """A release record names what is published, its scans and the revision to go back to."""
-    found, images = [], release.get("images") or {}
-    digests = {name: get(images, name, "digest") or "" for name in IMAGES}
-    if not re.fullmatch("[0-9a-f]{40}", release.get("commit") or ""):
+    def table(value):
+        return value if isinstance(value, dict) else {}
+
+    def matches(pattern, value):
+        return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+    release = table(release)
+    found, images = [], table(release.get("images"))
+    digests = [get(images, name, "digest") for name in IMAGES]
+    if not matches("[0-9a-f]{40}", release.get("commit")):
         found.append("release: the commit must be complete")
     if set(images) != set(IMAGES):
         found.append("release: the images must be exactly those of the inventory")
-    if not all(re.fullmatch(DIGEST, digest) for digest in digests.values()) or len(set(digests.values())) != len(IMAGES):
+    if not all(matches(DIGEST, digest) for digest in digests) or len(set(digests)) != len(IMAGES):
         found.append("release: each image needs its own digest")
-    for name in images:
-        scan = images[name].get("scan") or {}
+    for name, image in images.items():
+        image = table(image)
+        scan = table(image.get("scan"))
+        if image.get("platform") != "linux/amd64":
+            found.append(f"release: {name} needs the platform linux/amd64, the one of the tasks")
         if scan.get("status") != "COMPLETE":
             found.append(f"release: the scan of {name} is not complete")
-        if scan.get("critical") != 0:
-            found.append(f"release: {name} has critical findings")
-        if scan.get("high") != 0 and scan.get("highAccepted") is not True:
-            found.append(f"release: {name} has high findings without a recorded decision")
+        for level in ("critical", "high", "medium"):
+            count = scan.get(level)
+            if type(count) is not int or count < 0:
+                found.append(f"release: the scan of {name} has no count of {level} findings")
+            elif count and (level == "critical" or scan.get(level + "Accepted") is not True):
+                found.append(f"release: {name} has {level} findings" + ("" if level == "critical" else " without a recorded decision"))
     previous = release.get("previous")
     if not previous:
         return found + ([] if release.get("first") is True else ["release: missing previous revision to go back to"])
-    stable = previous.get("images") or {}
-    if (set(stable) != set(IMAGES) or not all(re.fullmatch(DIGEST, digest) for digest in stable.values())
-            or not re.fullmatch("[0-9a-f]{40}", previous.get("commit") or "") or previous["commit"] == release.get("commit")):
+    previous = table(previous)
+    stable = table(previous.get("images"))
+    if (set(stable) != set(IMAGES) or not all(matches(DIGEST, digest) for digest in stable.values())
+            or not matches("[0-9a-f]{40}", previous.get("commit")) or previous["commit"] == release.get("commit")):
         found.append("release: the previous revision is incomplete")
-    if not previous.get("snapshot"):
+    if not matches("[A-Za-z][A-Za-z0-9-]+", previous.get("snapshot")):
         found.append("release: missing database snapshot taken before the update")
     return found
 
@@ -796,27 +876,45 @@ def published_texts(root=ROOT):
     return texts
 
 
+def read(path, name):
+    try:
+        return json.loads(path.read_text("utf-8"), object_pairs_hook=strict)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"{name}: the document cannot be read, {type(error).__name__}") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Offline review of the cloud definition")
     parser.add_argument("--phase", choices=("ENT-00", "ENT-04"))
     parser.add_argument("--approval", type=Path, help="approval of that phase, kept outside the repository")
+    parser.add_argument("--parameters", type=Path, help="folder with the parameters to apply, one file per stack")
     parser.add_argument("--release", type=Path)
     parser.add_argument("--identity", action="store_true")
     parser.add_argument("--terms", type=Path, help="private list, one term per line, kept outside the repository")
     options = parser.parse_args()
+    if (options.approval or options.parameters) and not options.phase:
+        parser.error("--approval and --parameters need --phase")
+    if options.terms and not options.identity:
+        parser.error("--terms needs --identity")
     bundle = load()
     found = problems(bundle)
+    if not found:
+        for phase, item in bundle["plan"]["phases"].items():
+            print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, worst case "
+                  f"{round(worst_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP, MonthlyLimitUsd {item['budgetUsd']}")
     if options.phase:
-        found += phase_problems(bundle, options.phase, json.loads(options.approval.read_text()) if options.approval else None)
+        stacks = bundle["plan"]["phases"][options.phase]["stacks"]
+        parameters = options.parameters and {stack: read(options.parameters / f"{stack}.json", f"parameters of {stack}") for stack in stacks}
+        found += phase_problems(bundle, options.phase, options.approval and read(options.approval, "approval"), parameters)
     if options.release:
-        found += release_problems(json.loads(options.release.read_text()))
+        found += release_problems(read(options.release, "release"))
     if options.identity:
-        terms = options.terms.read_text().splitlines() if options.terms else []
-        listed = identity_problems(published_texts(), [term.strip() for term in terms if term.strip()])
-        found += [line for line in listed if line not in REVIEWED_HISTORY]
-    for phase, item in bundle["plan"]["phases"].items():
-        print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, worst case "
-              f"{round(worst_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP, MonthlyLimitUsd {item['budgetUsd']}")
+        try:
+            terms = options.terms.read_text("utf-8").splitlines() if options.terms else []
+            listed = identity_problems(published_texts(), [term.strip() for term in terms if term.strip()])
+            found += [line for line in listed if line not in REVIEWED_HISTORY]
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise SystemExit(f"identity: the search could not be completed, {type(error).__name__}") from None
     raise SystemExit("\n".join(found) if found else 0)
 
 

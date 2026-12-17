@@ -155,6 +155,7 @@
       "confirmed": false,
       "source": "https://aws.amazon.com/route53/pricing/",
       "units": {"ENT-00": 1, "ENT-04": 1},
+      "mayBeZero": true,
       "note": "Public zone that validates the internal certificate. Zero if the name is managed elsewhere"
     },
     {
@@ -164,6 +165,7 @@
       "confirmed": false,
       "source": "https://aws.amazon.com/api-gateway/pricing/",
       "units": {"ENT-00": 1, "ENT-04": 1},
+      "mayBeZero": true,
       "note": "Confirm that HTTP APIs do not bill the link by the hour"
     },
     {
