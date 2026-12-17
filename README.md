@@ -29,7 +29,7 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 ./gradlew e2eTest
 ```
 
-El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`) y URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`). `startupTest`, `securityTest` y `postgresTest` necesitan Docker; `bedsContractTest`, `queueTest` y `replayTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
+El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`) y WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`). `startupTest`, `securityTest`, `postgresTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest` y `componentTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
 
 ## Arranque de desarrollo
 
