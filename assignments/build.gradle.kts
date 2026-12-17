@@ -15,7 +15,7 @@ tasks.withType<Test>().configureEach {
 
 // The two suites of the orders run by name. Outside them, test runs the rest of the module.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("assignment", "recovery") }
+    useJUnitPlatform { excludeTags("assignment", "recovery", "architecture") }
 }
 
 tasks.register<Test>("assignmentTest") {
@@ -47,4 +47,17 @@ extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
             disabledForTestTasks.add("recoveryTest")
         }
     }
+}
+
+tasks.register<Test>("architectureTest") {
+    description = "Check the dependency rules of the Asignaciones service"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("architecture") }
+}
+pitest {
+    // Every mutant is detected; the gate of mutationTest (qa/mutation) keeps it that way.
+    mutationThreshold.set(100)
+    coverageThreshold.set(100)
 }

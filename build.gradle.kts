@@ -1,3 +1,4 @@
+import info.solidsoft.gradle.pitest.PitestPluginExtension
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import org.gradle.api.tasks.options.Option
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
@@ -7,16 +8,22 @@ plugins {
     kotlin("jvm") version "2.4.21" apply false
     id("org.springframework.boot") version "4.2.0" apply false
     id("org.jetbrains.kotlinx.kover") version "0.9.11"
+    id("info.solidsoft.pitest") version "1.19.0" apply false
 }
 
 subprojects {
     apply(plugin = "org.jetbrains.kotlin.jvm")
     apply(plugin = "org.springframework.boot")
     apply(plugin = "org.jetbrains.kotlinx.kover")
+    apply(plugin = "info.solidsoft.pitest")
 
     group = "dev.urgencia"
     version = "0.1.0"
-    extensions.configure<KotlinJvmProjectExtension> { jvmToolchain(21) }
+    extensions.configure<KotlinJvmProjectExtension> {
+        jvmToolchain(21)
+        // Architecture rules shared by the three services; each module checks them in its architectureTest.
+        sourceSets.getByName("test").kotlin.srcDir(rootProject.layout.projectDirectory.dir("qa/architecture/kotlin"))
+    }
     dependencyLocking { lockAllConfigurations() }
     dependencies {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
@@ -30,11 +37,29 @@ subprojects {
         "implementation"("tools.jackson.module:jackson-module-kotlin")
         "testImplementation"("org.springframework.boot:spring-boot-starter-test")
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+        "testImplementation"("com.tngtech.archunit:archunit-junit6:1.5.1")
     }
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
         maxParallelForks = 1
         testLogging { events("failed", "skipped") }
+    }
+    // Mutation testing of the classes of the service with its own unit and HTTP tests. Generated members of data
+    // classes and the null checks the Kotlin compiler inserts are not behaviour of the product; the entry point is
+    // left out as in the coverage report. Thresholds are set by each module.
+    extensions.configure<PitestPluginExtension> {
+        pitestVersion.set("1.31.0")
+        junit5PluginVersion.set("1.2.3")
+        targetClasses.set(setOf("dev.urgencia.${project.name}.*"))
+        targetTests.set(setOf("dev.urgencia.${project.name}.*"))
+        excludedClasses.set(setOf("dev.urgencia.${project.name}.ApplicationKt"))
+        excludedTestClasses.set(setOf("dev.urgencia.${project.name}.*ArchitectureTest"))
+        excludedMethods.set(setOf("equals", "hashCode", "toString", "component*", "copy", "copy\$default"))
+        avoidCallsTo.set(setOf("kotlin.jvm.internal"))
+        threads.set(2)
+        outputFormats.set(setOf("XML"))
+        timestampedReports.set(false)
+        exportLineCoverage.set(false)
     }
 }
 
@@ -246,4 +271,46 @@ tasks.register<Exec>("infrastructureTest") {
     commandLine("python3", "-B", "qa/tests/infrastructure.py")
     // The rehearsal starts containers, which are not reproducible task outputs.
     doNotTrackState("A live rehearsal must run every time")
+}
+
+// QA-001: architecture rules of the three services, run by their own Test tasks (tag architecture).
+tasks.register("architectureTest") {
+    group = "verification"
+    description = "Check the dependency rules of the three services and their negative cases"
+    dependsOn(":app:architectureTest", ":assignments:architectureTest", ":beds:architectureTest")
+}
+
+// QA-001: PIT on the three services, then the gate that accepts only detected or reviewed mutants.
+tasks.register<Exec>("mutationTest") {
+    group = "verification"
+    description = "Run PIT on the three services and gate the undetected mutants against qa/mutation/reviewed.tsv"
+    dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest")
+    inputs.file("qa/mutation/reviewed.tsv")
+    outputs.file("build/suite-reports/mutationTest.xml")
+    commandLine("python3", "-B", "qa/mutation/gate.py")
+}
+
+// QA-001: Postman collections with Newman against the services of this build on a disposable Compose stack.
+tasks.register<Exec>("newmanTest") {
+    group = "verification"
+    description = "Run the Postman collections with Newman against a disposable Compose stack"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    // The stack publishes 127.0.0.1:8080, like the other Compose suites.
+    mustRunAfter("startupTest", "securityTest")
+    environment("URGENCY_PREBUILT", "true")
+    outputs.file("build/suite-reports/newmanTest.xml")
+    outputs.file("build/qa/newman/exchanges.json")
+    commandLine("python3", "-B", "qa/newman/suite.py")
+    doNotTrackState("Live sessions, rows and containers are created on every run")
+}
+
+// QA-001: the OpenAPI documents of contracts/ and the responses that newmanTest observed.
+tasks.register<Exec>("contractTest") {
+    group = "verification"
+    description = "Validate the OpenAPI documents and check the responses observed by newmanTest against them"
+    dependsOn("newmanTest")
+    environment("NODE_PATH", System.getenv("QA_NODE_MODULES") ?: "/opt/qa/node_modules")
+    outputs.file("build/suite-reports/contractTest.xml")
+    commandLine("node", "qa/contracts/verify.cjs")
+    doNotTrackState("It reads the exchanges of the last newmanTest run")
 }

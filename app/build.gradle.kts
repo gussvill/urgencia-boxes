@@ -4,6 +4,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     // A real broker in a container, for integrationTest only.
     testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
+    // The PostgreSQL adapter is tested against a real database (image postgres:18, already in the test image).
+    testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
 }
 // kafka-clients 4.4.0, the newest release, pulls in lz4-java and snappy-java at runtime, and both have known vulnerabilities
 // that no release of the client fixes yet. The consumer never needs them: the broker keeps the messages uncompressed
@@ -12,10 +14,10 @@ configurations.all {
     exclude(group = "at.yawk.lz4", module = "lz4-java")
     exclude(group = "org.xerial.snappy", module = "snappy-java")
 }
+val root = rootProject.layout.projectDirectory
+val ignored = listOf(".git", ".gradle", ".kotlin", "build", "node_modules", "coverage", "dist", "runs")
 tasks.withType<Test>().configureEach {
-    val root = rootProject.layout.projectDirectory
     // Documentation and contract tests also inspect the checkout for copies of the supplied files.
-    val ignored = listOf(".git", ".gradle", ".kotlin", "build", "node_modules", "coverage", "dist", "runs")
     val checkout = root.asFileTree.matching {
         exclude(ignored.map { "**/$it/**" })
     }
@@ -58,7 +60,7 @@ tasks.named("check") { dependsOn(officialInputsCheck) }
 // replay, the orders, the Kafka delivery and the cases of the console have their own tasks below, so each of their
 // classes runs in exactly one task.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery", "integration", "acceptance", "session") }
+    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery", "integration", "acceptance", "session", "architecture") }
     // OfficialPackageContrastTest reads the two files.
     readsTheOfficialPackage()
 }
@@ -171,4 +173,23 @@ extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
             disabledForTestTasks.add("integrationTest")
         }
     }
+}
+
+tasks.register<Test>("architectureTest") {
+    description = "Check the dependency rules of the Urgencia service"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("architecture") }
+}
+pitest {
+    // The minions run the same tests as the test task, so they need the contracts folder too. PIT joins its
+    // arguments with commas, so the directory list cannot travel; the only test that reads it inspects the
+    // documentation and never runs a production class, so it cannot kill a mutant and stays out of the run.
+    jvmArgs.set(listOf("-DpublicContracts=" + root.dir("contracts").asFile.absolutePath))
+    excludedTestClasses.add("dev.urgencia.app.ReferenceDocumentationTest")
+    // Floor of the measured score. The exact control is the gate of mutationTest (qa/mutation): every
+    // mutant that is not detected must be reviewed there. The floor leaves room for the two reviewed equivalent mutants out of 192.
+    mutationThreshold.set(98)
+    coverageThreshold.set(100)
 }

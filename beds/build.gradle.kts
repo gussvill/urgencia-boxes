@@ -2,7 +2,7 @@ val testSources = extensions.getByType<SourceSetContainer>().named("test")
 
 // The store of the turns over a real PostgreSQL runs by name. Outside it, test runs the rest of the module.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("recovery") }
+    useJUnitPlatform { excludeTags("recovery", "architecture") }
 }
 
 tasks.register<Test>("recoveryTest") {
@@ -25,4 +25,18 @@ extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
             disabledForTestTasks.add("recoveryTest")
         }
     }
+}
+
+tasks.register<Test>("architectureTest") {
+    description = "Check the dependency rules of the Camas simulator"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("architecture") }
+}
+pitest {
+    // Floor of the measured score. The exact control is the gate of mutationTest (qa/mutation): every
+    // mutant that is not detected must be reviewed there. The floor leaves room for the three reviewed unreachable getters out of 256 mutants.
+    mutationThreshold.set(98)
+    coverageThreshold.set(98)
 }
