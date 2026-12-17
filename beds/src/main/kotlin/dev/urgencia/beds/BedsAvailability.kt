@@ -1,41 +1,101 @@
 package dev.urgencia.beds
 
 import java.security.MessageDigest
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
-class BedsAvailability(
+class BedsAvailability @Autowired constructor(
     @Value("\${beds.scope:}") private val scope: String,
     @Value("\${beds.store:}") private val store: String,
     @Value("\${beds.scenario:}") private val scenario: String,
     @Value("\${beds.test-run-id:}") private val testRun: String,
     @Value("\${service.beds-token:}") private val token: String,
+    private val simulator: BedSimulator,
 ) {
-    @GetMapping("/estado")
-    fun status(@RequestHeader headers: HttpHeaders): ResponseEntity<List<Map<String, String>>> =
-        if (allowed(headers)) ResponseEntity.ok(emptyList()) else ResponseEntity.status(403).build()
+    constructor(scope: String, store: String, scenario: String, testRun: String, token: String) : this(
+        scope, store, scenario, testRun, token,
+        BedSimulator(
+            MemoryRunStore(), Pause.SYSTEM, BedSimulator.DEFAULT_SEED, true, DEFAULT_CAPACITY,
+            SimulationMode.parse(scenario) ?: SimulationMode.NORMAL,
+        ),
+    )
 
-    // Until reservations exist, an authorized request cannot create a successful assignment.
+    /** The turns this instance serves in the shared profile: a comma separated list of well-formed names. */
+    private val turns: Set<String> = testRun.split(',').map { it.trim() }.filter { IDENTIFIER.matches(it) }.toSet()
+
+    @GetMapping("/estado")
+    fun status(@RequestHeader headers: HttpHeaders): ResponseEntity<List<Map<String, String>>> {
+        val run = turn(headers) ?: return ResponseEntity.status(403).build()
+        val holdings = simulator.status(run) ?: return ResponseEntity.status(503).build()
+        return ResponseEntity.ok(holdings.map { mapOf("paciente_id" to it.patient, "box" to it.box) })
+    }
+
+    /**
+     * Reserves a box for the patient under the key of the request. Repeating the key returns the same box.
+     * Failures follow the mode of the turn: 503 for an outage, 409 for a conflict or for the lack of capacity.
+     */
+    @PostMapping("/asignar", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun assign(@RequestHeader headers: HttpHeaders, @RequestBody body: String?): ResponseEntity<Any> {
+        val run = turn(headers) ?: return ResponseEntity.status(403).build()
+        val fields = JsonBody.parseObject(body)
+            ?: return ResponseEntity.status(400).body(JsonBody.error("malformed_request"))
+        val patient = fields.identifier("paciente_id")
+        val key = fields.identifier("clave")
+        if (fields.keys != setOf("paciente_id", "clave") || patient == null || key == null) {
+            return ResponseEntity.status(422).body(JsonBody.error("invalid_request"))
+        }
+        return when (val result = simulator.assign(run, patient, key)) {
+            is Assignment.Assigned -> ResponseEntity.ok(mapOf("paciente_id" to result.patient, "box" to result.box))
+            Assignment.Unavailable -> ResponseEntity.status(503).build()
+            Assignment.NoCapacity -> ResponseEntity.status(409).body(JsonBody.error("no_capacity"))
+            is Assignment.Conflict -> ResponseEntity.status(409).body(JsonBody.error(result.reason))
+        }
+    }
+
+    /** A request that carries no JSON body identifies no reservation: it never reserves and stays unavailable. */
     @PostMapping("/asignar")
     fun unavailable(@RequestHeader headers: HttpHeaders): ResponseEntity<Void> =
-        ResponseEntity.status(if (allowed(headers)) 503 else 403).build()
+        ResponseEntity.status(if (turn(headers) != null) 503 else 403).build()
 
-    private fun allowed(headers: HttpHeaders): Boolean = when (scope) {
-        "shared" -> {
-            // The startup probe is opt-in, with no implicit run or fallback to isolated mode.
-            val supplied = headers["X-Service-Token"]?.singleOrNull().orEmpty()
-            token.isNotBlank() && MessageDigest.isEqual(token.toByteArray(), supplied.toByteArray()) &&
-                testRun == "ops-startup" && headers["X-Run-Id"]?.singleOrNull() == testRun
-        }
-        "isolated" -> store == "ephemeral" && scenario == "success" &&
+    /** The service credential of a shared deployment, supplied exactly once. */
+    internal fun hasCredential(headers: HttpHeaders): Boolean {
+        if (scope != "shared") return false
+        val supplied = headers["X-Service-Token"]?.singleOrNull().orEmpty()
+        return token.isNotBlank() && MessageDigest.isEqual(token.toByteArray(), supplied.toByteArray())
+    }
+
+    /** Whether the credential is valid and [run] is one of the turns served here, as the request headers claim. */
+    internal fun authorizes(headers: HttpHeaders, run: String): Boolean {
+        if (!hasCredential(headers) || run !in turns) return false
+        val claimed = headers["X-Run-Id"]
+        return claimed == null || claimed.singleOrNull() == run
+    }
+
+    /** The turn a request belongs to, or null when it is not allowed to use the public routes. */
+    private fun turn(headers: HttpHeaders): String? = when (scope) {
+        "shared" -> headers["X-Run-Id"]?.singleOrNull()?.takeIf { it in turns && hasCredential(headers) }
+        // The package profile: one scenario per instance, on a private network, with no internal headers.
+        "isolated" -> if (store == "ephemeral" && SimulationMode.parse(scenario) != null &&
             token.isEmpty() && testRun.isEmpty() &&
             !headers.containsHeader("X-Service-Token") && !headers.containsHeader("X-Run-Id")
-        else -> false
+        ) {
+            ""
+        } else {
+            null
+        }
+        else -> null
+    }
+
+    private companion object {
+        const val DEFAULT_CAPACITY = 10
     }
 }

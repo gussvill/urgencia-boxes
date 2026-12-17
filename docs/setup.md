@@ -23,7 +23,7 @@ El arranque deja en marcha:
 
 Todos los contenedores propios se ejecutan con el usuario 10001, sistema de archivos raíz de solo lectura, temporales en memoria, sin capacidades añadidas y con límites de memoria, CPU y procesos.
 
-Esta etapa no incluye la asignación de box, las reservas de Camas ni la reentrega de mensajes. Que el arranque quede sano no demuestra esas funciones.
+Esta etapa no incluye la asignación de box de Urgencia ni la reentrega de mensajes. Camas ya simula reservas por turno (ver «Límites de Camas»), pero que el arranque quede sano no demuestra esas funciones.
 
 ## Primer arranque
 
@@ -61,8 +61,9 @@ Si las claves originales se perdieron, la única salida es descartar los datos l
 ## Límites de Camas
 
 - Camas no es accesible desde el host ni a través de la web. Solo Asignaciones la consume, por la red interna de simulación.
-- En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. La única ejecución aceptada es la de la suite de arranque, que define `BEDS_TEST_RUN_ID`. Sin esa variable, Camas rechaza todas las peticiones con 403.
-- Mientras no existan reservas, `POST /asignar` responde 503 aunque la petición esté autorizada. No hay asignación simulada como terminada.
+- En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. Solo se aceptan los turnos que lista `BEDS_TEST_RUN_ID` (nombres separados por comas; la suite de arranque define `ops-startup`). Sin esa variable, Camas rechaza todas las peticiones con 403.
+- Cada turno es un simulador independiente: sus reservas, su modo y su secuencia de fallos no se comparten con otro turno, aunque repitan paciente o clave. El estado de cada turno se guarda en la base (esquema `beds`), así que un reinicio conserva las reservas.
+- Con el modo normal, `POST /asignar` espera de 0 a 6 segundos y una llamada de cada cinco responde 503. La misma clave devuelve siempre el mismo box. El detalle, los modos, la semilla y el modo rápido están en `docs/beds-simulator.md`.
 - En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`.
 - Que la red permita llegar a la sonda de Camas no concede permiso de negocio: la autorización la decide el propio servicio.
 

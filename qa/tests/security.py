@@ -394,11 +394,16 @@ class SecurityTest(unittest.TestCase):
 
     def test_private_routes_accept_only_the_credential_of_their_service(self):
         services = ("app", "assignments", "beds")
-        for source, target, url, scope, accepted in (
-            ("assignments", "app", "http://app:8080/internal/v1/operations/unknown/eligibility?runId=unknown", "", 404),
-            ("app", "assignments", "http://assignments:8082/internal/v1/assignments/unknown?runId=unknown", "", 404),
-            ("assignments", "beds", "http://beds:8081/internal/v1/reservations/unknown?runId=unknown", "", 404),
-            ("assignments", "beds", "http://beds:8081/estado", f"X-Run-Id: {startup.RUN}\n", 200),
+        missing = {"code": "not_found"}
+        for source, target, url, scope, accepted, found in (
+            ("assignments", "app", "http://app:8080/internal/v1/operations/unknown/eligibility?runId=unknown", "", 404,
+             missing),
+            ("app", "assignments", "http://assignments:8082/internal/v1/assignments/unknown?runId=unknown", "", 404,
+             missing),
+            # Camas serves this route for the turns of the deployment: an unknown operation of one of them is not found.
+            ("assignments", "beds", f"http://beds:8081/internal/v1/reservations/unknown?runId={startup.RUN}", "", 404,
+             {"code": "reservation_not_found"}),
+            ("assignments", "beds", "http://beds:8081/estado", f"X-Run-Id: {startup.RUN}\n", 200, []),
         ):
             lines = {name: f"X-Service-Token: {self.stack.keys[name + '-token']}\n" for name in services}
             rejected = ["", "X-Service-Token;\n", lines[target] * 2,
@@ -408,7 +413,7 @@ class SecurityTest(unittest.TestCase):
                 if accepted == 404:
                     self.assertEqual(json.loads(body), {"code": "forbidden"})
             body = json.loads(self.stack.http(source, url, accepted, headers=scope + lines[target]))
-            self.assertEqual(body, {"code": "not_found"} if accepted == 404 else [])
+            self.assertEqual(body, found)
 
         # Unlisted private routes are closed too, and the proxy publishes none of them.
         for source, url in (("assignments", "http://beds:8081/internal/v1/reservations/unknown?runId=unknown"),

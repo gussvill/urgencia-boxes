@@ -61,7 +61,14 @@ paths:
         '403':
           description: Contexto privado denegado en el perfil compartido. Sin revelar existencia del turno ni consumir llamadas.
         '409':
-          description: Misma clave con otra persona. No crear ni divulgar una reserva.
+          description: Misma clave con otra persona, persona que ya tiene un box, clave ya liberada o ausencia de capacidad.
+            El cuerpo lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear ni divulgar
+            una reserva.
+        '400':
+          description: Cuerpo que no es un objeto JSON válido. Extensión del simulador, el paquete no la define. No reserva.
+        '422':
+          description: Campos distintos de paciente_id y clave, o identificadores fuera de [A-Za-z0-9_-]{1,128}. Extensión del
+            simulador, el paquete no la define. No reserva.
       security:
       - {}
       - ServiceToken: []
