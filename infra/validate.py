@@ -52,7 +52,7 @@ TYPES = {
     "ECS::TaskDefinition": ("Family RequiresCompatibilities NetworkMode Cpu Memory RuntimePlatform ExecutionRoleArn Volumes "
                             "ContainerDefinitions Tags",),
     "ElasticLoadBalancingV2::Listener": ("LoadBalancerArn Port Protocol SslPolicy Certificates DefaultActions",),
-    "ElasticLoadBalancingV2::LoadBalancer": ("Name Type Scheme Subnets SecurityGroups LoadBalancerAttributes Tags",),
+    "ElasticLoadBalancingV2::LoadBalancer": ("Name Type Scheme Subnets SecurityGroups LoadBalancerAttributes Tags", "DNSName"),
     "ElasticLoadBalancingV2::TargetGroup": ("Name VpcId TargetType Protocol Port HealthCheckPath Matcher TargetGroupAttributes Tags",),
     "IAM::Role": ("AssumeRolePolicyDocument Policies Tags", "Arn"),
     "Logs::LogGroup": ("LogGroupName RetentionInDays Tags", "Arn"),
@@ -79,6 +79,7 @@ RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity"
          "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
 LOGGED = {"requestId", "routeKey", "status", "responseLatency", "integrationErrorMessage"}
 DIGEST = "sha256:[0-9a-f]{64}"
+HOST = "^([A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?)?$"
 
 
 def strict(pairs):
@@ -307,6 +308,18 @@ def attachment_problems(bundle):
                 yield f"{name}: {key} does not use its own security group"
             if ("LoadBalancers" in item) != (own == "Web"):
                 yield f"{name}: only web can be a target of the balancer, not {key}"
+
+
+def host_problems(bundle):
+    """Web answers only to the published name and to the health check, which uses an address of the private network."""
+    services, parameter = bundle["services"], get(bundle["services"], "Parameters", "PublicHost") or {}
+    if (parameter.get("Default") != "" or parameter.get("AllowedPattern") != HOST
+            or get(services, "Conditions", "ObservedHost") != {"Fn::Not": [{"Fn::Equals": [{"Ref": "PublicHost"}, ""]}]}):
+        yield "services: the published name must default to the public address and accept only a host"
+    network = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\.0/24", get(bundle["network"], "Resources", "Vpc", "Properties", "CidrBlock") or "")
+    command = get(services, "Resources", "WebTaskDefinition", "Properties", "ContainerDefinitions", 1, "Command", 0, "Fn::Join", 1)
+    if not network or "~^" + "[.]".join(network.groups()) + "[.][0-9]+:8080" not in "\n".join(items(command)):
+        yield "services: the health check of the balancer comes from another network"
 
 
 def zone_problems(bundle):
@@ -541,7 +554,7 @@ def size_problems(folder=ROOT / "infra"):
 
 
 def problems(bundle):
-    checks = (structure_problems, exposure_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
+    checks = (structure_problems, exposure_problems, host_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
     return [line for check in checks for line in check(bundle)]
 
 

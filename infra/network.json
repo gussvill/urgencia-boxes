@@ -61,7 +61,7 @@
     "Vpc": {
       "Type": "AWS::EC2::VPC",
       "Properties": {
-        "CidrBlock": "10.42.0.0/24",
+        "CidrBlock": "10.213.47.0/24",
         "EnableDnsSupport": true,
         "EnableDnsHostnames": true,
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
@@ -71,7 +71,7 @@
       "Type": "AWS::EC2::Subnet",
       "Properties": {
         "VpcId": {"Ref": "Vpc"},
-        "CidrBlock": "10.42.0.0/25",
+        "CidrBlock": "10.213.47.0/25",
         "AvailabilityZone": {"Ref": "AvailabilityZoneA"},
         "MapPublicIpOnLaunch": false,
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
@@ -81,7 +81,7 @@
       "Type": "AWS::EC2::Subnet",
       "Properties": {
         "VpcId": {"Ref": "Vpc"},
-        "CidrBlock": "10.42.0.128/25",
+        "CidrBlock": "10.213.47.128/25",
         "AvailabilityZone": {"Ref": "AvailabilityZoneB"},
         "MapPublicIpOnLaunch": false,
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
@@ -663,6 +663,7 @@
       "Value": {"Fn::Sub": "${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"},
       "Export": {"Name": "urgency-demo-PublicHost"}
     },
+    "BalancerHost": {"Value": {"Fn::GetAtt": ["LoadBalancer", "DNSName"]}},
     "PublicUrl": {"Value": {"Fn::Sub": "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/"}}
   }
 }
