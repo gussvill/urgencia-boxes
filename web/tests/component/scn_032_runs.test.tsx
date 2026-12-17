@@ -2,8 +2,10 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
-import { alerts, announced, column, fill, goTo, kindOfShift, openConsole, startShift } from '../support/console'
-import { answer, LostAnswer, Service } from '../support/service'
+import {
+  alerts, announced, changeElsewhere, column, explanationOf, fill, goTo, importButton, kindOfShift, openConsole, startShift,
+} from '../support/console'
+import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
 const later = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
@@ -32,24 +34,6 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(screen.queryByText('PAC-104')).toBeNull()
     await goTo(user, 'Reloj y alertas')
     expect(screen.getByText('El turno no tiene alertas.')).toBeTruthy()
-  })
-
-  it('drops the late answer of an action of the previous run', async () => {
-    const { service, user } = await openConsole(example.atTheLimit)
-    openEmptyRun(service)
-    service.on('advanceClock', () => answer(200, { now: example.oneSecondLater.queue.simulatedAt, revision: 10 }))
-    const release = service.hold('advanceClock')
-    await goTo(user, 'Reloj y alertas')
-    await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
-    await startShift(user, 'Turno vacío')
-    await screen.findByText('La cola está vacía.')
-    const before = announced()
-
-    release()
-    await later()
-    expect(announced()).toEqual(before)
-    expect(screen.queryByText(/^El reloj del turno marca/)).toBeNull()
-    expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 00:00:00')
   })
 
   it('never goes back to an older revision of the same run', async () => {
@@ -144,9 +128,37 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
   })
 
+  it('forgets a lost start when the person decides to see the active shift', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('startScenario', () => {
+      service.shift = shift(0, { runId: 'run-2' })
+      throw new LostAnswer()
+    })
+    await startShift(user, 'Turno vacío')
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    await user.click(await screen.findByRole('button', { name: 'Ver el turno activo' }))
+    await screen.findByText('La cola está vacía.')
+    expect(screen.queryByText('No sabemos si el servicio aplicó esta acción.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('does not take for its own a shift that another page opened after the one it asked for', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('startScenario', () => {
+      service.shift = shift(5, { runId: 'run-9' })
+      return answer(201, { runId: 'run-2', revision: 0 })
+    })
+    await startShift(user, 'Ejemplo aislado de las 11:05')
+    await screen.findByText('El turno activo cambió fuera de esta página.')
+    expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
+    await user.click(screen.getByRole('button', { name: 'Ver el turno activo' }))
+    await screen.findByText('La cola está vacía.')
+    expect(kindOfShift()).toBe('No informado por el servicio')
+  })
+
   it('tells the isolated example from the live shift, also after a reload', async () => {
     const { service, user } = await openConsole(shift(0, { runId: 'run-0' }))
-    expect(kindOfShift()).toBe('Operación en vivo')
+    expect(kindOfShift()).toBe('No informado por el servicio')
     service.on('startScenario', () => {
       service.shift = example.atElevenOhFive
       return answer(201, { runId: 'run-1', revision: 11 })
@@ -159,6 +171,122 @@ describe('SCN-032 · only the active run changes the view', () => {
     await screen.findByRole('table', { name: 'Cola de espera' })
     expect(kindOfShift()).toBe('Ejemplo aislado de las 11:05')
     expect(service.requests('createSession')).toHaveLength(0)
+  })
+})
+
+describe('SCN-032 · an action belongs to the run where it started', () => {
+  const unresolved = 'Hay una acción sin resultado conocido. Espera su respuesta o resuélvela antes de seguir.'
+  const elsewhere = 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'
+
+  type Opened = Awaited<ReturnType<typeof openConsole>>
+  const actions = {
+    recordEvent: {
+      prepare: async ({ user }: Opened) => {
+        await goTo(user, 'Eventos')
+        await fill(user, 'Paciente', 'PAC-901')
+      },
+      button: 'Confirmar llegada',
+      accepted: { outcome: 'accepted', reason: null },
+    },
+    advanceClock: {
+      prepare: ({ user }: Opened) => goTo(user, 'Reloj y alertas'),
+      button: 'Avanzar 1 segundo',
+      accepted: { now: example.oneSecondLater.queue.simulatedAt, revision: 10 },
+    },
+  }
+  const names = ['recordEvent', 'advanceClock'] as const
+
+  it.each(names)('opens no other shift while %s has no known result', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    const { prepare, button, accepted } = actions[name]
+    service.on(name, () => answer(200, accepted))
+    const release = service.hold(name)
+    await prepare(opened)
+    await user.click(screen.getByRole('button', { name: button }))
+    const start = screen.getByRole('button', { name: 'Iniciar otro turno' })
+    await waitFor(() => expect(start.getAttribute('aria-disabled')).toBe('true'))
+    expect(explanationOf(start)).toBe(unresolved)
+    await user.click(start)
+    expect(screen.queryByRole('group', { name: 'Confirmar otro turno' })).toBeNull()
+    await goTo(user, 'Archivo')
+    expect(importButton().getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(importButton())).toBe(unresolved)
+
+    release()
+    await waitFor(() => expect(start.getAttribute('aria-disabled')).toBe('false'))
+    expect(importButton().getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it.each([
+    ['recordEvent', 'recordEvent'], ['recordEvent', 'readQueue'], ['advanceClock', 'advanceClock'], ['advanceClock', 'readQueue'],
+  ] as const)('says nothing about %s when the visible shift is already another one and %s was late', async (name, late) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    const { prepare, button, accepted } = actions[name]
+    service.on(name, () => answer(200, accepted))
+    await prepare(opened)
+    const readings = service.requests('readQueue').length
+    const release = service.hold(late)
+    await user.click(screen.getByRole('button', { name: button }))
+    await waitFor(() => expect(service.requests(name)).toHaveLength(1))
+    if (late === 'readQueue') await waitFor(() => expect(service.requests('readQueue').length).toBeGreaterThan(readings))
+    await changeElsewhere(user, service, shift(3, { runId: 'run-9' }))
+    await user.click(screen.getByRole('button', { name: 'Ver el turno activo' }))
+    await screen.findByText('La cola está vacía.')
+    const before = announced()
+
+    release()
+    await later()
+    expect(announced()).toEqual(before)
+    expect(screen.queryByText(/^El reloj del turno marca|^Aceptado/)).toBeNull()
+    expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 00:00:00')
+  })
+
+  it.each(names)('does not resend %s after a lost answer when the active shift is another one', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    service.on(name, () => { throw new LostAnswer() })
+    await actions[name].prepare(opened)
+    await user.click(screen.getByRole('button', { name: actions[name].button }))
+    const check = await screen.findByRole('button', { name: 'Consultar antes de reenviar' })
+    service.shift = shift(3, { runId: 'run-9' })
+    await user.click(check)
+    await screen.findByText(elsewhere)
+    const resend = screen.getByRole('button', { name: 'Reenviar la misma acción' })
+    expect(resend.getAttribute('aria-disabled')).toBe('true')
+    await user.click(resend)
+    expect(service.requests(name)).toHaveLength(1)
+  })
+
+  it.each(names)('stops the resend of %s when the shift changes after the check', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    service.on(name, () => { throw new LostAnswer() })
+    await actions[name].prepare(opened)
+    await user.click(screen.getByRole('button', { name: actions[name].button }))
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    const resend = await screen.findByRole('button', { name: 'Reenviar la misma acción' })
+    expect(resend.getAttribute('aria-disabled')).toBe('false')
+    await changeElsewhere(user, service, shift(3, { runId: 'run-9' }))
+    expect(resend.getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(resend)).toBe('El turno activo es otro. Decide si quieres verlo antes de seguir.')
+    await user.click(resend)
+    expect(service.requests(name)).toHaveLength(1)
+  })
+
+  it.each(names)('explains that %s reached a replay that another page opened', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    service.on(name, () => {
+      service.shift = shift(2, { runId: 'run-9', mode: 'replay' })
+      return refusal(409, 'replay_read_only')
+    })
+    await actions[name].prepare(opened)
+    await user.click(screen.getByRole('button', { name: actions[name].button }))
+    await screen.findByText('El turno activo es una reproducción de solo lectura y no admite esta acción. Nada cambió.')
+    expect(await screen.findByRole('button', { name: 'Ver el turno activo' })).toBeTruthy()
+    expect(screen.queryByText(/con esta clave/)).toBeNull()
   })
 })
 

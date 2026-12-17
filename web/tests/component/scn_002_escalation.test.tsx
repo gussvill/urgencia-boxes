@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { alerts, announced, column, facts, fill, goTo, openConsole, rows } from '../support/console'
+import { alerts, announced, column, explanationOf, facts, fill, goTo, openConsole, rows } from '../support/console'
 import { answer } from '../support/service'
 import { at, example } from '../support/shift'
 
@@ -54,9 +54,20 @@ describe('SCN-002 · W4 · a long wait raises the category once', () => {
     await fill(user, field, value)
     await user.click(screen.getByRole('button', { name: button }))
     const input = screen.getByRole('textbox', { name: field })
-    expect(document.getElementById(input.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent).toBe(expected)
+    expect(explanationOf(input)).toBe(expected)
     expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(input)
+    expect(announced().at(-1)).toBe('El reloj no avanzó. Revisa el campo marcado.')
     expect(service.requests('advanceClock')).toHaveLength(0)
+  })
+
+  it('announces the error of an advance that was confirmed from its own field', async () => {
+    const { user } = await openConsole(example.atTheLimit)
+    await goTo(user, 'Reloj y alertas')
+    await fill(user, 'Segundos', 'abc')
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Segundos' }))
+    expect(announced().filter((text) => text === 'El reloj no avanzó. Revisa el campo marcado.')).toHaveLength(1)
   })
 
   it('explains the raise with the literal reason, the detection and both categories', async () => {

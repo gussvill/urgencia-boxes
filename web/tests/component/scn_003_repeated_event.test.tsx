@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { chooseFile, column, facts, fill, goTo, importButton, jsonl, lastResult, openConsole, rows } from '../support/console'
+import { chooseFile, column, facts, fill, goTo, importChosen, jsonl, lastResult, openConsole, rows } from '../support/console'
 import { answer, LostAnswer } from '../support/service'
 import { at, imported, shift, transition, waiting } from '../support/shift'
 
@@ -171,7 +171,7 @@ describe('SCN-003 · W2 · a file that repeats a triage', () => {
     })
     await goTo(user, 'Archivo')
     await chooseFile(user, file)
-    await user.click(importButton())
+    await importChosen(user)
 
     const report = await screen.findByRole('region', { name: 'Resultado de la reproducción' })
     expect(facts(report)).toEqual({ Líneas: '4', Aceptadas: '2', Duplicadas: '1', Rechazadas: '1' })

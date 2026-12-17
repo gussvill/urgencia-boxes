@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
 import type { HistoryTransition, InCare } from '../../src/api/contract'
-import { column, facts, fill, goTo, lastResult, openConsole, rows } from '../support/console'
+import { announced, column, explanationOf, facts, fill, goTo, lastResult, openConsole, rows } from '../support/console'
 import { answer, refusal, Service, type Shift } from '../support/service'
 import { at, shift, transition, waiting } from '../support/shift'
 
@@ -103,16 +103,32 @@ describe('W1 · from an empty queue to the end of the care', () => {
     const patient = screen.getByRole('textbox', { name: 'Paciente' })
     await waitFor(() => expect(patient.getAttribute('aria-invalid')).toBe('true'))
     expect(document.activeElement).toBe(patient)
-    const errorOf = (field: HTMLElement) => document.getElementById(field.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent
-    expect(errorOf(patient)).toBe('Usa solo letras sin tilde, números, guion y guion bajo.')
-    expect(errorOf(screen.getByRole('combobox', { name: 'Categoría' }))).toBe('Elige la categoría del triage.')
-    expect(errorOf(screen.getByRole('textbox', { name: 'Fecha y hora del turno' }))).toBe('Escribe una fecha y hora existentes, como 2026-12-16 11:00:01.')
+    expect(announced().at(-1)).toBe('El evento no se envió. Revisa los campos marcados.')
+    expect(explanationOf(patient)).toBe('Usa solo letras sin tilde, números, guion y guion bajo.')
+    expect(explanationOf(screen.getByRole('combobox', { name: 'Categoría' }))).toBe('Elige la categoría del triage.')
+    expect(explanationOf(screen.getByRole('textbox', { name: 'Fecha y hora del turno' }))).toBe('Escribe una fecha y hora existentes, como 2026-12-16 11:00:01.')
     expect(service.requests('recordEvent')).toHaveLength(0)
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Inicio de atención')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar inicio de atención' }))
-    await waitFor(() => expect(errorOf(screen.getByRole('textbox', { name: 'Box' }))).toBe('Escribe el box donde empieza la atención.'))
+    await waitFor(() => expect(explanationOf(screen.getByRole('textbox', { name: 'Box' }))).toBe('Escribe el box donde empieza la atención.'))
+  })
+
+  it('lets another event go when the box that is no longer on the screen was too long', async () => {
+    const { service, user } = await openConsole(shift(0))
+    service.on('recordEvent', () => answer(200, { outcome: 'accepted', reason: null }))
+    await goTo(user, 'Eventos')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Inicio de atención')
+    await user.click(screen.getByRole('textbox', { name: 'Box' }))
+    await user.paste('B'.repeat(257))
+    await user.click(screen.getByRole('button', { name: 'Confirmar inicio de atención' }))
+    await waitFor(() => expect(explanationOf(screen.getByRole('textbox', { name: 'Box' }))).toBe('Usa 256 caracteres como máximo.'))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Llegada')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    expect(await lastResult().findByText('Aceptado: llegada de PAC-901.')).toBeTruthy()
+    expect(service.requests('recordEvent')).toHaveLength(1)
   })
 
   it('keeps the draft when the service refuses its data and shows no internal detail', async () => {

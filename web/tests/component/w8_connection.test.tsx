@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
@@ -84,6 +84,33 @@ describe('W8 · slow answers and lost connection', () => {
     await screen.findByText('El reloj del turno marca 16-12-2026 11:00:01.')
     expect(service.requests('advanceClock')).toHaveLength(1)
     expect(document.activeElement).toBe(button)
+  })
+
+  it('announces once that a slow answer is still on its way, and nothing when the answer is quick', async () => {
+    const slow = 'La acción sigue en camino. El servicio todavía no la confirma.'
+    vi.useFakeTimers()
+    const service = new Service(example.atTheLimit)
+    service.on('advanceClock', () => answer(200, { now: example.atTheLimit.queue.simulatedAt, revision: 9 }))
+    render(<App />)
+    const pass = (milliseconds: number) => act(async () => {
+      await vi.advanceTimersByTimeAsync(milliseconds)
+      for (let turn = 0; turn < 10; turn += 1) await vi.advanceTimersByTimeAsync(0)
+    })
+    const advance = () => fireEvent.click(screen.getByRole('button', { name: 'Avanzar 1 segundo', hidden: true }))
+    await pass(0)
+    advance()
+    await pass(5000)
+    expect(announced()).not.toContain(slow)
+
+    const release = service.hold('advanceClock')
+    advance()
+    await pass(1999)
+    expect(announced()).not.toContain(slow)
+    await pass(10_000)
+    expect(announced().filter((text) => text === slow)).toHaveLength(1)
+    release()
+    await pass(0)
+    expect(announced().filter((text) => text === slow)).toHaveLength(1)
   })
 
   it('checks the clock before repeating an advance whose answer was lost', async () => {

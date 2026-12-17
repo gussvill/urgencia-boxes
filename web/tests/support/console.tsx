@@ -49,6 +49,23 @@ export async function chooseFile(user: User, content: string | Uint8Array<ArrayB
 
 export const importButton = () => screen.getByRole('button', { name: 'Importar en un turno nuevo' })
 
+/** Sends the chosen file. The import replaces the visible shift, so the console asks first. */
+export async function importChosen(user: User) {
+  await user.click(importButton())
+  await user.click(await screen.findByRole('button', { name: 'Importar y dejar este turno' }))
+}
+
+/** Another page of the session opens a shift, and this page notices it with its next reading. */
+export async function changeElsewhere(user: User, service: Service, other: Shift) {
+  service.shift = other
+  await user.click(screen.getByRole('button', { name: 'Actualizar' }))
+  await screen.findByText('El turno activo cambió fuera de esta página.')
+}
+
+/** The text that explains a control, such as its error or the reason why it is stopped. */
+export const explanationOf = (control: HTMLElement) =>
+  document.getElementById(control.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent
+
 /** The alerts in the order of the screen, or none when the list is empty. */
 export function alerts(): (string | null)[] {
   const list = screen.queryByRole('list', { name: 'Alertas del turno' })
