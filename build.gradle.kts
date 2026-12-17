@@ -118,13 +118,13 @@ tasks.register("replayTest") {
 tasks.register("assignmentTest") {
     group = "verification"
     description = "Send each order within its budget, with one key and one holder"
-    dependsOn(":assignments:assignmentTest")
+    dependsOn(":assignments:assignmentTest", ":app:assignmentTest")
 }
 
 tasks.register("recoveryTest") {
     group = "verification"
     description = "Recover the orders after stops, races and outages, over a real PostgreSQL"
-    dependsOn(":assignments:recoveryTest")
+    dependsOn(":assignments:recoveryTest", ":app:recoveryTest")
 }
 
 abstract class ModuleEvidence : DefaultTask() {

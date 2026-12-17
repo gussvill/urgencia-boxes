@@ -43,10 +43,10 @@ val officialInputsCheck = tasks.register("officialInputsCheck") {
 }
 tasks.named("check") { dependsOn(officialInputsCheck) }
 
-// Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test. The queue and
-// the replay have their own tasks below, so each of their classes runs in exactly one task.
+// Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test. The queue, the
+// replay and the orders have their own tasks below, so each of their classes runs in exactly one task.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("postgres", "queue", "replay") }
+    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery") }
     // OfficialPackageContrastTest reads the two files.
     readsTheOfficialPackage()
 }
@@ -95,11 +95,34 @@ tasks.register<Test>("replayTest") {
     readsTheOfficialPackage()
 }
 
+tasks.register<Test>("assignmentTest") {
+    group = "verification"
+    description = "Dispatch the first visit and follow its order to a box, over storage in memory"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("assignment") }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("recoveryTest") {
+    group = "verification"
+    description = "Repeat the orders of a run over a real PostgreSQL, with races of tabs, keys and results"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("recovery") }
+    // The database image is the one the Compose stack runs.
+    systemProperty("composeFile", rootProject.layout.projectDirectory.file("compose.yaml").asFile.absolutePath)
+    // A live database is not a reproducible input, so every run executes.
+    outputs.upToDateWhen { false }
+    shouldRunAfter(tasks.named("test"))
+}
+
 // The tests that need Docker must not become a requirement of check: leave them out of the coverage run.
 extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
     currentProject {
         instrumentation {
             disabledForTestTasks.add("postgresTest")
+            disabledForTestTasks.add("recoveryTest")
         }
     }
 }
