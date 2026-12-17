@@ -236,3 +236,12 @@ tasks.register<Exec>("e2eTest") {
     // Live containers and a browser are not reproducible inputs, so an earlier report never replaces a run.
     outputs.upToDateWhen { false }
 }
+
+tasks.register<Exec>("infrastructureTest") {
+    group = "verification"
+    description = "Validate the cloud definition offline and rehearse its tasks without deploying"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    commandLine("python3", "-B", "qa/tests/infrastructure.py")
+    // The rehearsal starts containers, which are not reproducible task outputs.
+    doNotTrackState("A live rehearsal must run every time")
+}
