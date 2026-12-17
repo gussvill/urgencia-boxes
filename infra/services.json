@@ -1093,6 +1093,16 @@
     }
   },
   "Outputs": {
+    "DatabaseHost": {
+      "Value": {"Fn::If": ["RestoredDatabase", {"Ref": "RestoredDatabaseHost"}, {"Fn::GetAtt": ["Database", "Endpoint.Address"]}]},
+      "Export": {"Name": "urgency-demo-DatabaseHost"}
+    },
+    "AppDatabaseSecret": {"Value": {"Ref": "AppDatabaseSecret"}, "Export": {"Name": "urgency-demo-AppDatabaseSecret"}},
+    "AssignmentsDatabaseSecret": {
+      "Value": {"Ref": "AssignmentsDatabaseSecret"},
+      "Export": {"Name": "urgency-demo-AssignmentsDatabaseSecret"}
+    },
+    "BedsDatabaseSecret": {"Value": {"Ref": "BedsDatabaseSecret"}, "Export": {"Name": "urgency-demo-BedsDatabaseSecret"}},
     "Cluster": {"Value": {"Ref": "Cluster"}},
     "ProvisionTask": {"Value": {"Ref": "ProvisionTaskDefinition"}},
     "DatabaseId": {"Value": {"Ref": "Database"}},

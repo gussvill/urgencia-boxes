@@ -80,7 +80,8 @@ KEPT = {("services", "Database"), ("restore", "RestoredDatabase")}
 ENDPOINTS = [("Gateway", "s3"), *(("Interface", service) for service in ("ecr.api", "ecr.dkr", "logs", "secretsmanager"))]
 PLATFORM = {"CpuArchitecture": "X86_64", "OperatingSystemFamily": "LINUX"}
 # Repository of each task.
-OWNERS = {"Web": "Web", "App": "App", "Assignments": "Assignments", "Beds": "Beds", "Provision": "Postgres", "Probe": "Web"}
+OWNERS = {"Web": "Web", "App": "App", "Assignments": "Assignments", "Beds": "Beds", "Provision": "Postgres", "Probe": "Web",
+          "Check": "Postgres"}
 AUTHORITY = 'printf %s "$DATABASE_CA" | base64 -d > /tmp/database-ca.pem'
 DATABASE_HOST = {"Fn::If": ["RestoredDatabase", {"Ref": "RestoredDatabaseHost"}, {"Fn::GetAtt": ["Database", "Endpoint.Address"]}]}
 PUBLIC_NAME = {"Fn::ImportValue": "urgency-demo-PublicHost"}
@@ -90,11 +91,14 @@ CLEAR = {
     "ASSIGNMENTS_BASE_URL": "http://assignments[.]urgency[.]internal:8082",
     "BEDS_BASE_URL": "http://beds[.]urgency[.]internal:8081",
     "BEDS_SCOPE": "shared",
+    "CHECK_MARK": [{"Ref": "Sentinel"}],
+    "CHECK_MODE": [{"Fn::If": ["SnapshotGiven", "check", "mark"]}],
     "DATABASE_CA": [{"Ref": "DatabaseCaCertificate"}],
     "MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE": "readinessState,db",
     "MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED": "true",
     "PGDATABASE": "urgency",
-    "PGHOST": [DATABASE_HOST],
+    "PGHOST": [DATABASE_HOST, {"Fn::If": ["SnapshotGiven", {"Fn::GetAtt": ["RestoredDatabase", "Endpoint.Address"]},
+                                          {"Fn::ImportValue": "urgency-demo-DatabaseHost"}]}],
     "PGSSLMODE": "verify-full",
     "PGSSLROOTCERT": "/tmp/database-ca[.]pem",
     "PGUSER": "urgency_admin",
@@ -112,7 +116,7 @@ CLEAR = {
     "URGENCY_KAFKA_ENABLED": "false",
 }
 SPRING_TLS, CLIENT_TLS = {"DATABASE_CA", "SPRING_DATASOURCE_URL"}, {"DATABASE_CA", "PGSSLMODE", "PGSSLROOTCERT"}
-VERIFIED = {"App": SPRING_TLS, "Assignments": SPRING_TLS, "Beds": SPRING_TLS, "Provision": CLIENT_TLS}
+VERIFIED = {"App": SPRING_TLS, "Assignments": SPRING_TLS, "Beds": SPRING_TLS, "Provision": CLIENT_TLS, "Check": CLIENT_TLS}
 RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity", "interface-endpoint", "interface-endpoint-gb",
          "database-instance", "database-storage-gb", "secret", "snapshot-gb-month", "restored-database-hour", "one-off-task-hour",
          "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
@@ -210,6 +214,9 @@ def structure_problems(bundle):
         for parameter in parameters.keys() - used - {"MonthlyLimitUsd"}:
             yield f"{name}: unused parameter {parameter}"
         conditions = template.get("Conditions", {})
+        for key, item in (*resources.items(), *template.get("Outputs", {}).items()):
+            if item.get("Condition", next(iter(conditions), None)) not in (*conditions, None):
+                yield f"{name}: unknown condition of {key}"
         for item in walk(template):
             if isinstance(item, dict):
                 if "Fn::If" in item and item["Fn::If"][0] not in conditions:
@@ -455,6 +462,8 @@ def least_privilege(template, own, policies):
     secrets = get(policies, 0, "PolicyDocument", "Statement", 3, "Resource")
     if secrets is not None:
         allowed = [{"Ref": name} for name in typed(template, "SecretsManager::Secret")]
+        if own == "Check":
+            allowed = [{"Fn::ImportValue": f"urgency-demo-{name}DatabaseSecret"} for name in ("App", "Assignments", "Beds")]
         if own == "Provision":
             allowed.append({"Fn::Sub": "${Database.MasterUserSecret.SecretArn}"})
         if not isinstance(secrets, list) or not secrets or any(secret not in allowed for secret in secrets):
@@ -530,6 +539,8 @@ def database_problems(name, template):
             yield f"{name}: {key} does not require database TLS"
         if {template["Resources"][key].get(policy) for policy in ("DeletionPolicy", "UpdateReplacePolicy")} != {"Snapshot"}:
             yield f"{name}: {key} must leave a final snapshot"
+        if restored and template["Resources"][key].get("Condition") != "SnapshotGiven":
+            yield f"{name}: {key} must wait for a snapshot"
     for key, item in typed(template, "RDS::DBParameterGroup").items():
         if get(item, "Parameters", "rds.force_ssl") != "1":
             yield f"{name}: {key} does not require database TLS"

@@ -176,6 +176,10 @@ class DefinitionTest(InfrastructureCase):
             ("services", container("App", "Image|Fn::Sub|1|Repository"), {"Fn::ImportValue": "urgency-demo-BedsRepository"}, "repository"),
             ("services", resource("AppTaskDefinition", "RuntimePlatform|CpuArchitecture"), "ARM64", "platform"),
             # Nothing outside the reviewed sections, functions and copies.
+            ("restore", "Resources|RestoredDatabase|Condition", REMOVED, "wait for a snapshot"),
+            ("restore", "Resources|RestoredDatabase|Condition", "Unknown", "condition"),
+            ("restore", resource("CheckExecutionRole", "Policies|0|PolicyDocument|Statement|3|Resource|0"),
+             {"Fn::ImportValue": "urgency-demo-WebGroup"}, "least privilege"),
             ("services", "Transform", "AWS::Serverless-2016-10-31", "section"),
             ("network", "Mappings", {"Zones": {}}, "section"),
             ("services", resource("AppLogs", "Fn::Transform"), {"Name": "AWS::Include"}, "function"),
@@ -679,7 +683,7 @@ class RehearsalTest(InfrastructureCase):
             self.containers.append(label)
             # volume-nocopy leaves the empty directory owned by root that a Fargate task receives.
             detached = ["--detach"] if essential and wait else []
-            self.docker("run", *detached, "--name", label, "--pull=never", "--user", container["User"],
+            output = self.docker("run", *detached, "--name", label, "--pull=never", "--user", container["User"],
                         *(["--read-only"] if container["ReadonlyRootFilesystem"] else []),
                         *[f"--cap-drop={item}" for item in container["LinuxParameters"]["Capabilities"]["Drop"]],
                         "--network", self.project, "--network-alias", alias + ".urgency.internal", "--memory", "1g",
@@ -691,7 +695,7 @@ class RehearsalTest(InfrastructureCase):
         if not wait:
             for label in (f"{self.project}-{alias}", f"{self.project}-{alias}-init"):
                 self.docker("container", "rm", "-fv", label)
-            return
+            return output
         probe = task[-1]["HealthCheck"]["Command"]
         self.assertEqual(probe[0], "CMD")
         self.await_success(f"{self.project}-{alias}", probe[1:])
@@ -754,18 +758,21 @@ class RehearsalTest(InfrastructureCase):
         def run(fails=False, **values):
             before = {key: self.values[key] for key in values}
             self.values.update(values)
-            self.run_task("restore", "CheckTaskDefinition", f"check{next(attempts)}", POSTGRES, wait=False, fails=fails)
+            output = self.run_task("restore", "CheckTaskDefinition", f"check{next(attempts)}", POSTGRES, wait=False, fails=fails)
             self.values.update(before)
-        run()
+            return output
         self.enabled = {"SnapshotGiven"}
-        run()
+        with self.subTest("Unmarked copy"):
+            self.assertIn("urgency: differs from the mark", run(fails=True))
+        self.enabled = set()
+        self.assertEqual(run().count("mark correct"), 3)
+        self.enabled = {"SnapshotGiven"}
+        self.assertEqual(run().count("check correct"), 3)
         with self.subTest("Another mark"):
-            run(fails=True, Sentinel="another-mark")
+            self.assertIn("urgency: differs from the mark", run(fails=True, Sentinel="another-mark"))
         with self.subTest("Altered history"):
             self.sql("UPDATE beds.flyway_schema_history SET checksum = checksum + 1 WHERE installed_rank = 1")
-            run(fails=True)
-            self.sql("UPDATE beds.flyway_schema_history SET checksum = checksum - 1 WHERE installed_rank = 1")
-        run()
+            self.assertIn("beds: differs from the mark", run(fails=True))
         self.enabled = set()
 
     def test_scn_015_rehearsal_of_the_published_tasks(self):

@@ -1,17 +1,209 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Separate private instance to check a snapshot before redirecting the services to it.",
+  "Description": "Restore drill: mark the database, start a separate private instance from a snapshot and check the mark in it.",
   "Parameters": {
-    "SnapshotId": {"Type": "String", "MinLength": 1, "Description": "Snapshot to restore"},
+    "SnapshotId": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Snapshot to restore. Empty creates only the task, which then marks the current database"
+    },
+    "Sentinel": {
+      "Type": "String",
+      "AllowedPattern": "^[a-z0-9-]{8,40}$",
+      "Description": "Text of the mark, different in each drill"
+    },
+    "CheckImageDigest": {
+      "Type": "String",
+      "AllowedPattern": "^sha256:[0-9a-f]{64}$",
+      "Description": "Verified image of PostgreSQL, the one of the provision task"
+    },
+    "DatabaseCaCertificate": {
+      "Type": "String",
+      "AllowedPattern": "^[A-Za-z0-9+/=]{1000,4096}$",
+      "Description": "The same value as in services"
+    },
     "RetireBy": {
       "Type": "String",
       "AllowedPattern": "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$",
       "Description": "Approved retirement date, YYYY-MM-DD"
     }
   },
+  "Conditions": {
+    "SnapshotGiven": {
+      "Fn::Not": [{"Fn::Equals": [{"Ref": "SnapshotId"}, ""]}]
+    }
+  },
   "Resources": {
+    "CheckLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/urgency-demo/check",
+        "RetentionInDays": 7,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "CheckExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+              "Action": "sts:AssumeRole",
+              "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "start-task",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+                {
+                  "Effect": "Allow",
+                  "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                  "Resource": {"Fn::ImportValue": "urgency-demo-PostgresRepositoryArn"}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                  "Resource": {"Fn::GetAtt": ["CheckLogs", "Arn"]}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": [
+                    {"Fn::ImportValue": "urgency-demo-AppDatabaseSecret"},
+                    {"Fn::ImportValue": "urgency-demo-AssignmentsDatabaseSecret"},
+                    {"Fn::ImportValue": "urgency-demo-BedsDatabaseSecret"}
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
+    "CheckTaskDefinition": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": "urgency-check",
+        "RequiresCompatibilities": ["FARGATE"],
+        "NetworkMode": "awsvpc",
+        "Cpu": "256",
+        "Memory": "512",
+        "RuntimePlatform": {"CpuArchitecture": "X86_64", "OperatingSystemFamily": "LINUX"},
+        "ExecutionRoleArn": {"Fn::GetAtt": ["CheckExecutionRole", "Arn"]},
+        "Volumes": [{"Name": "tmp"}],
+        "ContainerDefinitions": [
+          {
+            "Name": "prepare",
+            "Image": {
+              "Fn::Sub": [
+                "${Repository}@${CheckImageDigest}",
+                {"Repository": {"Fn::ImportValue": "urgency-demo-PostgresRepository"}}
+              ]
+            },
+            "Essential": false,
+            "User": "0:0",
+            "EntryPoint": ["chmod"],
+            "Command": ["1777", "/tmp"],
+            "ReadonlyRootFilesystem": true,
+            "LinuxParameters": {"Capabilities": {"Drop": ["ALL"]}},
+            "MountPoints": [{"SourceVolume": "tmp", "ContainerPath": "/tmp", "ReadOnly": false}],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {"Ref": "CheckLogs"},
+                "awslogs-region": {"Ref": "AWS::Region"},
+                "awslogs-stream-prefix": "check"
+              }
+            }
+          },
+          {
+            "Name": "check",
+            "Image": {
+              "Fn::Sub": [
+                "${Repository}@${CheckImageDigest}",
+                {"Repository": {"Fn::ImportValue": "urgency-demo-PostgresRepository"}}
+              ]
+            },
+            "Essential": true,
+            "User": "10001:10001",
+            "DependsOn": [{"ContainerName": "prepare", "Condition": "SUCCESS"}],
+            "EntryPoint": ["sh", "-ec"],
+            "Command": [
+              {
+                "Fn::Join": [
+                  "\n",
+                  [
+                    "printf %s \"$DATABASE_CA\" | base64 -d > /tmp/database-ca.pem",
+                    "ask() { psql -XqAt -v ON_ERROR_STOP=1 -c \"$1\"; }",
+                    "for schema in urgency assignments beds; do",
+                    "  case $schema in",
+                    "    urgency) PGPASSWORD=$APP_DATABASE_PASSWORD ;;",
+                    "    assignments) PGPASSWORD=$ASSIGNMENTS_DATABASE_PASSWORD ;;",
+                    "    beds) PGPASSWORD=$BEDS_DATABASE_PASSWORD ;;",
+                    "  esac",
+                    "  export PGPASSWORD PGUSER=\"${schema}_app\"",
+                    "  history=$(ask \"SELECT count(*) || ':' || md5(string_agg(concat_ws('/', installed_rank, version, checksum, success), ',' ORDER BY installed_rank)) FROM $schema.flyway_schema_history\")",
+                    "  case $history in [1-9]*:?*) ;; *) echo \"$schema: no migrations\"; exit 1 ;; esac",
+                    "  if [ \"$CHECK_MODE\" = mark ]; then ask \"COMMENT ON SCHEMA $schema IS '$CHECK_MARK $history'\"; fi",
+                    "  found=$(ask \"SELECT obj_description('$schema'::regnamespace, 'pg_namespace')\")",
+                    "  if [ \"$found\" != \"$CHECK_MARK $history\" ]; then echo \"$schema: differs from the mark\"; exit 1; fi",
+                    "  echo \"$schema: $CHECK_MODE correct, migrations $history\"",
+                    "done"
+                  ]
+                ]
+              }
+            ],
+            "Environment": [
+              {"Name": "CHECK_MODE", "Value": {"Fn::If": ["SnapshotGiven", "check", "mark"]}},
+              {"Name": "CHECK_MARK", "Value": {"Ref": "Sentinel"}},
+              {
+                "Name": "PGHOST",
+                "Value": {
+                  "Fn::If": [
+                    "SnapshotGiven",
+                    {"Fn::GetAtt": ["RestoredDatabase", "Endpoint.Address"]},
+                    {"Fn::ImportValue": "urgency-demo-DatabaseHost"}
+                  ]
+                }
+              },
+              {"Name": "PGDATABASE", "Value": "urgency"},
+              {"Name": "PGSSLMODE", "Value": "verify-full"},
+              {"Name": "PGSSLROOTCERT", "Value": "/tmp/database-ca.pem"},
+              {"Name": "DATABASE_CA", "Value": {"Ref": "DatabaseCaCertificate"}}
+            ],
+            "Secrets": [
+              {"Name": "APP_DATABASE_PASSWORD", "ValueFrom": {"Fn::ImportValue": "urgency-demo-AppDatabaseSecret"}},
+              {"Name": "ASSIGNMENTS_DATABASE_PASSWORD", "ValueFrom": {"Fn::ImportValue": "urgency-demo-AssignmentsDatabaseSecret"}},
+              {"Name": "BEDS_DATABASE_PASSWORD", "ValueFrom": {"Fn::ImportValue": "urgency-demo-BedsDatabaseSecret"}}
+            ],
+            "ReadonlyRootFilesystem": true,
+            "LinuxParameters": {"Capabilities": {"Drop": ["ALL"]}},
+            "MountPoints": [{"SourceVolume": "tmp", "ContainerPath": "/tmp", "ReadOnly": false}],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {"Ref": "CheckLogs"},
+                "awslogs-region": {"Ref": "AWS::Region"},
+                "awslogs-stream-prefix": "check"
+              }
+            }
+          }
+        ],
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-by", "Value": {"Ref": "RetireBy"}}]
+      }
+    },
     "RestoredDatabase": {
       "Type": "AWS::RDS::DBInstance",
+      "Condition": "SnapshotGiven",
       "DeletionPolicy": "Snapshot",
       "UpdateReplacePolicy": "Snapshot",
       "Properties": {
@@ -34,6 +226,7 @@
     }
   },
   "Outputs": {
-    "RestoredDatabaseHost": {"Value": {"Fn::GetAtt": ["RestoredDatabase", "Endpoint.Address"]}}
+    "CheckTask": {"Value": {"Ref": "CheckTaskDefinition"}},
+    "RestoredDatabaseHost": {"Condition": "SnapshotGiven", "Value": {"Fn::GetAtt": ["RestoredDatabase", "Endpoint.Address"]}}
   }
 }
