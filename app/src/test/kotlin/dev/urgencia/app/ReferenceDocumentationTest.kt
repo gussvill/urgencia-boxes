@@ -167,6 +167,13 @@ class ReferenceDocumentationTest {
     }
 
     @Test
+    fun readmeStatesThatRuleR1PreventsReapplyingAnEventId() {
+        assertTrue(readmeSentences().any {
+            it.contains("regla R1") && it.contains("repite un `event_id` no debe aplicarse por segunda vez")
+        }, "the README must document the effect of a repeated event_id under R1")
+    }
+
+    @Test
     fun readmeKeepsTheDuplicateCountExplanationInAParagraphApartFromTheThreeSourceDiscrepancies() {
         // Sentence checks still pass when the two paragraphs are joined, so the distinction is asserted per paragraph.
         val prose = paragraphs(listOf(root.resolve("README.md")))
@@ -324,7 +331,7 @@ class ReferenceDocumentationTest {
 
     @Test
     fun theFiveSuppliedFilesAreNotInTheCheckout() {
-        val skipped = setOf(".git", "node_modules", "build", ".gradle", "coverage", "runs")
+        val skipped = System.getProperty("ignoredCheckoutDirectories").split(",").toSet()
         val names = manifest.map { it.first }.toSet()
         val digests = manifest.map { it.second }.toSet()
         val offenders = mutableListOf<String>()

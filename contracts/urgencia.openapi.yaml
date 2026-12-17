@@ -406,11 +406,9 @@ paths:
               minLength: 1
               x-max-bytes: 2097152
               x-max-lines: 5000
-            example: '{"event_id":"51c2c87b-75e5-5a31-a45a-3cb9604af52b","paciente_id":"PAC-901","tipo":"llegada","fecha_hora":"2026-12-16T00:00:00-03:00"}
-
-              {"event_id":"bd391f0a-00a4-58c3-ab87-3b2ddd5f32b5","paciente_id":"PAC-901","tipo":"triage","fecha_hora":"2026-12-16T00:00:00-03:00","categoria":3}
-
-              '
+            example: |
+              {"event_id":"51c2c87b-75e5-5a31-a45a-3cb9604af52b","paciente_id":"PAC-901","tipo":"llegada","fecha_hora":"2026-12-16T00:00"}
+              {"event_id":"bd391f0a-00a4-58c3-ab87-3b2ddd5f32b5","paciente_id":"PAC-901","tipo":"triage","fecha_hora":"2026-12-16T00:00","categoria":3}
       responses:
         '202':
           description: Aceptado para procesamiento.

@@ -156,6 +156,20 @@ class OfficialContractTest {
     }
 
     @Test
+    fun importExampleCanBeReadLineByLineByTheChallengeAdapter() {
+        val operation = at(load("urgencia"), "paths", "/api/v1/imports", "post")
+        val example = text(operation, "requestBody", "content", "application/x-ndjson", "example")
+        val records = example.removeSuffix("\n").lines().mapIndexed { index, line ->
+            requireNotNull(JsonlEventAdapter.decode(line)) { "Invalid import example at line ${index + 1}" }
+        }
+        assertEquals(listOf("llegada", "triage"), records.map { it.event["tipo"] })
+        records.forEach {
+            assertEquals("2026-12-16T00:00", it.wallTime)
+            assertEquals("2026-12-16T00:00:00-03:00", it.event["fecha_hora"])
+        }
+    }
+
+    @Test
     fun apiEventSchemaKeepsExplicitZoneAndTheAdapterNormalisesBefore() {
         val spec = load("urgencia")
         val event = flat(text(spec, "components", "schemas", "Event", "description"))
@@ -245,6 +259,25 @@ class OfficialContractTest {
         val raw = flat(contractText("assignments"))
         assertTrue(raw.contains("Solo uncertain requiere mantener el bloqueo por incertidumbre"))
         assertTrue(raw.contains("El estado pending también representa una visita aún sin box por falta de capacidad"))
+    }
+
+    @Test
+    fun d2NoCapacityCannotClearAnUncertainEarlierAttempt() {
+        val spec = load("assignments")
+        val operation = at(spec, "paths", "/internal/v1/assignments/{operationId}", "get")
+        val examples = at(operation, "responses", "200", "content", "application/json", "examples")
+        assertEquals("uncertain", text(examples, "retenidaTrasVencimiento", "value", "resolution"))
+        assertEquals("no_capacity", text(examples, "sinCapacidad", "value", "resolution"))
+
+        val rule = flat(text(spec, "components", "schemas", "Resolution", "description"))
+        assertTrue(
+            rule.contains("no_capacity señala una respuesta sin cupo, insuficiente para descartar un intento incierto anterior."),
+            "no_capacity must not exclude a previous reservation whose outcome is unknown",
+        )
+        assertTrue(
+            rule.contains("Si un envío previo sigue incierto, conservar uncertain hasta conciliar."),
+            "an earlier uncertain attempt must remain uncertain until reconciliation",
+        )
     }
 
     @Test
