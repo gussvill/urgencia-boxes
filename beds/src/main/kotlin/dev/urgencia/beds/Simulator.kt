@@ -44,8 +44,15 @@ sealed interface Assignment {
     data class Conflict(val reason: String) : Assignment
 }
 
-/** The patient and visit a key was first seen with. The key keeps them until a reservation holds it. */
-data class Binding(val patient: String, val visit: String?)
+/**
+ * The patient and visit a key was first seen with. The key keeps them until a reservation holds it.
+ * The route of the official package has no visit to name, so a call without one is never "another visit": a key
+ * without a visit takes the first one a call names, and from then on every call that names one must name that one.
+ */
+data class Binding(val patient: String, val visit: String?) {
+    fun admits(patient: String, visit: String?): Boolean =
+        this.patient == patient && (this.visit == null || visit == null || this.visit == visit)
+}
 
 /** What a release did. A downed turn changes nothing and answers [UNAVAILABLE]. */
 enum class Release { RELEASED, UNKNOWN_KEY, NOT_HOLDER, UNAVAILABLE }
@@ -223,9 +230,10 @@ class BedSimulator(
 
     /**
      * Frees the box of [key] only for its holder: the box must be the one of the key and, when the reservation was
-     * made with a visit, so must the visit. A reservation made without one (the public route has no visit) is
-     * released by its key and box, and the caller that names the visit is the one that checked it. A key that was
-     * already released answers again without touching whoever holds the box now. A downed turn changes nothing.
+     * made with a visit, so must the visit. A reservation that has none (the public route has no visit to name, and
+     * no call has named one since) is released by its key and box, and the caller that names the visit is the one
+     * that checked it. A key that was already released answers again without touching whoever holds the box now.
+     * A downed turn changes nothing.
      */
     fun release(run: String, key: String, visit: String, box: String): Release = update(run) { state ->
         val held = state.holdings[key]
@@ -246,6 +254,7 @@ class BedSimulator(
         conflict(state, patient, key, visit)?.let { return Admission.Done(Assignment.Conflict(it)) }
         // From its first admitted call a key belongs to one identity, whatever the call ends with.
         if (key !in state.holdings) state.bindings.putIfAbsent(key, Binding(patient, visit))
+        nameVisit(state, key, visit)
         return when (state.mode) {
             SimulationMode.OFFLINE -> Admission.Done(Assignment.Unavailable) // already answered above
             SimulationMode.SUCCESS, SimulationMode.LOST_REPLY, SimulationMode.NO_CAPACITY ->
@@ -269,7 +278,7 @@ class BedSimulator(
         state.holdings[key]?.let { return Commit(Assignment.Assigned(it.patient, it.box), false) }
         val box = if (mode == SimulationMode.NO_CAPACITY) null else freeBox(state)
         if (box == null) return Commit(Assignment.NoCapacity, false)
-        state.holdings[key] = Holding(patient, visit, box, false)
+        state.holdings[key] = Holding(patient, state.bindings[key]?.visit ?: visit, box, false)
         state.bindings.remove(key)
         return Commit(Assignment.Assigned(patient, box), true)
     }
@@ -277,13 +286,21 @@ class BedSimulator(
     /**
      * A key is bound for good to the patient and visit of its first admitted call, and a patient holds one box at a
      * time. The identity of a key outlives a call that ended in 503 or in lack of capacity, or that is still waiting.
+     * A call that names no visit (the public route) is the owner of a key whatever its visit.
      */
     private fun conflict(state: RunState, patient: String, key: String, visit: String?): String? {
         val holding = state.holdings[key]
         val owner = if (holding != null) Binding(holding.patient, holding.visit) else state.bindings[key]
-        if (owner != null && owner != Binding(patient, visit)) return "key_conflict"
+        if (owner != null && !owner.admits(patient, visit)) return "key_conflict"
         if (holding != null) return if (holding.released) "key_closed" else null
         return if (state.holdings.values.any { !it.released && it.patient == patient }) "patient_conflict" else null
+    }
+
+    /** The first visit that a call names for a key that had none becomes the visit of the key, for good. */
+    private fun nameVisit(state: RunState, key: String, visit: String?) {
+        if (visit == null) return
+        state.holdings[key]?.takeIf { it.visit == null }?.let { state.holdings[key] = it.copy(visit = visit) }
+        state.bindings[key]?.takeIf { it.visit == null }?.let { state.bindings[key] = it.copy(visit = visit) }
     }
 
     private fun freeBox(state: RunState): String? {
