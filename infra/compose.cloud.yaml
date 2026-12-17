@@ -21,12 +21,15 @@ services:
       - "8080:8080"
     environment:
       PUBLIC_HOST: ${URGENCY_PUBLIC_HOST:?}
-    # The image answers only to the local names. Here the published one takes the place of localhost.
+    # The image answers only to the local names. Here the published one takes the place of localhost, and the visitor
+    # is the last address of X-Forwarded-For: only the content network reaches this port, and it adds that address.
     entrypoint: ["sh", "-ec"]
     command:
       - |
-        sed "s/\"localhost:8080\" 1;/\"$$PUBLIC_HOST\" 1;/" /etc/nginx/nginx.conf > /tmp/nginx.conf
-        grep -Fq "\"$$PUBLIC_HOST\" 1;" /tmp/nginx.conf
+        sed -e "s/\"localhost:8080\" 1;/\"$$PUBLIC_HOST\" public;/" \
+            -e "s|^    real_ip_header .*|& set_real_ip_from 0.0.0.0/0;|" /etc/nginx/nginx.conf > /tmp/nginx.conf
+        grep -Fq "\"$$PUBLIC_HOST\" public;" /tmp/nginx.conf
+        grep -Fq "set_real_ip_from 0.0.0.0/0;" /tmp/nginx.conf
         exec nginx -c /tmp/nginx.conf -g "daemon off;"
 
   app:
