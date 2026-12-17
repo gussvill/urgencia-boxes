@@ -162,7 +162,8 @@ class QueueHttpTest(
         val queue = read(session, "queue", "GET /api/v1/queue")
         val alerts = read(session, "alerts", "GET /api/v1/alerts")
 
-        assertEquals("2026-12-16T01:00:00-03:00", moved.text("now"))
+        // The arrival moved the clock to ten, and the advance moves it one hour more.
+        assertEquals("2026-12-16T11:00:00-03:00", moved.text("now"))
         assertEquals(2, moved.document()["revision"])
         assertEquals("no-store", queue.headers().firstValue("Cache-Control").orElse(null))
         assertEquals("live", queue.text("mode"))
