@@ -1,3 +1,74 @@
+import { useEffect, useRef, useState } from 'react'
+import { Refusal } from './components/CommandStatus'
+import { ShiftHeader } from './components/ShiftHeader'
+import { Workspace } from './components/Workspace'
+import { ShiftContext, useShift, useSnapshot } from './state/context'
+import { createShift, type State } from './state/shift'
+
 export function App() {
-  return <main />
+  const [shift] = useState(createShift)
+  useEffect(() => shift.start(), [shift])
+  return (
+    <ShiftContext value={shift}>
+      <Console />
+    </ShiftContext>
+  )
+}
+
+function Console() {
+  const shift = useShift()
+  const { state, news } = useSnapshot()
+  const title = useRef<HTMLHeadingElement>(null)
+  const asked = useRef(false)
+
+  // The button that asked for the shift disappears with the answer, and the focus cannot stay on it.
+  useEffect(() => {
+    if (state.phase !== 'open' || !asked.current) return
+    asked.current = false
+    title.current?.focus()
+  }, [state.phase])
+
+  function ask(request: () => void) {
+    asked.current = true
+    request()
+  }
+
+  return (
+    <main>
+      <header>
+        <h1 ref={title} tabIndex={-1}>Consola de urgencia</h1>
+        <p>Usa solo datos ficticios.</p>
+        {state.phase === 'open' && <ShiftHeader goToTitle={() => title.current?.focus()} />}
+      </header>
+      {state.phase === 'starting' && <p>Cargando el turno.</p>}
+      {state.phase === 'unreachable' && (
+        <div className="panel">
+          <p>El servicio no está disponible.</p>
+          <button type="button" onClick={() => ask(shift.retry)}>Reintentar</button>
+        </div>
+      )}
+      {state.phase === 'closed' && <Closed state={state} open={() => ask(shift.openSession)} />}
+      {state.phase === 'open' && <Workspace />}
+      <div role="log" aria-label="Novedades" className="visually-hidden">
+        {news.map(({ id, text }) => <p key={id}>{text}</p>)}
+      </div>
+    </main>
+  )
+}
+
+function Closed({ state, open }: { state: Extract<State, { phase: 'closed' }>; open: () => void }) {
+  const { ended, opening, failure } = state
+  return (
+    <div className="panel">
+      <p>
+        {ended
+          ? 'La sesión terminó. Sus turnos ya no están disponibles.'
+          : 'Todavía no tienes un turno. Al abrirlo, el servicio crea una cola vacía para esta sesión.'}
+      </p>
+      <button type="button" aria-disabled={opening} onClick={open}>Abrir turno</button>
+      {opening && <p>Abriendo el turno.</p>}
+      {failure?.uncertain && <p className="notice error">El servicio no está disponible. Inténtalo de nuevo.</p>}
+      {failure && !failure.uncertain && <Refusal failure={failure} />}
+    </div>
+  )
 }

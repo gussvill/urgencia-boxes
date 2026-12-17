@@ -42,6 +42,23 @@ describe('SCN-002 · W4 · a long wait raises the category once', () => {
     expect(announced().filter((text) => text === 'PAC-104 sube a C3.')).toHaveLength(1)
   })
 
+  it.each([
+    ['Segundos', 'Avanzar segundos', '0', 'Escribe un número entero de 1 a 86400.'],
+    ['Segundos', 'Avanzar segundos', '1.5', 'Escribe un número entero de 1 a 86400.'],
+    ['Avanzar hasta', 'Avanzar hasta esa hora', '11:05', 'Escribe una fecha y hora existentes, como 2026-12-16 11:00:01.'],
+    ['Avanzar hasta', 'Avanzar hasta esa hora', '2026-12-16 11:00:00', 'Elige una hora posterior a la del turno.'],
+    ['Avanzar hasta', 'Avanzar hasta esa hora', '2026-12-17 11:00:01', 'Cada avance admite 86400 segundos como máximo. Elige una hora más cercana.'],
+  ])('explains in %s an advance that the contract does not admit: %s %s', async (field, button, value, expected) => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    await goTo(user, 'Reloj y alertas')
+    await fill(user, field, value)
+    await user.click(screen.getByRole('button', { name: button }))
+    const input = screen.getByRole('textbox', { name: field })
+    expect(document.getElementById(input.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent).toBe(expected)
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(service.requests('advanceClock')).toHaveLength(0)
+  })
+
   it('explains the raise with the literal reason, the detection and both categories', async () => {
     const { user } = await openConsole(example.atElevenOhFive)
     await user.click(screen.getByRole('button', { name: 'PAC-104' }))

@@ -35,13 +35,18 @@ describe('W3 · files that cannot be imported', () => {
     await screen.findByText(nothingApplied)
     expect(findings()).toEqual(['Línea 2: no es un objeto JSON completo.'])
     expect(service.requests('importEvents')).toHaveLength(0)
+    await goTo(user, 'Cola')
     expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
+    await goTo(user, 'Archivo')
 
     acceptImport(service)
     await chooseFile(user, jsonl(arrival, triage))
     expect(screen.queryByRole('list', { name: 'Problemas del archivo' })).toBeNull()
     await user.click(importButton())
     await screen.findByRole('region', { name: 'Resultado de la reproducción' })
+    // The form forgets the imported file, so another click does not open a second run.
+    await user.click(importButton())
+    await waitFor(() => expect(findings()).toEqual(['Elige un archivo.']))
     expect(service.requests('importEvents')).toHaveLength(1)
   })
 
@@ -127,6 +132,18 @@ describe('W3 · files that cannot be imported', () => {
     await screen.findByRole('region', { name: 'Resultado de la reproducción' })
     const [first, second] = service.requests('importEvents')
     expect(second).toEqual(first)
+  })
+
+  it('asks for a file and explains a refusal by size as a limit of the service', async () => {
+    const { service, user } = await openImport()
+    await user.click(importButton())
+    await waitFor(() => expect(findings()).toEqual(['Elige un archivo.']))
+    service.on('importEvents', () => refusal(413, 'payload_too_large'))
+    await chooseFile(user, jsonl(arrival))
+    await user.click(importButton())
+    expect(await screen.findByText('El servicio rechazó el envío por su tamaño. El turno no cambió.')).toBeTruthy()
+    expect(findings()).toEqual([`El archivo mide ${jsonl(arrival).length} bytes. El contrato admite 2097152 bytes y 5000 líneas.`])
+    expect(screen.getByText(nothingApplied)).toBeTruthy()
   })
 
   it('waits for an import in progress and shows the reason of a blocked one', async () => {

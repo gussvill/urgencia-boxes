@@ -51,6 +51,20 @@ describe('W8 · A1 to A3 · the replay of a file after a reload', () => {
     expect(column('Resultado por línea', 'Línea')).toEqual(['12', '13'])
   })
 
+  it('shows the failed checks of the service with what it expected and observed', async () => {
+    const { service, user } = await openReplay()
+    service.shift = shift(1, { runId: 'run-13', mode: 'replay' })
+    service.evidence.set('run-13', {
+      ...imported('run-13', 1, [{ line: 1, eventId: 'ev-1', outcome: 'accepted', reason: null }]),
+      status: 'failed',
+      checks: [{ name: 'rows', passed: false, expected: '2', observed: '1' }],
+    })
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }))
+    await user.click(await screen.findByRole('button', { name: 'Ver el turno activo' }))
+    expect(await screen.findByText('La comprobación del servicio falló.')).toBeTruthy()
+    expect(screen.getByText('rows: incorrecta, esperaba 2 y observó 1')).toBeTruthy()
+  })
+
   it('presents the overlaps of the file as observations', async () => {
     const { user } = await openReplay()
     await goTo(user, 'Actividad')

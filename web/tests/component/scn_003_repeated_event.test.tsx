@@ -114,6 +114,26 @@ describe('SCN-003 · W8 · the answer of an event is lost', () => {
     expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-901'])
   })
 
+  it.each([
+    ['duplicate', undefined, 'Duplicado: el turno ya tenía este evento y no cambió.'],
+    ['rejected', 'time_regression', 'Rechazado: su hora es anterior al último evento aceptado de esa persona.'],
+  ])('recognizes in the history that the event was a %s', async (kind, reason, expected) => {
+    const { service, user } = await loseTheAnswer(false)
+    service.shift = shift(2, { ...arrival, activity: [{ at: at('10:00:00'), kind, patientId: 'PAC-901', eventId: 'ev-2', ...(reason && { reason }) }] })
+    await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))
+    expect(await lastResult().findByText(expected)).toBeTruthy()
+    expect(service.requests('recordEvent')).toHaveLength(1)
+  })
+
+  it('lets the person ask again when the check has no answer either', async () => {
+    const { service, user } = await loseTheAnswer(false)
+    service.on('readQueue', () => { throw new LostAnswer() })
+    await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText('El servicio no respondió a la consulta. Inténtalo de nuevo.')
+    expect(screen.queryByRole('button', { name: 'Reenviar la misma acción' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Consultar antes de reenviar' })).toBeTruthy()
+  })
+
   it('sends the same action again with its key when the history does not show it', async () => {
     const { service, user, after } = await loseTheAnswer(false)
     await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))

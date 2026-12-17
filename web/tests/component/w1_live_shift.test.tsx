@@ -127,6 +127,35 @@ describe('W1 · from an empty queue to the end of the care', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-901')
   })
 
+  it('starts the next draft at the time that the shift reached, with another identifier', async () => {
+    const { service, user } = await openConsole(shift(0))
+    service.on('recordEvent', () => {
+      service.shift = shift(1, { time: '10:30:00' })
+      return answer(200, { outcome: 'accepted', reason: null })
+    })
+    await goTo(user, 'Eventos')
+    const valueOf = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name }).value
+    const identifier = valueOf('Identificador del evento')
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    await lastResult().findByText('Aceptado: llegada de PAC-901.')
+    await waitFor(() => expect(valueOf('Fecha y hora del turno')).toBe('2026-12-16 10:30:00'))
+    expect(valueOf('Paciente')).toBe('')
+    expect(valueOf('Identificador del evento')).not.toBe(identifier)
+  })
+
+  it('keeps the data of a refused event and gives it another identifier', async () => {
+    const { service, user } = await openConsole(shift(0))
+    service.on('recordEvent', () => answer(200, { outcome: 'rejected', reason: 'invalid_transition' }))
+    await goTo(user, 'Eventos')
+    const identifier = screen.getByRole<HTMLInputElement>('textbox', { name: 'Identificador del evento' })
+    const used = identifier.value
+    await fill(user, 'Paciente', 'PAC-901')
+    await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
+    await waitFor(() => expect(identifier.value).not.toBe(used))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-901')
+  })
+
   it('asks before replacing a draft that has changes', async () => {
     const { user } = await openConsole(shift(1, { waitingTriage: [{ visitId: 'visit-1', patientId: 'PAC-901', arrivedAt: at('00:00:00') }] }))
     await goTo(user, 'Eventos')

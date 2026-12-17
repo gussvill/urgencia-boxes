@@ -24,6 +24,7 @@ describe('W8 · slow answers and lost connection', () => {
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     await waitFor(() => expect(announced()).toContain('Conexión restablecida.'))
     expect(document.activeElement).toBe(field)
+    await goTo(user, 'Cola')
     expect(column('Cola de espera', 'Espera')[0]).toBe('40 min 1 s')
   })
 
@@ -58,6 +59,13 @@ describe('W8 · slow answers and lost connection', () => {
     await pass(120_000)
     expect(reads()).toBe(5)
     visibility.mockRestore()
+  })
+
+  it('does not call a refused reading a lost connection', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('readQueue', () => answer(429, { code: 'write_quota' }, { 'Retry-After': '20' }))
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }))
+    expect(await screen.findByText('El servicio no entregó la última lectura (write_quota). Los datos son de la revisión 9.')).toBeTruthy()
   })
 
   it('shows that an action is waiting and ignores a second click', async () => {

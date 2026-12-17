@@ -123,7 +123,7 @@ export class Service {
         headers: { 'Content-Type': 'application/json', ...reply.headers },
       })
     } catch (error) {
-      if (error instanceof LostAnswer) throw new TypeError('Failed to fetch')
+      if (error instanceof LostAnswer) throw new TypeError('Failed to fetch', { cause: error })
       problems.push(String(error))
       throw error
     }

@@ -1,14 +1,93 @@
-import type { Operations } from './contract'
+import { operations, type Error as ErrorDocument, type Operations } from './contract'
 
-interface CallOptions<K extends keyof Operations> {
+export type OperationId = keyof Operations
+
+export interface CallOptions<K extends OperationId> {
   params?: Operations[K]['params']
   body?: Operations[K]['body']
   csrfToken?: string
+  /** The same key in two calls makes the service apply the action once. */
   key?: string
 }
 
-export class ServiceFailure extends Error {}
+interface Details {
+  status?: number
+  detail?: string
+  traceId?: string
+  retryAfter?: number
+}
 
-export function call<K extends keyof Operations>(id: K, options: CallOptions<K> = {}): Promise<Operations[K]['response']> {
-  return Promise.reject(new Error(`${id} is not available${options.key ?? ''}`))
+/** A call without the answer of the contract, with the code that the service gave or one that describes the failure. */
+export class ServiceFailure extends Error {
+  readonly status: number | undefined
+  readonly detail: string | undefined
+  readonly traceId: string | undefined
+  /** Seconds that the service asks to wait. */
+  readonly retryAfter: number | undefined
+  /** The service may have applied the action: only the same key can repeat it. */
+  readonly uncertain: boolean
+
+  constructor(readonly code: string, details: Details = {}) {
+    super(code)
+    this.status = details.status
+    this.detail = details.detail
+    this.traceId = details.traceId
+    this.retryAfter = details.retryAfter
+    this.uncertain = details.status === undefined || details.status < 400 || details.status >= 500
+  }
+}
+
+// The proxy waits 30 seconds for the application, so an action outlives that limit.
+const patience = { GET: 10_000, POST: 40_000 }
+
+export async function call<K extends OperationId>(id: K, options: CallOptions<K> = {}): Promise<Operations[K]['response']> {
+  const { method, path, success, contentType, csrf } = operations[id]
+  const { body, csrfToken, key } = options
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (contentType) headers['Content-Type'] = contentType
+  if (csrf && csrfToken) headers['X-CSRF-Token'] = csrfToken
+  if (key) headers['Idempotency-Key'] = key
+
+  const waiting = new AbortController()
+  const timer = setTimeout(() => waiting.abort(), patience[method])
+  try {
+    const answer = await fetch(path.replace('{runId}', encodeURIComponent(options.params?.runId ?? '')), {
+      method,
+      headers,
+      body: body === undefined || body instanceof Uint8Array ? body : JSON.stringify(body),
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: waiting.signal,
+    })
+    const content = parse(await answer.text())
+    if (answer.status === success && content) return content as Operations[K]['response']
+    throw failureOf(answer, content)
+  } catch (reason) {
+    if (reason instanceof ServiceFailure) throw reason
+    throw new ServiceFailure('no_answer')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function parse(text: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === 'object' && value !== null ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function failureOf(answer: Response, content: object | undefined): ServiceFailure {
+  const { status } = answer
+  if (status < 400) return new ServiceFailure('unreadable_answer', { status })
+  const { code, message, traceId } = (content ?? {}) as Partial<ErrorDocument>
+  const wait = Number(answer.headers.get('Retry-After') ?? NaN)
+  return new ServiceFailure(code ?? `http_${status}`, {
+    status,
+    detail: message,
+    traceId,
+    retryAfter: Number.isFinite(wait) ? wait : undefined,
+  })
 }

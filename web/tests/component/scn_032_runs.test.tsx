@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
-import { alerts, column, fill, goTo, kindOfShift, openConsole, startShift } from '../support/console'
+import { alerts, announced, column, fill, goTo, kindOfShift, openConsole, startShift } from '../support/console'
 import { answer, LostAnswer, Service } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
@@ -32,6 +32,24 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(screen.queryByText('PAC-104')).toBeNull()
     await goTo(user, 'Reloj y alertas')
     expect(screen.getByText('El turno no tiene alertas.')).toBeTruthy()
+  })
+
+  it('drops the late answer of an action of the previous run', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    openEmptyRun(service)
+    service.on('advanceClock', () => answer(200, { now: example.oneSecondLater.queue.simulatedAt, revision: 10 }))
+    const release = service.hold('advanceClock')
+    await goTo(user, 'Reloj y alertas')
+    await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
+    await startShift(user, 'Turno vacío')
+    await screen.findByText('La cola está vacía.')
+    const before = announced()
+
+    release()
+    await later()
+    expect(announced()).toEqual(before)
+    expect(screen.queryByText(/^El reloj del turno marca/)).toBeNull()
+    expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 00:00:00')
   })
 
   it('never goes back to an older revision of the same run', async () => {
@@ -110,6 +128,22 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(second).toEqual(first)
   })
 
+  it('recognizes that the lost start may have opened the run that is active now', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('startScenario', () => {
+      service.shift = shift(0, { runId: 'run-2' })
+      throw new LostAnswer()
+    })
+    await startShift(user, 'Turno vacío')
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText(/^El turno activo es otro y puede ser el que pidió esta acción\./)
+    expect(screen.getByText('El turno activo cambió fuera de esta página.')).toBeTruthy()
+    openEmptyRun(service)
+    await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
+    await screen.findByText('La cola está vacía.')
+    expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
+  })
+
   it('tells the isolated example from the live shift, also after a reload', async () => {
     const { service, user } = await openConsole(shift(0, { runId: 'run-0' }))
     expect(kindOfShift()).toBe('Operación en vivo')
@@ -144,6 +178,18 @@ describe('SCN-032 · the session decides what is visible', () => {
     await user.click(screen.getByRole('button', { name: 'Abrir turno' }))
     await screen.findByText('La cola está vacía.')
     expect(service.requests('createSession')).toHaveLength(1)
+  })
+
+  it('explains a refused opening and lets the person try again', async () => {
+    const service = new Service(undefined)
+    const user = userEvent.setup()
+    service.on('createSession', () => answer(429, { code: 'session_quota' }, { 'Retry-After': '3' }))
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Abrir turno' }))
+    await screen.findByText('Se alcanzó el límite de sesiones nuevas. Vuelve a intentarlo en 3 s.')
+    service.on('createSession', () => { throw new LostAnswer() })
+    await user.click(screen.getByRole('button', { name: 'Abrir turno' }))
+    expect(await screen.findByText('El servicio no está disponible. Inténtalo de nuevo.')).toBeTruthy()
   })
 
   it('shows the active run of the session instead of opening a second session', async () => {
