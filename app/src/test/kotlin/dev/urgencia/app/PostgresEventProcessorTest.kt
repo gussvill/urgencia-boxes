@@ -241,6 +241,25 @@ class PostgresEventProcessorTest : EventScenariosTest() {
     }
 
     @Test
+    fun theEventsOfASessionLeaveWithItWhenTheExpiredSessionsAreDeleted() {
+        val next = "$run-next"
+        send(arrival("EV-1", "PAC-1", "10:00"))
+        send(triage("EV-2", "PAC-1", "10:05"))
+        startRun(session, next)
+        send(arrival("EV-3", "PAC-2", "10:10"))
+        assertEquals(listOf(1L, 1L), listOf(run, next).map { countOf("run_state", "run_id", it) })
+        assertEquals(listOf(2L, 1L), listOf(run, next).map { countOf("received_event", "run_id", it) })
+        assertEquals(3L, countOf("event_reply", "session_digest", session))
+
+        sessions().removeExpired(clock.now, clock.now, clock.now)
+
+        assertEquals(listOf(0L, 0L), listOf(run, next).map { countOf("run_state", "run_id", it) })
+        assertEquals(listOf(0L, 0L), listOf(run, next).map { countOf("received_event", "run_id", it) })
+        assertEquals(0L, countOf("session_action", "session_digest", session))
+        assertEquals(0L, countOf("event_reply", "session_digest", session))
+    }
+
+    @Test
     fun readingTheRunStoresNothingUntilTheFirstEventArrives() {
         val empty = history()
         processor.cut(run, at("12:00"))
