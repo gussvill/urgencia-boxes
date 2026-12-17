@@ -114,7 +114,6 @@ class AssignmentsApiTest : ServiceScenarios() {
         assertCode(422, "invalid_request", api.release("op-1", post("{\"runId\":\"run-1\",\"visitId\":\"v\",\"box\":\"\"}")))
 
         assertAnswer(200, mapOf("mode" to "fail_twice"), api.simulation(post("{\"runId\":\"run-1\",\"mode\":\"fail_twice\"}")))
-        assertCode(409, "closure_unavailable", api.simulation(post("{\"runId\":\"run-1\",\"mode\":\"sealed_absent\",\"operationId\":\"op-1\"}")))
         for (wrong in listOf(
             "{\"runId\":\"run-1\"}", "{\"runId\":\"run-1\",\"mode\":\"fast\"}", "{\"runId\":\"run-1\",\"mode\":\"sealed_absent\"}",
             "{\"runId\":\"run-1\",\"mode\":\"success\",\"operationId\":\"op-1\"}",
@@ -125,6 +124,21 @@ class AssignmentsApiTest : ServiceScenarios() {
         assertCode(409, "simulation_refused", api.simulation(post("{\"runId\":\"run-1\",\"mode\":\"success\"}")))
         beds.command = Command.UNAVAILABLE
         assertCode(503, "beds_unavailable", api.simulation(post("{\"runId\":\"run-1\",\"mode\":\"success\"}")))
+    }
+
+    @Test
+    fun scn027_nobodyCanCloseAKeyForGoodNotEvenForADoubt() {
+        beds.script("op-1", Expired, Expired, Expired)
+        val key = admit("op-1").also { work(it) }
+        val before = operation(key)
+        for (operation in listOf("op-1", "op-9")) {
+            assertCode(
+                409, "closure_unavailable",
+                api.simulation(post("{\"runId\":\"run-1\",\"mode\":\"sealed_absent\",\"operationId\":\"$operation\"}")),
+            )
+        }
+        assertEquals(0, beds.modes.size, "the bed system is not asked for what it cannot do")
+        assertEquals(before, operation(key))
     }
 
     @Test

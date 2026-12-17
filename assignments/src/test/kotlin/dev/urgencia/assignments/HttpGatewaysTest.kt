@@ -176,11 +176,12 @@ class HttpGatewaysTest {
         }
         assertEquals(Found("BOX-3"), read(200, "{\"operationId\":\"op-21\",\"box\":\"BOX-3\"}"))
         assertEquals("GET /internal/v1/reservations/op-21?runId=run-1", requests.last().line)
-        assertEquals(Sealed("fence-21"), read(200, "{\"operationId\":\"op-21\",\"resolution\":\"sealed_absent\",\"closureId\":\"fence-21\"}"))
         assertEquals(NotFound, read(404, "{\"code\":\"reservation_not_found\"}"))
         for ((status, body) in listOf(
             404 to "", 404 to "{\"code\":\"not_found\"}", 200 to "{\"operationId\":\"op-99\",\"box\":\"BOX-3\"}", 200 to "{\"operationId\":\"op-21\"}",
-            200 to "{\"operationId\":\"op-21\",\"resolution\":\"sealed_absent\"}", 503 to "", 403 to "",
+            503 to "", 403 to "",
+            // No bed system can guarantee this, so nobody believes it.
+            200 to "{\"operationId\":\"op-21\",\"resolution\":\"sealed_absent\",\"closureId\":\"fence-21\"}",
         )) {
             assertEquals(Unreadable, read(status, body), "$status $body")
         }
@@ -200,8 +201,6 @@ class HttpGatewaysTest {
         reply = { it.send(200, "{\"mode\":\"offline\"}") }
         assertEquals(Command.DONE, beds().simulate("run-1", Mode.OFFLINE, null))
         assertEquals("{\"runId\":\"run-1\",\"mode\":\"offline\"}", requests.last().body)
-        assertEquals(Command.DONE, beds().simulate("run-1", Mode.SEALED_ABSENT, "op-21"))
-        assertEquals("{\"runId\":\"run-1\",\"mode\":\"sealed_absent\",\"operationId\":\"op-21\"}", requests.last().body)
         for ((status, command) in listOf(409 to Command.REFUSED, 404 to Command.REFUSED, 403 to Command.REFUSED, 503 to Command.UNAVAILABLE)) {
             reply = { it.send(status, "{\"code\":\"x\"}") }
             assertEquals(command, beds().simulate("run-1", Mode.SUCCESS, null))

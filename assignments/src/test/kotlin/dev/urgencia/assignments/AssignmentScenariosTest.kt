@@ -300,36 +300,28 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
     }
 
     @Test
-    fun scn027_theExtensionNamesTheKeyAndOnlyItsClosureProvesAbsence() {
+    fun scn027_noReadingEndsADoubtUnlessItNamesTheHolder() {
         beds.script("op-1", Expired, Expired, Expired)
         beds.script("op-2", Expired, NoCapacity)
-        val sealed = admit("op-1").also { work(it) }
+        val doubt = admit("op-1").also { work(it) }
         val found = admit("op-2").also { work(it) }
-        beds.reading = { NotFound }
-        assertEquals(Resolution.UNCERTAIN, (service.reconcile(sealed) as Reconciled).operation.resolution)
+        for (reading in listOf(NotFound, Listed(emptyList()), NotFound)) {
+            beds.reading = { reading }
+            later()
+            val after = (service.reconcile(doubt) as Reconciled).operation
+            assertEquals(listOf(Status.PENDING, Resolution.UNCERTAIN, null), listOf(after.status, after.resolution, after.box))
+        }
+        work(doubt)
+        assertEquals(3, sends(doubt).size)
 
-        assertEquals(Command.DONE, service.simulate("run-1", Mode.SEALED_ABSENT, "op-1"))
-        assertEquals(Resolution.UNCERTAIN, operation(sealed).resolution, "the change of mode proves nothing")
-        beds.reading = { if (it == sealed) Sealed("fence-1") else Found("BOX-6") }
-        val closed = (service.reconcile(sealed) as Reconciled).operation
-        assertEquals(listOf(Resolution.SEALED_ABSENT, "fence-1", Status.PENDING), listOf(closed.resolution, closed.closureId, closed.status))
+        beds.reading = { if (it == found) Found("BOX-6") else NotFound }
         assertEquals("BOX-6", (service.reconcile(found) as Reconciled).operation.box)
-
-        // A late answer cannot undo a closure, and the closed key is never sent again.
-        work(sealed)
-        assertEquals(closed.state(), (service.reconcile(sealed) as Reconciled).operation.state())
-        assertEquals(3, sends(sealed).size)
-        assertEquals("fence-1", urgency.results(sealed).last()["closureId"])
+        assertEquals(Resolution.UNCERTAIN, operation(doubt).resolution)
+        assertEquals(setOf("processing", "uncertain"), urgency.results(doubt).map { it["resolution"] }.toSet())
     }
 
     @Test
-    fun onlyAPendingDoubtOfTheRunCanBeClosed() {
-        beds.script("op-1", Assigned("BOX-1"))
-        admit("op-1").also { work(it) }
-        assertEquals(Command.REFUSED, service.simulate("run-1", Mode.SEALED_ABSENT, "op-1"))
-        assertEquals(Command.REFUSED, service.simulate("run-1", Mode.SEALED_ABSENT, "op-none"))
-        assertEquals(0, beds.modes.size)
-
+    fun theModeOfARunChangesOnlyWhenTheBedSystemAgrees() {
         assertEquals(Command.DONE, service.simulate("run-1", Mode.OFFLINE, null))
         assertEquals(Mode.OFFLINE, circuit().mode)
         beds.command = Command.UNAVAILABLE

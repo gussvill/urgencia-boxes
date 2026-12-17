@@ -273,9 +273,10 @@ abstract class OrderScenariosTest {
                 doubt = doubt || row[ordinal] == "T"
             }
             uncertain(operation, ++version)
-            assertEquals(row[6].toInt(), alerts("pending_box").count { it["patientId"] == patient }, row[0])
-            assertEquals(row[5].toInt(), rows(queue(), "pendingOperations").count { it["patientId"] == patient && it["status"] == "pending" }, row[0])
             assertEquals(row[4].toInt(), shown(operation)["attempts"], row[0])
+            assertEquals(row[5].toBoolean(), stores.events.transaction { stores.orders.orders(run) }.count { it.patientId == patient } == 1, row[0])
+            assertEquals(row[6].toInt(), rows(queue(), "pendingOperations").count { it["patientId"] == patient && it["status"] == "pending" }, row[0])
+            assertEquals(row[7].toInt(), alerts("pending_box").count { it["patientId"] == patient }, row[0])
         }
         assertEquals(listOf(24, 16), metrics())
     }
@@ -377,7 +378,7 @@ abstract class OrderScenariosTest {
         assertCode(404, "not_found", orders.result("op-unknown", mapOf("runId" to run, "visitId" to "visit-PAC-103") + attempt))
         for (wrong in listOf(
             state("reserved", "confirmed", 2, 4), state("reserved", "uncertain", 2, 4, "BOX-1"), state("pending", "uncertain", 0, 4),
-            state("pending", "sealed_absent", 3, 4), state("pending", "permanent_error", 3, 4), state("processing", "processing", 4, 4),
+            state("pending", "permanent_error", 3, 4), state("processing", "processing", 4, 4),
             state("processing", "uncertain", 0, 4), state("cancelled", "cancelled", 1, 4, "BOX-1"), state("processing", "processing", 2, 0),
             state("processing", "processing", 3, 4) + ("blockedReason" to "manual_pause"), attempt + ("circuitOpen" to true),
             attempt + ("reservations" to 1), attempt + ("other" to 1), attempt - "resolution", attempt + ("attempts" to "2"),
@@ -390,6 +391,22 @@ abstract class OrderScenariosTest {
         assertCode(409, "result_conflict", result(operation, state("pending", "uncertain", 3, 6)))
         assertCode(409, "result_conflict", result(operation, state("reserved", "confirmed", 3, 6, "BOX-02")))
         assertEquals("BOX-01", shown(operation)["box"])
+    }
+
+    @Test
+    fun scn022_aDoubtEndsOnlyWithAHolder() {
+        waiting("PAC-103", "01:00", 2)
+        val operation = ordered()
+        accepted(operation, state("processing", "uncertain", 1, 2))
+        val without = listOf(
+            state("processing", "processing", 2, 3), state("pending", "no_capacity", 2, 3), state("cancelled", "cancelled", 1, 3),
+            state("pending", "permanent_error", 2, 3) + ("errorCode" to "access_denied"),
+        )
+        without.forEach { assertCode(409, "result_conflict", result(operation, it)) }
+        uncertain(operation, 4)
+        (without + state("processing", "uncertain", 3, 5)).forEach { assertCode(409, "result_conflict", result(operation, it + ("resultVersion" to 5) + ("attempts" to 3))) }
+        assertEquals("uncertain" to false, shown(operation)["resolution"] to item("PAC-103")["eligible"])
+        accepted(operation, state("reserved", "confirmed", 3, 5, "BOX-01"))
     }
 
     @Test
@@ -507,6 +524,21 @@ abstract class OrderScenariosTest {
         assertEquals(false, queue()["circuitOpen"])
     }
 
+    @Test
+    fun scn036_aProtectionThatOpensAgainTakesBackThePermissionsGivenBefore() {
+        waiting("PAC-103", "01:00", 2)
+        val operation = ordered()
+        accepted(operation, state("processing", "processing", 1, 2) + mapOf("blockedReason" to "circuit_open", "circuitOpen" to true, "circuitRevision" to 1))
+        accepted(operation, state("processing", "processing", 1, 3) + mapOf("blockedReason" to "circuit_open", "circuitOpen" to false, "circuitRevision" to 2))
+        control("resume")
+        assertPermission(operation, true)
+        accepted(operation, state("processing", "processing", 1, 4) + mapOf("blockedReason" to "circuit_open", "circuitOpen" to true, "circuitRevision" to 3))
+        accepted(operation, state("processing", "processing", 1, 5) + mapOf("blockedReason" to "circuit_open", "circuitOpen" to false, "circuitRevision" to 4))
+        assertPermission(operation, false, "circuit_open")
+        control("resume")
+        assertPermission(operation, true)
+    }
+
     // Boxes
 
     @Test
@@ -603,47 +635,35 @@ abstract class OrderScenariosTest {
     }
 
     @Test
-    fun scn027_aSealedOrderGivesOnePermissionForOneNewOrder() {
+    fun scn027_withoutADefinitiveClosureThereIsNeverAnotherOrder() {
         waiting("PAC-103", "01:00", 2)
         val operation = ordered()
         uncertain(operation)
-        assertCode(409, "closure_not_proven", control("reauthorize", operation, "fence-1"))
-        accepted(operation, state("pending", "sealed_absent", 3, 6) + ("closureId" to "fence-1"))
-        assertEquals(listOf("pending", false), item("PAC-103").let { listOf(it["boxStatus"], it["eligible"]) })
+        val before = queue()
+        val closed = state("pending", "sealed_absent", 3, 6) + ("closureId" to "fence-1")
+        // No bed system can guarantee a closure, so one that arrives anyway does not end the doubt.
+        assertCode(409, "result_conflict", result(operation, closed))
+        assignments.reconciled = { GatewayAnswer(200, closed + ("operationId" to it)) }
+        assertCode(503, "assignments_unavailable", control("reconcile"))
+        for ((order, closure) in listOf(operation to "fence-1", operation to "fence-2", "op-unknown" to "fence-1")) {
+            assertCode(409, "closure_not_proven", control("reauthorize", order, closure))
+        }
+        for (order in listOf(operation, "op-unknown")) {
+            assertCode(409, "closure_unavailable", orders.simulate(session, "seal-$order", "sealed_absent", order))
+        }
+        assertEquals(emptyList<Any>(), assignments.modes, "nobody is asked for what it cannot do")
+        assertEquals(before, queue())
+
         assertCode(409, "no_eligible_visit", dispatch())
-        assertCode(409, "result_conflict", result(operation, state("reserved", "confirmed", 3, 7, "BOX-01")))
-        assertCode(409, "closure_not_proven", control("reauthorize", operation, "fence-2"))
-        assertCode(409, "closure_not_proven", control("reauthorize", "op-unknown", "fence-1"))
-
-        val permit = control("reauthorize", operation, "fence-1", "permit-1")
-        assertNull(ContractSchema.fault("post", "/api/v1/control", 200, body(permit)))
-        assertEquals(operation, body(permit)["operationId"])
-        assertEquals(permit.body, control("reauthorize", operation, "fence-1", "permit-1").body, "the same action returns the same permission")
-        assertCode(409, "already_authorized", control("reauthorize", operation, "fence-1", "permit-2"))
-        assertEquals(listOf("unassigned", true), item("PAC-103").let { listOf(it["boxStatus"], it["eligible"]) })
-        assertEquals(body(permit)["authorizationId"], rows(queue(), "pendingOperations").single()["authorizationId"])
-
-        val second = ordered()
-        assertNotEquals(operation, second)
-        assertEquals(operation, order(second).replaces)
-        assertEquals(listOf(second), rows(queue(), "pendingOperations").map { it["operationId"] })
-        assertEquals(emptyList<Any>(), alerts("pending_box"))
-        assertCode(409, "already_authorized", control("reauthorize", operation, "fence-1", "permit-3"))
-        assertEquals(listOf("none>processing", "processing>pending", "pending>sealed_absent", "sealed_absent>reauthorized"), steps(operation))
-        uncertain(second)
+        control("pause")
+        control("resume")
+        advance(7200)
+        start()
+        assertCode(409, "no_eligible_visit", dispatch())
+        assertEquals(listOf("uncertain"), rows(queue(), "pendingOperations").map { it["resolution"] })
         assertEquals(1, alerts("pending_box").size)
-        assertCode(409, "no_eligible_visit", dispatch())
-    }
-
-    @Test
-    fun aPermissionNeedsAVisitThatStillWaits() {
-        waiting("PAC-103", "01:00", 2)
-        val operation = ordered()
-        uncertain(operation)
-        accepted(operation, state("pending", "sealed_absent", 3, 6) + ("closureId" to "fence-1"))
-        begin("PAC-103", "01:30", "BOX-07")
-        assertCode(409, "visit_not_waiting", control("reauthorize", operation, "fence-1"))
-        assertEquals(emptyList<Any>(), rows(queue(), "pendingOperations"))
+        assertEquals(1, stores.events.transaction { stores.orders.orders(run) }.size)
+        assertEquals(listOf("none>processing", "processing>pending"), steps(operation))
     }
 
     // The controls that ask Asignaciones
@@ -713,21 +733,6 @@ abstract class OrderScenariosTest {
         assertCode(503, "assignments_unavailable", orders.simulate(session, "mode-2", "offline", null))
         assertCode(503, "assignments_unavailable", control("outage"))
         assertEquals("fail_twice", queue()["simulationMode"])
-    }
-
-    @Test
-    fun scn027_onlyADoubtOfThisRunCanAskForAClosureAndTheAnswerProvesNothing() {
-        waiting("PAC-103", "01:00", 2)
-        val operation = ordered()
-        assertCode(409, "closure_unavailable", orders.simulate(run, "seal-1", "sealed_absent", operation))
-        assertCode(409, "closure_unavailable", orders.simulate(run, "seal-1", "sealed_absent", "op-unknown"))
-        uncertain(operation)
-        assignments.simulated = GatewayAnswer(409, mapOf("code" to "closure_unavailable"))
-        assertCode(409, "closure_unavailable", orders.simulate(run, "seal-1", "sealed_absent", operation))
-        assignments.simulated = GatewayAnswer(200)
-        assertEquals(mapOf("mode" to "sealed_absent"), body(orders.simulate(run, "seal-1", "sealed_absent", operation)))
-        assertEquals(listOf("pending", "normal"), listOf(shown(operation)["status"], queue()["simulationMode"]))
-        assertEquals(1, alerts("pending_box").size)
     }
 
     @Test
