@@ -143,7 +143,7 @@ class EventsApiTest {
                 val answer = mvc.perform(request).andReturn().response
                 assertEquals(503, answer.status)
                 assertEquals("""{"code":"storage_unavailable"}""", answer.contentAsString)
-                assertTrue(answer.contentType.startsWith(MediaType.APPLICATION_JSON_VALUE))
+                assertTrue(answer.contentType?.startsWith(MediaType.APPLICATION_JSON_VALUE) == true)
                 assertFalse(answer.contentAsString.contains("hunter2"))
             }
         }
