@@ -13,7 +13,7 @@
     "build": "vite build",
     "contract": "node scripts/contract.ts",
     "test": "vitest run",
-    "test:component": "vitest run tests/component",
+    "test:component": "vitest run tests/component --reporter=default --reporter=junit --outputFile.junit=../build/suite-reports/componentTest.xml",
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {

@@ -81,6 +81,9 @@ tasks.register<Exec>("componentTest") {
     dependsOn(webInstall)
     workingDir("web")
     commandLine("npm", "run", "test:component")
+    outputs.file("build/suite-reports/componentTest.xml")
+    // The report proves that the suite ran, so an earlier one never replaces a run.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register("inputContractTest") {
