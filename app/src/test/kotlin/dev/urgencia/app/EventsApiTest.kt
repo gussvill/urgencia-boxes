@@ -1,15 +1,18 @@
 package dev.urgencia.app
 
+import java.time.Clock
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.transaction.CannotCreateTransactionException
 
 /** The checks of the event routes, in the order the contract lists them (E2). */
@@ -121,14 +124,41 @@ class EventsApiTest {
     }
 
     @Test
-    fun aStorageFailureIsAnsweredUnavailableWithoutItsDetail() {
+    fun aStorageFailureIsAnsweredUnavailableByBothRoutesWithoutItsDetail() {
         val detail = "password=hunter2 host=db.internal"
+        val scopes = StaticListableBeanFactory().also { it.addBean("scope", RunScope { "run-api" }) }
 
-        for (error in listOf(DataAccessResourceFailureException(detail), CannotCreateTransactionException(detail))) {
-            val response = api().storage(error)
-            assertFailure(503, "storage_unavailable", response)
-            assertNotNull(response.body)
-            assertFalse(response.body!!.contains("hunter2"))
+        for (cause in listOf(DataAccessResourceFailureException(detail), CannotCreateTransactionException(detail))) {
+            val unavailable = object : EventStore by EventProcessorTest.MemoryStore() {
+                override fun <T> transaction(work: () -> T): T = throw cause
+            }
+            val api = EventsApi(EventProcessor(unavailable, Clock.systemUTC()), scopes.getBeanProvider(RunScope::class.java))
+            val mvc = MockMvcBuilders.standaloneSetup(api).build()
+            val requests = listOf(
+                MockMvcRequestBuilders.post("/api/v1/events").contentType(MediaType.APPLICATION_JSON)
+                    .header("Idempotency-Key", "key-1").content(arrival),
+                MockMvcRequestBuilders.get("/api/v1/history"),
+            )
+            for (request in requests) {
+                val answer = mvc.perform(request).andReturn().response
+                assertEquals(503, answer.status)
+                assertEquals("""{"code":"storage_unavailable"}""", answer.contentAsString)
+                assertTrue(answer.contentType.startsWith(MediaType.APPLICATION_JSON_VALUE))
+                assertFalse(answer.contentAsString.contains("hunter2"))
+            }
         }
+    }
+
+    @Test
+    fun whenTwoRulesAreBrokenTheFirstOneOfTheDocumentedOrderAnswers() {
+        val garbage = "{"
+        val tooLarge = "{".repeat(16 * 1024 + 1)
+
+        assertFailure(401, "session_required", api(null).record(post(garbage, "text/plain", *emptyArray())))
+        assertFailure(415, "unsupported_media_type", api().record(post(tooLarge, "text/plain", *emptyArray())))
+        assertFailure(400, "idempotency_key_required", api().record(post(tooLarge, "application/json", *emptyArray())))
+        assertFailure(413, "payload_too_large", api().record(post(tooLarge)))
+        assertFailure(400, "malformed_body", api().record(post(garbage)))
+        assertFailure(422, "invalid_event", api().record(post("""{"event_id":"EV-1"}""")))
     }
 }
