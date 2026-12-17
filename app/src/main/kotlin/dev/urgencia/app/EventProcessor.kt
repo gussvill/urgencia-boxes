@@ -63,8 +63,15 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
             else -> Refuse(VisitFlow.EVENT_ID_CONFLICT)
         }
         val admitted = verdict as? Admit
-        // A valid event can only move the clock within limits. Outside them the request has no effect at all.
-        if (admitted != null) limit(run, event.at)?.let { return failure(422, it) }
+        // A valid event can only move the clock within limits. Outside them the request changes nothing of the run,
+        // but its refusal is stored under the key, so retrying it answers the same and the key stays bound to it.
+        if (admitted != null) {
+            limit(run, event.at)?.let { code ->
+                val refusal = failure(422, code)
+                store.record(runId, key, StoredReply(digest, refusal.status, refusal.body))
+                return refusal
+            }
+        }
         val receipt = run.receipts + 1
         val sequence = if (admitted != null) run.sequence + 1 else null
         val holder = if (admitted != null && event.kind == EventKind.CARE_START) {
