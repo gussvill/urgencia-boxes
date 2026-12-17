@@ -52,6 +52,10 @@ cd web && npm ci && npm run dev
 
 La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 
+## Publicación en AWS
+
+La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya sus tareas con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
+
 ## Importación de eventos
 
 Cada línea del JSONL es un único objeto JSON. El adaptador Kotlin (`JsonlEventAdapter`) conserva todos los campos originales, separa la hora recibida del evento normalizado y mantiene los números exactos. Lee `fecha_hora` con el formato local `yyyy-MM-ddTHH:mm` en `America/Santiago`, sin zona explícita y sin segundos. La API exige segundos y desplazamiento, por eso `2026-12-16T11:05` se convierte en `2026-12-16T11:05:00-03:00` y `2026-06-15T10:00` en `2026-06-15T10:00:00-04:00`. El adaptador rechaza fechas imposibles, precisión distinta, zonas explícitas, horas locales ambiguas o inexistentes por cambio de horario (por ejemplo `2026-04-04T23:30` y `2026-09-06T00:30`), líneas truncadas, objetos adicionales, varias líneas y claves repetidas en cualquier nivel. Las horas históricas cuyo desplazamiento local tiene segundos, como `1900-01-12T17:30` (UTC-04:42:45), se escriben en UTC (`1900-01-12T22:12:45Z`) para el mismo instante, y la hora recibida se conserva. `EventTime.parse` sigue aceptando solo desplazamiento explícito sin segundos en el desplazamiento. El adaptador solo normaliza cada línea. La secuencia la valida el procesador de eventos que describe `docs/eventos.md`, sobre los eventos que recibe por la API; la importación de un día completo a una corrida de reproducción es `POST /api/v1/imports` y se describe en `docs/cola.md`.
