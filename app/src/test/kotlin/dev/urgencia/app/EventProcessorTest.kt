@@ -24,10 +24,10 @@ class EventProcessorTest : EventScenariosTest() {
 
         override fun <T> transaction(work: () -> T): T = guard.withLock(work)
 
-        override fun run(runId: String, now: Instant): RunState =
-            states.getOrPut(runId) { RunState(runId, 0, RunClock.ORIGIN, now, 0, 0) }
+        // Reading a run that has no state yet answers its origin and stores nothing; only the lock creates it.
+        override fun run(runId: String, now: Instant): RunState = states[runId] ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
 
-        override fun lock(runId: String, now: Instant): RunState = run(runId, now)
+        override fun lock(runId: String, now: Instant): RunState = states.getOrPut(runId) { run(runId, now) }
 
         override fun save(state: RunState) {
             states[state.runId] = state

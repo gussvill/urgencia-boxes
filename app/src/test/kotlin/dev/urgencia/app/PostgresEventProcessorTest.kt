@@ -32,13 +32,16 @@ class PostgresEventProcessorTest : EventScenariosTest() {
     /**
      * One PostgreSQL for the whole run of the tests: a throwaway container of the image the Compose stack uses, or
      * the server named by `URGENCY_TEST_POSTGRES` (`host:port`, administrator `postgres` without password) for
-     * machines without Docker. The container is removed when the JVM ends. Passwords are random and never printed.
+     * machines without Docker. The image must already be present locally: nothing is downloaded, and without it
+     * the tests fail at once without leaving a container. The container is removed when the JVM ends. Passwords are
+     * random and never printed.
      */
     object Database {
         const val USER = "urgency_app"
         private val password = UUID.randomUUID().toString()
-        private val adminPassword: String = if (System.getenv("URGENCY_TEST_POSTGRES") != null) "" else UUID.randomUUID().toString()
-        private val address: String = existing() ?: container()
+        private val configured: String? = System.getenv("URGENCY_TEST_POSTGRES")?.takeIf { it.isNotBlank() }
+        private val adminPassword: String = if (configured != null) "" else UUID.randomUUID().toString()
+        private val address: String = configured ?: container()
 
         val url: String get() = "jdbc:postgresql://$address/urgency?currentSchema=urgency"
         val appPassword: String get() = password
@@ -72,13 +75,14 @@ class PostgresEventProcessorTest : EventScenariosTest() {
 
         private fun admin(): Connection = DriverManager.getConnection("jdbc:postgresql://$address/urgency", "postgres", adminPassword)
 
-        private fun existing(): String? = System.getenv("URGENCY_TEST_POSTGRES")?.takeIf { it.isNotBlank() }
-
         private fun container(): String {
             val image = File(System.getProperty("composeFile", "compose.yaml")).takeIf { it.isFile }?.readText()
                 ?.let { Regex("""image:\s*(postgres:\S+)""").find(it)?.groupValues?.get(1) } ?: "postgres:18"
-            val started = docker(listOf("run", "--rm", "-d", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=urgency", "-p", "127.0.0.1::5432", image, "-c", "fsync=off"))
-            val id = started.trim()
+            val id = try {
+                docker(listOf("run", "--rm", "-d", "--pull=never", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=urgency", "-p", "127.0.0.1::5432", image, "-c", "fsync=off")).trim()
+            } catch (failure: IllegalStateException) {
+                throw IllegalStateException("Could not start $image: have it locally (docker pull $image) or set URGENCY_TEST_POSTGRES to host:port", failure)
+            }
             Runtime.getRuntime().addShutdownHook(Thread { runCatching { docker(listOf("rm", "-f", id)) } })
             val mapped = docker(listOf("port", id, "5432/tcp")).lines().first().trim()
             val address = "127.0.0.1:" + mapped.substringAfterLast(':')
@@ -86,20 +90,26 @@ class PostgresEventProcessorTest : EventScenariosTest() {
             while (true) {
                 try {
                     DriverManager.getConnection("jdbc:postgresql://$address/urgency", "postgres", adminPassword).use { return address }
-                } catch (failure: java.sql.SQLException) {
+                } catch (_: java.sql.SQLException) {
                     check(System.nanoTime() < deadline) { "PostgreSQL did not accept connections in time" }
                     Thread.sleep(500)
                 }
             }
         }
 
+        /** Runs docker and returns what it printed. Its errors are discarded, so they never mix with the answer. */
         private fun docker(arguments: List<String>): String {
-            val builder = ProcessBuilder(listOf("docker") + arguments).redirectErrorStream(true)
+            val builder = ProcessBuilder(listOf("docker") + arguments).redirectError(ProcessBuilder.Redirect.DISCARD)
             builder.environment()["POSTGRES_PASSWORD"] = adminPassword
             val process = builder.start()
-            val output = process.inputStream.bufferedReader().readText()
-            check(process.waitFor(120, TimeUnit.SECONDS) && process.exitValue() == 0) { "docker ${arguments.first()} failed" }
-            return output
+            process.outputStream.close()
+            // What docker prints here is a few lines, so waiting for it to end before reading cannot block it.
+            if (!process.waitFor(120, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                throw IllegalStateException("docker ${arguments.first()} did not finish in time")
+            }
+            check(process.exitValue() == 0) { "docker ${arguments.first()} failed with exit ${process.exitValue()}" }
+            return process.inputStream.bufferedReader().readText()
         }
     }
 
@@ -196,6 +206,50 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         assertEquals(1, replies.count { outcome(it) == "accepted" to null })
         assertEquals(7, replies.count { outcome(it) == "duplicate" to null })
         assertEquals(1, rows(history(), "transitions").size)
+    }
+
+    private fun countIn(table: String): Long = JdbcClient.create(Database.dataSource())
+        .sql("SELECT count(*) FROM $table WHERE run_id = ?").param(run).query(Long::class.javaObjectType).single()
+
+    @Test
+    fun readingTheRunStoresNothingUntilTheFirstEventArrives() {
+        val empty = history()
+        processor.cut(run, at("12:00"))
+
+        assertEquals(0, empty["revision"])
+        assertEquals(0L, countIn("run_state"))
+        assertEquals(0L, countIn("received_event"))
+        assertEquals(0L, countIn("event_action"))
+        send(arrival("EV-1", "PAC-1", "10:00"))
+        assertEquals(1, history()["revision"])
+        assertEquals(1L, countIn("run_state"))
+    }
+
+    @Test
+    fun aFailureAfterTheEffectsOfARequestLeavesNoTraceAndItsRetryAppliesItOnce() {
+        val real = store()
+        val failing = object : EventStore by real {
+            var failures = 1
+
+            override fun record(runId: String, key: String, action: StoredReply) {
+                if (failures-- > 0) throw IllegalStateException("simulated failure")
+                real.record(runId, key, action)
+            }
+        }
+        val broken = EventProcessor(failing, clock)
+        val arrival = arrival("EV-1", "PAC-1", "10:00")
+
+        assertThrows(IllegalStateException::class.java) { broken.record(run, "key-1", arrival) }
+
+        assertEquals(0L, countIn("run_state"))
+        assertEquals(0L, countIn("received_event"))
+        assertEquals(0L, countIn("event_action"))
+        assertEquals("accepted" to null, outcome(broken.record(run, "key-1", arrival)))
+        assertEquals("accepted" to null, outcome(broken.record(run, "key-1", arrival)))
+        val history = history()
+        assertEquals(1, history["revision"])
+        assertEquals(1, rows(history, "transitions").size)
+        assertEquals(1L, countIn("event_action"))
     }
 
     private fun race(workers: Int, work: (Int) -> Reply): List<Reply> {

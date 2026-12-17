@@ -34,12 +34,12 @@ class PostgresApplicationTest {
             },
         )
         .properties(
-            "server.port=0",
             "spring.datasource.url=${PostgresEventProcessorTest.Database.url}",
             "spring.datasource.username=${PostgresEventProcessorTest.Database.USER}",
             "spring.datasource.password=${PostgresEventProcessorTest.Database.appPassword}",
         )
-        .run()
+        // A startup argument beats application.properties, which fixes the port; default properties do not.
+        .run("--server.port=0")
 
     private fun event(id: String, patient: String, type: String, time: String, extra: String = "") =
         """{"event_id":"$id","paciente_id":"$patient","tipo":"$type","fecha_hora":"2026-12-16T$time:00-03:00"$extra}"""
