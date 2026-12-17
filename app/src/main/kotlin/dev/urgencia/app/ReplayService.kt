@@ -11,6 +11,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import tools.jackson.databind.json.JsonMapper
 
+/** The evidence a run keeps for the session that owns it: null when the run keeps none, which is every run but a replay. */
+fun interface RunEvidence {
+    fun of(runId: String): Map<String, Any?>?
+}
+
 /** The import of a JSONL file into a new replay run, and the evidence that run keeps. */
 @Component
 class ReplayService(
@@ -18,14 +23,16 @@ class ReplayService(
     private val store: EventStore,
     private val queue: QueueRecorder,
     private val clock: Clock,
-) {
+    private val opening: RunOpening,
+) : RunEvidence {
     @Autowired
     constructor(
         processor: EventProcessor,
         store: EventStore,
         queue: ObjectProvider<QueueRecorder>,
         clocks: ObjectProvider<Clock>,
-    ) : this(processor, store, queue.getIfAvailable { QueueRecorder.NONE }, clocks.getIfAvailable { Clock.systemUTC() })
+        opening: RunOpening,
+    ) : this(processor, store, queue.getIfAvailable { QueueRecorder.NONE }, clocks.getIfAvailable { Clock.systemUTC() }, opening)
 
     private val json = JsonMapper()
 
@@ -34,36 +41,49 @@ class ReplayService(
 
     private class Rejected(val reply: Reply) : RuntimeException()
 
-    /** Reads [bytes] into the empty run [runId] as a replay. A refused file changes nothing. */
-    fun import(runId: String, bytes: ByteArray): Reply = import({ runId }, bytes)
-
     /**
-     * Opens the run with [open], which returns its identifier or null when there is no session to own it, and reads
-     * [bytes] into it as a replay, all in one transaction. A file that is refused, at any row, leaves no run behind and
-     * changes nothing the opening did, such as the active run of the session.
+     * Opens another run for [session] and reads [bytes] into it as a replay, all in one transaction. A file that is
+     * refused, at any row, leaves no run behind and changes nothing the opening did, such as the active run of the
+     * session. The answer is stored under [key]: the same file under the same key answers the same and opens no run
+     * again, and another file under that key is a conflict.
      */
-    fun import(open: () -> String?, bytes: ByteArray): Reply = try {
+    fun import(session: String, key: String, bytes: ByteArray): Reply = try {
         val file = parse(bytes)
         store.transaction {
-            val runId = open() ?: throw Rejected(failure(401, "session_required"))
-            when (val code = processor.replay(runId, file.sha256, file.lines, file.events)) {
-                null -> Reply(202, json.writeValueAsString(mapOf("runId" to runId)))
-                "run_not_empty" -> throw Rejected(failure(409, code))
-                else -> throw Rejected(failure(422, code))
+            if (!store.lockSession(session)) throw Rejected(failure(401, "session_required"))
+            val digest = digest(file.sha256)
+            val earlier = store.action(session, key)
+            when {
+                earlier == null -> apply(session, key, digest, file)
+                earlier.digest == digest -> Reply(earlier.status, earlier.body)
+                else -> failure(409, "idempotency_conflict")
             }
         }
     } catch (rejected: Rejected) {
         rejected.reply
     }
 
+    private fun apply(session: String, key: String, digest: String, file: Parsed): Reply {
+        val opened = opening.open(session)
+        when (val code = processor.replay(opened.runId, file.sha256, file.lines, file.events)) {
+            null -> Unit
+            "run_not_empty" -> throw Rejected(failure(409, code))
+            else -> throw Rejected(failure(422, code))
+        }
+        val reply = Reply(202, json.writeValueAsString(mapOf("runId" to opened.runId)))
+        val revision = store.run(opened.runId, now()).revision
+        store.record(session, key, opened, revision, StoredReply(digest, reply.status, reply.body))
+        return reply
+    }
+
     /**
      * The evidence of an imported run: its totals, its two cuts and the projections of its last revision, which
      * share one runId and one revision. A run that was not imported has none.
      */
-    fun evidence(runId: String): Reply = store.transaction {
+    override fun of(runId: String): Map<String, Any?>? = store.transaction {
         val profile = queue.profile(runId)
-        if (profile == null || profile.mode != RunMode.REPLAY || profile.source != SOURCE) return@transaction failure(404, "evidence_not_found")
-        val state = store.run(runId, clock.instant().truncatedTo(ChronoUnit.MICROS))
+        if (profile == null || profile.mode != RunMode.REPLAY || profile.source != SOURCE) return@transaction null
+        val state = store.run(runId, now())
         val events = store.events(runId, state.receipts)
         val records = queue.records(runId)
         val expected = profile.lines ?: 0
@@ -89,7 +109,7 @@ class ReplayService(
                 linkedMapOf("name" to "rows", "passed" to (events.size == expected), "expected" to "$expected", "observed" to "${events.size}"),
             ),
         )
-        Reply(200, json.writeValueAsString(document))
+        document
     }
 
     private fun parse(bytes: ByteArray): Parsed {
@@ -106,6 +126,12 @@ class ReplayService(
         }
         return Parsed(events, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), lines.size)
     }
+
+    private fun now() = clock.instant().truncatedTo(ChronoUnit.MICROS)
+
+    private fun digest(sha256: String): String = HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest("POST /api/v1/imports $sha256".toByteArray()),
+    )
 
     private fun failure(status: Int, code: String) = Reply(status, json.writeValueAsString(mapOf("code" to code)))
 

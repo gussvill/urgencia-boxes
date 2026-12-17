@@ -9,6 +9,7 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.util.unit.DataSize
 
 /**
  * The scenarios of [QueueScenariosTest] over PostgreSQL (SCN-001, SCN-002, SCN-007, SCN-016 to SCN-019, SCN-034),
@@ -17,20 +18,35 @@ import org.springframework.transaction.support.TransactionTemplate
  */
 @Tag("postgres")
 class PostgresQueueTest : QueueScenariosTest() {
-    override fun stores(): Pair<EventStore, QueueStore> {
-        PostgresEventProcessorTest.Database.migrate()
-        val source = PostgresEventProcessorTest.Database.dataSource()
-        val jdbc = JdbcClient.create(source)
-        return JdbcEventStore(jdbc, TransactionTemplate(DataSourceTransactionManager(source))) to JdbcQueueStore(jdbc)
+    /** The stores and the session layer over fresh connections to the migrated database, as the application builds them. */
+    class PostgresStorage(private val clock: EventScenariosTest.Ticking) : Storage {
+        private val source = PostgresEventProcessorTest.Database.also { it.migrate() }.dataSource()
+        private val jdbc = JdbcClient.create(source)
+        private val transactions = TransactionTemplate(DataSourceTransactionManager(source))
+        private val sessions = JdbcSessionStore(jdbc, transactions)
+
+        override val events: EventStore = JdbcEventStore(jdbc, transactions)
+        override val records: QueueStore = JdbcQueueStore(jdbc)
+        override val opening: RunOpening = SessionRunOpening(
+            Sessions(sessions, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2))),
+        )
+
+        override fun enroll(session: String, runId: String) = sessions.transaction {
+            sessions.addSession(StoredSession(session, clock.now, clock.now, Budget(clock.now, 0)))
+            sessions.addRun(session, Run(runId, 1, 0))
+        }
+
+        override fun runsOf(session: String): List<String> =
+            jdbc.sql("SELECT run_id FROM run WHERE session_digest = ? ORDER BY ordinal").param(session).query(String::class.java).list().filterNotNull()
     }
+
+    override fun storage(): Storage = PostgresStorage(clock)
 
     @Test
     fun theDatabaseKeepsEachRecordWithTheInstantAndThePlaceItWasMadeAt() {
         isolatedCase()
         advanceTo("11:05")
-        val (_, records) = stores()
-
-        val stored = records.records(run)
+        val stored = storage().records.records(run)
 
         assertEquals(
             listOf("PAC-104" to at("09:00:01"), "PAC-103" to at("10:30:01"), "PAC-101" to at("11:00:01")),
@@ -43,7 +59,7 @@ class PostgresQueueTest : QueueScenariosTest() {
 
     @Test
     fun theDatabaseRefusesASecondOverdueAlertAndASecondRiseAndASecondCorrectionOfAVisit() {
-        val (events, records) = stores()
+        val (events, records) = storage().let { it.events to it.records }
         events.lock(run, Instant.now())
         val place = Place(1, Place.BEFORE)
         records.add(run, AlertRecord(AlertKind.OVERDUE, at("09:00:01"), "visit-X", "PAC-X", place))

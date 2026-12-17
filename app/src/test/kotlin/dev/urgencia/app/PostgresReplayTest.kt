@@ -4,8 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.jdbc.datasource.DataSourceTransactionManager
-import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * The scenarios of [ReplayScenariosTest] over PostgreSQL (SCN-014, SCN-007): the import, its two stored cuts, the
@@ -13,23 +12,24 @@ import org.springframework.transaction.support.TransactionTemplate
  */
 @Tag("postgres")
 class PostgresReplayTest : ReplayScenariosTest() {
-    private val tables = listOf(
-        "run_state", "received_event", "event_action", "run_profile", "queue_alert", "queue_escalation", "queue_correction",
-        "replay_snapshot",
+    private val tablesOfARun = listOf(
+        "run_state", "received_event", "run_profile", "queue_alert", "queue_escalation", "queue_correction", "replay_snapshot",
     )
     private lateinit var jdbc: JdbcClient
 
-    override fun stores(): Pair<EventStore, QueueStore> {
-        PostgresEventProcessorTest.Database.migrate()
-        val source = PostgresEventProcessorTest.Database.dataSource()
-        jdbc = JdbcClient.create(source)
-        return JdbcEventStore(jdbc, TransactionTemplate(DataSourceTransactionManager(source))) to JdbcQueueStore(jdbc)
+    override fun storage(): QueueScenariosTest.Storage {
+        val storage = PostgresQueueTest.PostgresStorage(clock)
+        jdbc = JdbcClient.create(PostgresEventProcessorTest.Database.dataSource())
+        return storage
     }
 
-    override fun runRows(runId: String): Int = rowsOf("run_state", runId)
+    /** The rows a table keeps for the runs of the session other than the one it started with. */
+    private fun rowsOfTheImports(table: String): Int = jdbc.sql(
+        "SELECT count(*) FROM $table t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?",
+    ).param(session).param(run).query(Long::class.javaObjectType).single().toInt()
 
-    private fun rowsOf(table: String, runId: String): Int =
-        jdbc.sql("SELECT count(*) FROM $table WHERE run_id = ?").param(runId).query(Long::class.javaObjectType).single().toInt()
+    private fun rowsOfTheSession(table: String): Int =
+        jdbc.sql("SELECT count(*) FROM $table WHERE session_digest = ?").param(session).query(Long::class.javaObjectType).single().toInt()
 
     @Test
     fun aFileThatFailsAfterSixteenRowsLeavesNoRowInAnyTable() {
@@ -39,16 +39,34 @@ class PostgresReplayTest : ReplayScenariosTest() {
 
         assertEquals(422, reply.status)
         assertEquals("""{"code":"clock_advance_exceeded"}""", reply.body)
-        assertEquals(tables.map { it to 0 }, tables.map { it to rowsOf(it, run) })
+        assertEquals(tablesOfARun.map { it to 0 }, tablesOfARun.map { it to rowsOfTheImports(it) })
+        assertEquals(1, rowsOfTheSession("run"))
+        assertEquals(0, rowsOfTheSession("session_action"))
     }
 
     @Test
     fun anImportedDayKeepsOneRowPerTableThatItNeeds() {
         assertEquals(202, import(syntheticDay()).status)
 
-        assertEquals(1, rowsOf("run_state", run))
-        assertEquals(1, rowsOf("run_profile", run))
-        assertEquals(16, rowsOf("received_event", run))
-        assertEquals(2, rowsOf("replay_snapshot", run))
+        assertEquals(2, rowsOfTheSession("run"))
+        assertEquals(1, rowsOfTheSession("session_action"))
+        assertEquals(1, rowsOfTheImports("run_state"))
+        assertEquals(1, rowsOfTheImports("run_profile"))
+        assertEquals(16, rowsOfTheImports("received_event"))
+        assertEquals(2, rowsOfTheImports("replay_snapshot"))
+    }
+
+    @Test
+    fun theRecordOfTheImportKeepsTheDigestOfTheRequestAndTheRunItOpened() {
+        val bytes = syntheticDay()
+        val imported = (JsonMapper().readValue(import(bytes, "import-key").body, Map::class.java))["runId"] as String
+
+        val stored = jdbc.sql(
+            "SELECT length(a.request_digest), a.run_ordinal, a.revision = r.revision, r.run_id FROM session_action a JOIN run r ON r.session_digest = a.session_digest AND r.ordinal = a.run_ordinal WHERE a.session_digest = ? AND a.action_key = ?",
+        ).param(session).param("import-key").query { rows, _ ->
+            listOf(rows.getInt(1), rows.getInt(2), rows.getBoolean(3), rows.getString(4))
+        }.single()
+
+        assertEquals(listOf(64, 2, true, imported), stored)
     }
 }

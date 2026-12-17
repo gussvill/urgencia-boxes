@@ -24,16 +24,6 @@ import tools.jackson.databind.json.JsonMapper
 abstract class QueueScenariosTest {
     /** Everything the queue decided, kept in memory. */
     class MemoryQueueStore : QueueStore, EventProcessorTest.MemoryStore.Restorable {
-        companion object {
-            /** An event store and a queue store that roll back together, as the tables of one database do. */
-            fun pair(): Pair<EventStore, QueueStore> {
-                val events = EventProcessorTest.MemoryStore()
-                val records = MemoryQueueStore()
-                events.enlist(records)
-                return events to records
-            }
-        }
-
         private val profiles = HashMap<String, RunProfile>()
         private val alerts = HashMap<String, MutableList<AlertRecord>>()
         private val escalations = HashMap<String, MutableList<EscalationRecord>>()
@@ -89,6 +79,41 @@ abstract class QueueScenariosTest {
         }
     }
 
+    /** What a storage under test gives the scenarios: the events, the records of the queue and the runs of the sessions. */
+    interface Storage {
+        val events: EventStore
+        val records: QueueStore
+
+        /** How a session opens another run, which becomes its active one. */
+        val opening: RunOpening
+
+        /** Makes [session] exist with [runId] as its only run. */
+        fun enroll(session: String, runId: String)
+
+        /** The ids of the runs of [session], the first one first. */
+        fun runsOf(session: String): List<String>
+    }
+
+    /** The events, the queue records and the runs of the sessions in memory, which roll back together as one database. */
+    class MemoryStorage : Storage {
+        private val store = EventProcessorTest.MemoryStore()
+        private val queueRecords = MemoryQueueStore().also(store::enlist)
+
+        override val events: EventStore get() = store
+        override val records: QueueStore get() = queueRecords
+        override val opening = RunOpening { session ->
+            store.directory.add(session, "run-" + UUID.randomUUID().toString().take(8))
+            requireNotNull(store.directory.active(session))
+        }
+
+        override fun enroll(session: String, runId: String) = store.directory.add(session, runId)
+
+        override fun runsOf(session: String): List<String> = store.directory.of(session).map { it.runId }
+
+        /** Whether the run has a row of its own, which only a lock creates. */
+        fun has(runId: String): Boolean = store.has(runId)
+    }
+
     protected val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
     protected val run = "run-" + UUID.randomUUID().toString().take(8)
     protected lateinit var processor: EventProcessor
@@ -97,7 +122,10 @@ abstract class QueueScenariosTest {
     private var keys = 0
 
     /** The storage under test. Calling it again must find what the earlier calls stored. */
-    protected abstract fun stores(): Pair<EventStore, QueueStore>
+    protected abstract fun storage(): Storage
+
+    private lateinit var storage: Storage
+    private val sessions = HashMap<String, String>()
 
     protected open fun close() {}
 
@@ -113,10 +141,15 @@ abstract class QueueScenariosTest {
     }
 
     private fun build() {
-        val (events, records) = stores()
-        val recorder = QueueRecorder(records)
-        processor = EventProcessor(events, clock, recorder)
-        service = QueueService(events, recorder, clock)
+        storage = storage()
+        val recorder = QueueRecorder(storage.records)
+        processor = EventProcessor(storage.events, clock, recorder)
+        service = QueueService(storage.events, recorder, clock)
+    }
+
+    /** The session that owns [runId], which a first write makes exist with that run as its active one. */
+    protected fun sessionOf(runId: String): String = sessions.getOrPut(runId) {
+        (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64).also { storage.enroll(it, runId) }
     }
 
     /** An instant of the day of the run, as `HH:mm` or `HH:mm:ss`, in Santiago time. */
@@ -128,7 +161,7 @@ abstract class QueueScenariosTest {
     private fun visit(patient: String) = "visit-" + patient.removePrefix("PAC-")
 
     protected fun send(event: IncomingEvent, runId: String = run, key: String = "key-${++keys}"): Reply {
-        val reply = processor.record(runId, key, event)
+        val reply = processor.record(sessionOf(runId), key, event)
         assertEquals(200, reply.status, event.eventId)
         return reply
     }
@@ -162,13 +195,13 @@ abstract class QueueScenariosTest {
 
     /** Moves the clock of the shift to [time] by one advance. */
     protected fun advanceTo(time: String, runId: String = run): Reply =
-        service.advance(runId, "advance-${++keys}", Duration.between(now(runId), at(time)).seconds)
+        service.advance(sessionOf(runId), "advance-${++keys}", Duration.between(now(runId), at(time)).seconds)
 
-    protected fun queue(runId: String = run): Map<String, Any?> = service.queue(runId)
+    protected fun queue(runId: String = run): Map<String, Any?> = service.queueOfRun(runId)
 
-    protected fun alerts(runId: String = run): Map<String, Any?> = service.alerts(runId)
+    protected fun alerts(runId: String = run): Map<String, Any?> = service.alertsOfRun(runId)
 
-    protected fun history(runId: String = run): Map<String, Any?> = processor.history(runId)
+    protected fun history(runId: String = run): Map<String, Any?> = processor.historyOfRun(runId)
 
     @Suppress("UNCHECKED_CAST")
     protected fun rows(document: Map<String, Any?>, name: String): List<Map<String, Any?>> = document[name] as List<Map<String, Any?>>
@@ -752,7 +785,7 @@ abstract class QueueScenariosTest {
         val before = queue()
         val transitions = rows(history(), "transitions")
 
-        val reply = service.advance(run, "advance-a", 7201)
+        val reply = service.advance(sessionOf(run), "advance-a", 7201)
 
         assertEquals(200, reply.status)
         val body = JsonMapper().readTree(reply.body)
@@ -769,18 +802,18 @@ abstract class QueueScenariosTest {
     @Test
     fun anAdvanceRetriedUnderItsKeyAnswersTheSameOnceAndAnotherBodyConflicts() {
         waiting("PAC-A", "10:00", 3)
-        val first = service.advance(run, "advance-a", 600)
+        val first = service.advance(sessionOf(run), "advance-a", 600)
         val revision = queue()["revision"]
 
-        val again = service.advance(run, "advance-a", 600)
+        val again = service.advance(sessionOf(run), "advance-a", 600)
 
         assertEquals(first.body, again.body)
         assertEquals(200, again.status)
         assertEquals(revision, queue()["revision"])
         restart()
-        assertEquals(first.body, service.advance(run, "advance-a", 600).body)
-        assertEquals(409, service.advance(run, "advance-a", 601).status)
-        assertEquals("idempotency_conflict", code(service.advance(run, "advance-a", 601)))
+        assertEquals(first.body, service.advance(sessionOf(run), "advance-a", 600).body)
+        assertEquals(409, service.advance(sessionOf(run), "advance-a", 601).status)
+        assertEquals("idempotency_conflict", code(service.advance(sessionOf(run), "advance-a", 601)))
         assertEquals(wire("10:10"), queue()["simulatedAt"])
     }
 
@@ -792,7 +825,7 @@ abstract class QueueScenariosTest {
         val alerts = alerts()
         val history = history()
 
-        val refused = service.advance(run, "advance-big", 86_401)
+        val refused = service.advance(sessionOf(run), "advance-big", 86_401)
 
         assertEquals(422, refused.status)
         assertEquals("clock_advance_exceeded", code(refused))
@@ -800,9 +833,9 @@ abstract class QueueScenariosTest {
         assertEquals(alerts, alerts())
         assertEquals(history, history())
         // The refusal is stored under its key, so a retry answers the same and the key stays bound to it.
-        assertEquals(refused.body, service.advance(run, "advance-big", 86_401).body)
-        assertEquals(409, service.advance(run, "advance-big", 60).status)
-        assertEquals(200, service.advance(run, "advance-day", 86_400).status)
+        assertEquals(refused.body, service.advance(sessionOf(run), "advance-big", 86_401).body)
+        assertEquals(409, service.advance(sessionOf(run), "advance-big", 60).status)
+        assertEquals(200, service.advance(sessionOf(run), "advance-day", 86_400).status)
     }
 
     @Test
@@ -811,23 +844,23 @@ abstract class QueueScenariosTest {
         val queue = queue()
 
         for (seconds in listOf(null, 0L, -1L, -86_400L)) {
-            val refused = service.advance(run, "advance-bad", seconds)
+            val refused = service.advance(sessionOf(run), "advance-bad", seconds)
             assertEquals(422, refused.status, "$seconds")
             assertEquals("invalid_seconds", code(refused))
         }
 
         assertEquals(queue, queue())
         // An invalid request leaves its key free.
-        assertEquals(200, service.advance(run, "advance-bad", 1).status)
-        assertEquals(200, service.advance(run, "advance-one-day", 86_400).status)
+        assertEquals(200, service.advance(sessionOf(run), "advance-bad", 1).status)
+        assertEquals(200, service.advance(sessionOf(run), "advance-one-day", 86_400).status)
     }
 
     @Test
     fun theAdvancesStopAtFortyEightHoursFromTheOriginOfTheShift() {
-        assertEquals(200, service.advance(run, "day-1", 86_400).status)
-        assertEquals(200, service.advance(run, "day-2", 86_400).status)
+        assertEquals(200, service.advance(sessionOf(run), "day-1", 86_400).status)
+        assertEquals(200, service.advance(sessionOf(run), "day-2", 86_400).status)
 
-        val refused = service.advance(run, "day-3", 1)
+        val refused = service.advance(sessionOf(run), "day-3", 1)
 
         assertEquals(422, refused.status)
         assertEquals("clock_horizon_exceeded", code(refused))
@@ -840,7 +873,7 @@ abstract class QueueScenariosTest {
         val event = IncomingEvent("visit-A", "PAC-A", EventKind.ARRIVAL, at("10:00"), null, null)
         send(event, key = "shared")
 
-        assertEquals(409, service.advance(run, "shared", 60).status)
+        assertEquals(409, service.advance(sessionOf(run), "shared", 60).status)
         assertEquals(1, queue()["revision"])
     }
 
@@ -850,7 +883,7 @@ abstract class QueueScenariosTest {
         assertEquals(wire("00:00"), queue(fresh)["simulatedAt"])
         assertEquals(0, queue(fresh)["revision"])
 
-        assertEquals(200, service.advance(fresh, "first", 3600).status)
+        assertEquals(200, service.advance(sessionOf(fresh), "first", 3600).status)
 
         assertEquals(wire("01:00"), queue(fresh)["simulatedAt"])
         assertEquals(1, queue(fresh)["revision"])
@@ -914,10 +947,9 @@ abstract class QueueScenariosTest {
     fun scn034_theAlertsAreThoseOfTheRevisionAnsweredWhenAnAdvanceCommitsBetweenTheReads() {
         isolatedCase()
         advanceTo("10:59")
-        val (events, records) = stores()
-        val reader = QueueService(events, QueueRecorder(spyingOnRecords(records) { service.advance(run, "late-advance", 360) }), clock)
+        val reader = QueueService(storage.events, QueueRecorder(spyingOnRecords(storage.records) { service.advance(sessionOf(run), "late-advance", 360) }), clock)
 
-        val document = reader.alerts(run)
+        val document = reader.alertsOfRun(run)
 
         val revision = number(document, "revision")
         assertTrue(revision == 9L || revision == 10L, "revision $revision")
@@ -929,10 +961,9 @@ abstract class QueueScenariosTest {
     fun scn034_theHistoryIsThatOfTheRevisionAnsweredWhenAnAdvanceCommitsBetweenTheReads() {
         isolatedCase()
         advanceTo("10:59")
-        val (events, records) = stores()
-        val recorder = QueueRecorder(spyingOnRecords(records) { service.advance(run, "late-advance", 360) })
+        val recorder = QueueRecorder(spyingOnRecords(storage.records) { service.advance(sessionOf(run), "late-advance", 360) })
 
-        val document = EventProcessor(events, clock, recorder).history(run)
+        val document = EventProcessor(storage.events, clock, recorder).historyOfRun(run)
 
         val revision = number(document, "revision")
         assertTrue(revision == 9L || revision == 10L, "revision $revision")

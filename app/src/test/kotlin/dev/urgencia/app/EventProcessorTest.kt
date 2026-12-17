@@ -21,10 +21,22 @@ class EventProcessorTest : EventScenariosTest() {
 
         open fun active(session: String): RunRef? = runs[session]?.lastOrNull()
 
+        /** Every run of the session, the first one first. */
+        fun of(session: String): List<RunRef> = runs[session].orEmpty().toList()
+
         /** Gives the session a new active run, which is its first one if it had none. */
         fun add(session: String, runId: String) {
             val owned = runs.getOrPut(session) { ArrayList() }
             owned.add(RunRef(runId, owned.size + 1))
+        }
+
+        /** Remembers the runs now and returns what puts them back, as a failed transaction does. */
+        fun checkpoint(): () -> Unit {
+            val before = runs.mapValues { ArrayList(it.value) }
+            return {
+                runs.clear()
+                runs.putAll(before)
+            }
         }
     }
 
@@ -72,7 +84,7 @@ class EventProcessorTest : EventScenariosTest() {
             val actions = HashMap(actions)
             val received = HashMap(received.mapValues { ArrayList(it.value) })
             val released = HashSet(released)
-            val others = participants.map { it.checkpoint() }
+            val others = participants.map { it.checkpoint() } + directory.checkpoint()
             return {
                 this.states.clear()
                 this.states.putAll(states)

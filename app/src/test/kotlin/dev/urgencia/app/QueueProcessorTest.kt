@@ -2,7 +2,7 @@ package dev.urgencia.app
 
 /** The scenarios of [QueueScenariosTest] over the in-memory stores. */
 class QueueProcessorTest : QueueScenariosTest() {
-    private val stores = MemoryQueueStore.pair()
+    private val storage = MemoryStorage()
 
-    override fun stores(): Pair<EventStore, QueueStore> = stores
+    override fun storage(): Storage = storage
 }

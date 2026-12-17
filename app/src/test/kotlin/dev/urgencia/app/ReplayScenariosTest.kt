@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.support.StaticListableBeanFactory
-import org.springframework.mock.web.MockHttpServletRequest
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -84,26 +82,29 @@ abstract class ReplayScenariosTest {
             ).joinToString("\n", postfix = "\n").toByteArray()
     }
 
-    private val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
+    protected val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
     private val json = JsonMapper()
+
+    /** The run the session starts with: a live one, which the imports leave as it was. */
     protected val run = "run-" + UUID.randomUUID().toString().take(8)
-    protected lateinit var events: EventStore
-    protected lateinit var records: QueueStore
+    protected val session = newSession()
+    private lateinit var storage: QueueScenariosTest.Storage
     private lateinit var recorder: QueueRecorder
     private lateinit var processor: EventProcessor
     private lateinit var service: QueueService
     private lateinit var replay: ReplayService
+    private var keys = 0
 
     /** The storage under test. Calling it again must find what the earlier calls stored. */
-    protected abstract fun stores(): Pair<EventStore, QueueStore>
-
-    /** How many rows the run has of its own in the table of runs: one once any request locked it. */
-    protected abstract fun runRows(runId: String): Int
+    protected abstract fun storage(): QueueScenariosTest.Storage
 
     protected open fun close() {}
 
     @BeforeEach
-    fun start() = build()
+    fun start() {
+        build()
+        storage.enroll(session, run)
+    }
 
     @AfterEach
     fun stop() = close()
@@ -115,52 +116,66 @@ abstract class ReplayScenariosTest {
     }
 
     private fun build() {
-        val (eventStore, recordStore) = stores()
-        events = eventStore
-        records = recordStore
-        recorder = QueueRecorder(recordStore)
-        processor = EventProcessor(eventStore, clock, recorder)
-        service = QueueService(eventStore, recorder, clock)
-        replay = ReplayService(processor, eventStore, recorder, clock)
+        storage = storage()
+        recorder = QueueRecorder(storage.records)
+        processor = EventProcessor(storage.events, clock, recorder)
+        service = QueueService(storage.events, recorder, clock)
+        replay = ReplayService(processor, storage.events, recorder, clock, storage.opening)
     }
 
-    protected fun import(bytes: ByteArray, runId: String = run): Reply = replay.import(runId, bytes)
+    /** A session digest: 64 hexadecimal characters, as the session layer stores it. */
+    private fun newSession(): String = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
 
-    private fun evidence(runId: String = run): Map<String, Any?> {
-        val reply = replay.evidence(runId)
-        assertEquals(200, reply.status)
-        return json.readValue(reply.body, Map::class.java) as Map<String, Any?>
+    /** Imports [bytes] for the session under [key], without checking the answer. */
+    protected fun import(bytes: ByteArray, key: String = "import-${++keys}", owner: String = session): Reply =
+        replay.import(owner, key, bytes)
+
+    /** Imports [bytes] and returns the id of the run that was opened for them. */
+    private fun importDay(bytes: ByteArray = syntheticDay(), key: String = "import-${++keys}", owner: String = session): String {
+        val reply = import(bytes, key, owner)
+        assertEquals(202, reply.status, reply.body)
+        return json.readValue(reply.body, Map::class.java)["runId"] as String
     }
+
+    private fun evidence(runId: String): Map<String, Any?> = normalized(requireNotNull(replay.of(runId)) { "$runId keeps no evidence" })
 
     private fun rows(document: Map<String, Any?>, name: String) = document[name] as List<Map<String, Any?>>
 
     private fun snapshot(document: Map<String, Any?>, name: String) = (document["snapshots"] as Map<String, Any?>)[name] as Map<String, Any?>
 
-    private fun normalized(document: Map<String, Any?>): Any? = json.readValue(json.writeValueAsString(document), Map::class.java)
+    private fun normalized(document: Map<String, Any?>): Map<String, Any?> =
+        json.readValue(json.writeValueAsString(document), Map::class.java) as Map<String, Any?>
 
     private fun wire(time: String) = HistoryView.wire(OffsetDateTime.parse("2026-12-16T$time:00-03:00").toInstant())
 
     private fun sha256(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
+    private fun arrival(id: String, patient: String, at: String = "2026-12-16T13:00:00Z") =
+        IncomingEvent(id, patient, EventKind.ARRIVAL, Instant.parse(at), null, null)
+
     // SCN-014: one import of the whole file gives a replay run with the two cuts.
 
     @Test
-    fun scn014_theImportOfAFileAnswers202WithTheRunItCreated() {
+    fun scn014_theImportOfAFileAnswers202WithTheRunItOpenedAndMakesItTheActiveOne() {
         val reply = import(syntheticDay())
 
         assertEquals(202, reply.status)
-        assertEquals(mapOf("runId" to run), json.readValue(reply.body, Map::class.java))
-        assertEquals(RunMode.REPLAY, recorder.mode(run))
+        val opened = json.readValue(reply.body, Map::class.java)["runId"] as String
+        assertEquals(setOf("runId"), (json.readValue(reply.body, Map::class.java) as Map<*, *>).keys)
+        assertEquals(RunMode.REPLAY, recorder.mode(opened))
+        assertEquals(RunMode.LIVE, recorder.mode(run))
+        assertEquals(listOf(run, opened), storage.runsOf(session))
+        assertEquals(opened, storage.events.activeRun(session)?.runId)
     }
 
     @Test
     fun scn014_theEvidenceKeepsTheOriginOfTheRunTheTotalsAndTheDigestOfTheFile() {
         val bytes = syntheticDay()
-        import(bytes)
+        val imported = importDay(bytes)
 
-        val evidence = evidence()
+        val evidence = evidence(imported)
 
-        assertEquals(run, evidence["runId"])
+        assertEquals(imported, evidence["runId"])
         assertEquals("import", evidence["source"])
         assertEquals("replay", evidence["mode"])
         assertEquals("passed", evidence["status"])
@@ -185,9 +200,7 @@ abstract class ReplayScenariosTest {
 
     @Test
     fun scn014_theNoonCutClosesAtTheFirstRowDatedAfterNoonAndTheFinalCutIsTheLastRow() {
-        import(syntheticDay())
-
-        val evidence = evidence()
+        val evidence = evidence(importDay())
         val noon = snapshot(evidence, "noon")
         val final = snapshot(evidence, "final")
 
@@ -219,9 +232,7 @@ abstract class ReplayScenariosTest {
 
     @Test
     fun scn014_aDayThatEndsBeforeNoonHasItsNoonCutAtTheEnd() {
-        import(syntheticDay().decodeToString().lines().filter { it.isNotBlank() }.take(8).joinToString("\n").toByteArray())
-
-        val evidence = evidence()
+        val evidence = evidence(importDay(syntheticDay().decodeToString().lines().filter { it.isNotBlank() }.take(8).joinToString("\n").toByteArray()))
 
         assertEquals(wire("12:00"), snapshot(evidence, "noon")["simulatedAt"])
         assertEquals(8, snapshot(evidence, "noon")["rows"])
@@ -234,16 +245,16 @@ abstract class ReplayScenariosTest {
 
     @Test
     fun scn014_theProjectionsOfTheEvidenceAreThoseOfTheLastRevisionOfTheReplay() {
-        import(syntheticDay())
+        val imported = importDay()
 
-        val evidence = evidence()
+        val evidence = evidence(imported)
 
         val queue = evidence["queue"] as Map<*, *>
         val alerts = evidence["alerts"] as Map<*, *>
         val history = evidence["history"] as Map<*, *>
-        assertEquals(normalized(service.queue(run)), queue)
-        assertEquals(normalized(service.alerts(run)), alerts)
-        assertEquals(normalized(processor.history(run)), history)
+        assertEquals(normalized(service.queueOfRun(imported)), queue)
+        assertEquals(normalized(service.alertsOfRun(imported)), alerts)
+        assertEquals(normalized(processor.historyOfRun(imported)), history)
         assertEquals(evidence["revision"], queue["revision"])
         assertEquals("replay", queue["mode"])
         assertEquals("replay", alerts["mode"])
@@ -251,61 +262,165 @@ abstract class ReplayScenariosTest {
         assertTrue(rows(queue as Map<String, Any?>, "items").all { it["eligible"] == false })
     }
 
-    // SCN-014: a replay is read only, and the live shift is another run with its own clock.
+    @Test
+    fun scn014_theEvidenceOfAPreviousReplayStaysReadableAfterAnotherRunOpens() {
+        val first = importDay(syntheticDay())
+        val before = evidence(first)
+
+        val second = importDay(busyDay())
+        processor.record(session, "key-after", arrival("visit-1", "PAC-1"))
+
+        assertEquals(before, evidence(first))
+        assertEquals(sha256(busyDay()), evidence(second)["inputSha256"])
+        assertEquals(listOf(run, first, second), storage.runsOf(session))
+    }
+
+    // SCN-014: a replay is read only, and the live runs are other runs with their own clocks.
 
     @Test
     fun scn014_everyNewActionOnAReplayAnswers409AndChangesNothing() {
-        import(syntheticDay())
-        val before = evidence()
+        val imported = importDay()
+        val before = evidence(imported)
+        val event = arrival("visit-107", "PAC-107", "2026-12-16T17:00:00Z")
 
-        val event = IncomingEvent("visit-107", "PAC-107", EventKind.ARRIVAL, Instant.parse("2026-12-16T17:00:00Z"), null, null)
-        val posted = processor.record(run, "key-after", event)
-        val advanced = service.advance(run, "advance-after", 60)
+        val posted = processor.record(session, "key-after", event)
+        val advanced = service.advance(session, "advance-after", 60)
 
         assertEquals(409, posted.status)
         assertEquals("""{"code":"replay_read_only"}""", posted.body)
         assertEquals(409, advanced.status)
         assertEquals("""{"code":"replay_read_only"}""", advanced.body)
-        assertEquals(before, evidence())
-        assertEquals(409, processor.record(run, "key-after", event).status)
+        assertEquals(before, evidence(imported))
+        assertEquals(409, processor.record(session, "key-after", event).status)
     }
 
     @Test
-    fun scn014_theLiveShiftKeepsItsOwnClockWhileAReplayIsImported() {
-        val live = "$run-live"
-        processor.record(live, "key-1", IncomingEvent("visit-1", "PAC-1", EventKind.ARRIVAL, Instant.parse("2026-12-16T13:00:00Z"), null, null))
-        val before = service.queue(live)
+    fun scn014_theLiveRunsKeepTheirOwnClockWhileAReplayIsImported() {
+        val other = newSession()
+        val otherRun = "$run-other"
+        storage.enroll(other, otherRun)
+        processor.record(session, "key-1", arrival("visit-1", "PAC-1"))
+        processor.record(other, "key-1", arrival("visit-1", "PAC-1"))
+        val before = service.queueOfRun(run)
+        val beforeOther = service.queueOfRun(otherRun)
 
-        import(syntheticDay())
+        val imported = importDay()
 
-        assertEquals(before, service.queue(live))
-        assertEquals("live", service.queue(live)["mode"])
-        assertEquals(wire("10:00"), service.queue(live)["simulatedAt"])
-        assertEquals(wire("13:00"), service.queue(run)["simulatedAt"])
-        assertEquals(200, service.advance(live, "advance-1", 60).status)
-        assertEquals(wire("13:00"), service.queue(run)["simulatedAt"])
+        assertEquals(before, service.queueOfRun(run))
+        assertEquals("live", service.queueOfRun(run)["mode"])
+        assertEquals(wire("10:00"), service.queueOfRun(run)["simulatedAt"])
+        assertEquals(wire("13:00"), service.queueOfRun(imported)["simulatedAt"])
+        assertEquals(beforeOther, service.queueOfRun(otherRun))
+        assertEquals(200, service.advance(other, "advance-1", 60).status)
+        assertEquals(wire("13:00"), service.queueOfRun(imported)["simulatedAt"])
+        assertEquals(before, service.queueOfRun(run))
     }
 
     @Test
-    fun scn014_aReplayCanOnlyBeCreatedInAnEmptyRun() {
-        processor.record(run, "key-1", IncomingEvent("visit-1", "PAC-1", EventKind.ARRIVAL, Instant.parse("2026-12-16T13:00:00Z"), null, null))
+    fun scn014_theImportOpensAnotherRunWhateverTheActiveRunHoldsAndEveryImportOpensItsOwn() {
+        processor.record(session, "key-1", arrival("visit-1", "PAC-1"))
 
-        val refused = import(syntheticDay())
+        val first = importDay(syntheticDay())
+        val second = importDay(syntheticDay())
+
+        assertEquals(setOf(run, first, second).size, 3)
+        assertEquals(listOf(run, first, second), storage.runsOf(session))
+        assertEquals(1, service.queueOfRun(run)["revision"])
+        assertEquals("live", service.queueOfRun(run)["mode"])
+        assertEquals(RunMode.REPLAY, recorder.mode(first))
+        assertEquals(RunMode.REPLAY, recorder.mode(second))
+        assertEquals(second, storage.events.activeRun(session)?.runId)
+        assertEquals(sha256(syntheticDay()), evidence(second)["inputSha256"])
+    }
+
+    // The import is an action of the session: its key is the key of every action, and the same request answers the same.
+
+    @Test
+    fun scn014_theSameFileUnderTheSameKeyAnswersTheSameAndOpensNoRunAgain() {
+        val bytes = syntheticDay()
+        val first = import(bytes, "import-key")
+        val imported = json.readValue(first.body, Map::class.java)["runId"] as String
+        val before = evidence(imported)
+
+        clock.now = clock.now.plusSeconds(90)
+        val again = import(bytes, "import-key")
+        restart()
+        val afterRestart = import(bytes, "import-key")
+
+        assertEquals(202, first.status)
+        assertEquals(first.status to first.body, again.status to again.body)
+        assertEquals(first.status to first.body, afterRestart.status to afterRestart.body)
+        assertEquals(listOf(run, imported), storage.runsOf(session))
+        assertEquals(before, evidence(imported))
+    }
+
+    @Test
+    fun scn014_anotherFileUnderTheSameKeyIsAConflictThatOpensNoRun() {
+        val imported = importDay(syntheticDay(), "import-key")
+
+        val refused = import(busyDay(), "import-key")
 
         assertEquals(409, refused.status)
-        assertEquals("""{"code":"run_not_empty"}""", refused.body)
-        assertEquals(RunMode.LIVE, recorder.mode(run))
-        import(syntheticDay(), "$run-two")
-        assertEquals(409, import(syntheticDay(), "$run-two").status)
+        assertEquals("""{"code":"idempotency_conflict"}""", refused.body)
+        assertEquals(listOf(run, imported), storage.runsOf(session))
+        assertEquals(imported, storage.events.activeRun(session)?.runId)
+    }
+
+    @Test
+    fun scn014_aKeyAlreadyUsedByAnEventOfTheSessionIsAConflictAndTheOtherWayRound() {
+        processor.record(session, "shared-key", arrival("visit-1", "PAC-1"))
+
+        val refused = import(syntheticDay(), "shared-key")
+        val imported = importDay(syntheticDay(), "import-key")
+        val reused = processor.record(session, "import-key", arrival("visit-2", "PAC-2"))
+
+        assertEquals(409, refused.status)
+        assertEquals("""{"code":"idempotency_conflict"}""", refused.body)
+        assertEquals(409, reused.status)
+        assertEquals("""{"code":"idempotency_conflict"}""", reused.body)
+        assertEquals(listOf(run, imported), storage.runsOf(session))
+    }
+
+    @Test
+    fun scn014_theKeyOfAnImportBelongsToItsSessionAlone() {
+        val other = newSession()
+        storage.enroll(other, "$run-other")
+
+        val mine = importDay(syntheticDay(), "import-key")
+        val theirs = importDay(syntheticDay(), "import-key", other)
+
+        assertTrue(mine != theirs)
+        assertEquals(listOf(run, mine), storage.runsOf(session))
+        assertEquals(listOf("$run-other", theirs), storage.runsOf(other))
+    }
+
+    @Test
+    fun scn014_aRefusedFileDoesNotKeepItsKey() {
+        val late = """{"event_id":"visit-late","paciente_id":"PAC-LATE","tipo":"llegada","fecha_hora":"2026-12-17T14:00"}"""
+        val refused = import(syntheticDay() + "$late\n".toByteArray(), "import-key")
+        val unreadable = import("not json".toByteArray(), "import-key")
+
+        val imported = importDay(syntheticDay(), "import-key")
+
+        assertEquals(422, refused.status)
+        assertEquals(422, unreadable.status)
+        assertEquals(listOf(run, imported), storage.runsOf(session))
+    }
+
+    @Test
+    fun theImportOfASessionThatDoesNotExistAnswers401AndOpensNothing() {
+        val reply = import(syntheticDay(), "import-key", newSession())
+
+        assertEquals(401, reply.status)
+        assertEquals("""{"code":"session_required"}""", reply.body)
+        assertEquals(listOf(run), storage.runsOf(session))
     }
 
     // SCN-007 in replay: the alert is dated at the admitted event that observes the saturation.
 
     @Test
     fun scn007_theReplayDatesTheAlertAtTheNextAdmittedEventNotAtTheRise() {
-        import(saturatedDay())
-
-        val evidence = evidence()
+        val evidence = evidence(importDay(saturatedDay()))
 
         assertEquals(listOf(wire("11:05")), snapshot(evidence, "final")["saturationAlerts"])
         assertEquals(
@@ -335,18 +450,19 @@ abstract class ReplayScenariosTest {
         for ((name, case) in cases) {
             val reply = import(case.first)
             assertEquals(case.second, reply.status, name)
+            assertEquals(listOf(run), storage.runsOf(session), name)
             assertEquals(RunMode.LIVE, recorder.mode(run), name)
-            assertEquals(0, service.queue(run)["revision"], name)
+            assertEquals(0, service.queueOfRun(run)["revision"], name)
         }
         assertEquals(202, import(List(5000) { good }.joinToString("\n").toByteArray()).status)
     }
 
     @Test
-    fun theEvidenceOfARunThatWasNotImportedIsNotFound() {
-        assertEquals(404, replay.evidence(run).status)
-        processor.record(run, "key-1", IncomingEvent("visit-1", "PAC-1", EventKind.ARRIVAL, Instant.parse("2026-12-16T13:00:00Z"), null, null))
-        assertEquals(404, replay.evidence(run).status)
-        assertEquals("""{"code":"evidence_not_found"}""", replay.evidence(run).body)
+    fun aRunThatWasNotImportedKeepsNoReplayEvidence() {
+        assertNull(replay.of(run))
+        processor.record(session, "key-1", arrival("visit-1", "PAC-1"))
+        assertNull(replay.of(run))
+        assertNull(replay.of("run-unknown"))
     }
 
     @Test
@@ -361,20 +477,21 @@ abstract class ReplayScenariosTest {
         assertEquals(422, refused.status)
         assertEquals("""{"code":"clock_advance_exceeded"}""", refused.body)
         assertEquals(RunMode.LIVE, recorder.mode(run))
-        assertEquals(0, service.queue(run)["revision"])
+        assertEquals(listOf(run), storage.runsOf(session))
+        assertEquals(0, service.queueOfRun(run)["revision"])
     }
 
     // A write that waits for the lock of a run while a file becomes its replay must find the replay once it has the lock.
 
     private fun becomingReplayOnLock(): EventStore {
         var pending = true
-        val inner = events
+        val inner = storage.events
         return object : EventStore by inner {
             override fun lock(runId: String, now: Instant): RunState {
                 val state = inner.lock(runId, now)
                 if (pending) {
                     pending = false
-                    records.open(runId, RunProfile(RunMode.REPLAY, "import", sha256(syntheticDay()), 16))
+                    storage.records.open(runId, RunProfile(RunMode.REPLAY, "import", sha256(syntheticDay()), 16))
                 }
                 return state
             }
@@ -383,63 +500,43 @@ abstract class ReplayScenariosTest {
 
     @Test
     fun scn014_anEventThatWaitsForTheLockWhileTheRunBecomesAReplayAnswers409() {
-        val arrival = IncomingEvent("visit-9", "PAC-9", EventKind.ARRIVAL, Instant.parse("2026-12-16T13:00:00Z"), null, null)
-
-        val answer = EventProcessor(becomingReplayOnLock(), clock, recorder).record(run, "key-race", arrival)
+        val answer = EventProcessor(becomingReplayOnLock(), clock, recorder).record(session, "key-race", arrival("visit-9", "PAC-9"))
 
         assertEquals(409, answer.status)
         assertEquals("""{"code":"replay_read_only"}""", answer.body)
-        assertEquals(0, service.queue(run)["revision"])
-        assertEquals(emptyList<Any?>(), rows(service.queue(run), "waitingTriage"))
+        assertEquals(0, service.queueOfRun(run)["revision"])
+        assertEquals(emptyList<Any?>(), rows(service.queueOfRun(run), "waitingTriage"))
     }
 
     @Test
     fun scn014_anAdvanceThatWaitsForTheLockWhileTheRunBecomesAReplayAnswers409() {
-        val answer = QueueService(becomingReplayOnLock(), recorder, clock).advance(run, "advance-race", 60)
+        val answer = QueueService(becomingReplayOnLock(), recorder, clock).advance(session, "advance-race", 60)
 
         assertEquals(409, answer.status)
         assertEquals("""{"code":"replay_read_only"}""", answer.body)
-        assertEquals(0, service.queue(run)["revision"])
-        assertEquals(wire("00:00"), service.queue(run)["simulatedAt"])
+        assertEquals(0, service.queueOfRun(run)["revision"])
+        assertEquals(wire("00:00"), service.queueOfRun(run)["simulatedAt"])
     }
 
     // The import opens the run of the session and reads the file in one transaction, so a file that fails leaves nothing.
 
-    private fun upload(bytes: ByteArray): MockHttpServletRequest {
-        val request = MockHttpServletRequest("POST", "/api/v1/imports")
-        request.contentType = "application/x-ndjson"
-        request.addHeader("Idempotency-Key", "key-import")
-        request.setContent(bytes)
-        return request
-    }
-
-    /** An import route whose session opens [fresh] by taking its lock, as the session layer does with its own tables. */
-    private fun importApi(fresh: String): ImportApi {
-        val beans = StaticListableBeanFactory()
-        beans.addBean("scope", RunScope { "run-active" })
-        beans.addBean("opening", RunOpening { events.lock(fresh, Instant.now()); fresh })
-        return ImportApi(replay, beans.getBeanProvider(RunScope::class.java), beans.getBeanProvider(RunOpening::class.java))
-    }
-
     @Test
-    fun scn014_aFileThatFailsWhileItIsAppliedLeavesNoRunBehind() {
-        val fresh = "$run-fresh"
+    fun scn014_aFileThatFailsWhileItIsAppliedLeavesNoRunBehindAndNoKey() {
         val file = listOf(
             line("end-1", "PAC-1", "alta", "20:00"),
             """{"event_id":"visit-2","paciente_id":"PAC-2","tipo":"llegada","fecha_hora":"2026-12-17T10:00"}""",
         ).joinToString("\n").toByteArray()
-        val api = importApi(fresh)
 
-        val answer = api.import(upload(file))
+        val answer = import(file, "import-key")
 
-        assertEquals(422, answer.statusCode.value())
+        assertEquals(422, answer.status)
         assertEquals("""{"code":"clock_advance_exceeded"}""", answer.body)
-        assertEquals(0, runRows(fresh))
-        assertNull(records.profile(fresh))
-        assertEquals(emptyMap<String, String>(), records.snapshots(fresh))
-        assertEquals(202, api.import(upload(syntheticDay())).statusCode.value())
-        assertEquals(1, runRows(fresh))
-        assertEquals(RunMode.REPLAY, recorder.mode(fresh))
+        assertEquals(listOf(run), storage.runsOf(session))
+        assertEquals(run, storage.events.activeRun(session)?.runId)
+        assertNull(storage.events.action(session, "import-key"))
+        val imported = importDay(syntheticDay(), "import-key")
+        assertEquals(listOf(run, imported), storage.runsOf(session))
+        assertEquals(RunMode.REPLAY, recorder.mode(imported))
     }
 
     @Test
@@ -449,7 +546,7 @@ abstract class ReplayScenariosTest {
         val reply = import(syntheticDay() + "$far\n".toByteArray())
 
         assertEquals(202, reply.status)
-        val evidence = evidence()
+        val evidence = evidence(json.readValue(reply.body, Map::class.java)["runId"] as String)
         assertEquals(2, evidence["rejected"])
         assertEquals(17, rows(evidence, "lines").size)
         assertEquals(wire("13:00"), snapshot(evidence, "final")["simulatedAt"])
@@ -457,25 +554,22 @@ abstract class ReplayScenariosTest {
 
     @Test
     fun scn014_theCutsAndTheEvidenceAreTheSameAfterARestart() {
-        import(syntheticDay())
-        val before = evidence()
-        val arrival = IncomingEvent("visit-9", "PAC-9", EventKind.ARRIVAL, Instant.parse("2026-12-16T13:00:00Z"), null, null)
+        val imported = importDay()
+        val before = evidence(imported)
 
         restart()
 
-        assertEquals(before, evidence())
-        assertEquals(RunMode.REPLAY, recorder.mode(run))
-        assertEquals(409, processor.record(run, "key-after-restart", arrival).status)
-        assertEquals(before, evidence())
+        assertEquals(before, evidence(imported))
+        assertEquals(RunMode.REPLAY, recorder.mode(imported))
+        assertEquals(409, processor.record(session, "key-after-restart", arrival("visit-9", "PAC-9")).status)
+        assertEquals(before, evidence(imported))
     }
 
     // SCN-007 in replay: the hour between alerts ends between events, and the next admitted event brings the next alert.
 
     @Test
     fun scn007_aBusyDayHasOneAlertPerHourAtTheNextAdmittedEvent() {
-        import(busyDay())
-
-        val evidence = evidence()
+        val evidence = evidence(importDay(busyDay()))
         val noon = snapshot(evidence, "noon")
 
         assertEquals(listOf("09:40", "10:50", "12:05", "13:20").map { wire(it) }, snapshot(evidence, "final")["saturationAlerts"])
@@ -499,8 +593,8 @@ abstract class ReplayScenariosTest {
         val bytes = File(requireNotNull(eventsPath)).readBytes()
         val example = (json.readValue(File(requireNotNull(examplesPath)).readText(), Map::class.java)["dia_completo"] as Map<*, *>)
 
-        assertEquals(202, import(bytes).status)
-        val evidence = evidence()
+        val imported = importDay(bytes)
+        val evidence = evidence(imported)
         val noon = snapshot(evidence, "noon")
         val final = snapshot(evidence, "final")
 
@@ -529,7 +623,7 @@ abstract class ReplayScenariosTest {
         assertEquals(46, (final["queue"] as List<*>).size)
         val categories = rows(final, "queue").map { it["category"] as Int }
         assertEquals(categories.sorted(), categories)
-        assertEquals(409, processor.record(run, "key-after", IncomingEvent("visit-x", "PAC-X", EventKind.ARRIVAL, Instant.parse("2026-12-17T01:00:00Z"), null, null)).status)
+        assertEquals(409, processor.record(session, "key-after", arrival("visit-x", "PAC-X", "2026-12-17T01:00:00Z")).status)
     }
 
     private fun instantOf(text: String): Instant =

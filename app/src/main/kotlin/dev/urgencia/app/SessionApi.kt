@@ -1,6 +1,7 @@
 package dev.urgencia.app
 
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseCookie
@@ -16,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController
 
 @RestController
 @RequestMapping("/api/v1")
-class SessionApi(private val sessions: Sessions) {
+class SessionApi(private val sessions: Sessions, private val evidence: ObjectProvider<RunEvidence>) {
     @GetMapping("/bootstrap")
     fun bootstrap(request: HttpServletRequest): Map<String, Any> = document(sessions.bootstrap(request.sessionCookie()))
 
@@ -42,14 +43,19 @@ class SessionApi(private val sessions: Sessions) {
         return document(sessions.startScenario(session, request.single("Idempotency-Key"), scenario))
     }
 
-    /** The identity of an empty run. It reports no result: queue, alerts and history are still missing. */
+    /**
+     * The evidence of any run of the session, the previous ones too. A run that keeps evidence, as a replay does,
+     * reports it. Any other run reports its identity alone, without a result.
+     */
     @GetMapping("/runs/{runId}/evidence")
     fun evidence(
         @RequestAttribute(SESSION_ATTRIBUTE) session: StoredSession,
         @PathVariable runId: String,
-    ): Map<String, Any> =
-        document(sessions.ownedRun(session, runId)) +
-            mapOf("status" to "processing", "mode" to "live", "source" to "scenario")
+    ): Map<String, Any?> {
+        val run = sessions.ownedRun(session, runId)
+        return evidence.getIfAvailable()?.of(run.runId)
+            ?: (document(run) + mapOf("status" to "processing", "mode" to "live", "source" to "scenario"))
+    }
 
     private fun document(access: Access): Map<String, Any> =
         mapOf("csrfToken" to access.csrfToken) + access.run?.let { document(it) }.orEmpty()

@@ -110,6 +110,14 @@ class Sessions(private val store: SessionStore, private val clock: Clock, privat
 
     private fun startRun(digest: String, scenario: String): Run {
         if (scenario != "empty") throw ApiFailure(422, "scenario_unavailable")
+        return nextRun(digest)
+    }
+
+    /**
+     * Adds another run to the session and makes it the active one, unless the session has used its quota. The caller
+     * holds the lock of the session, so the run it adds is the next one and no other action sees the previous run active.
+     */
+    fun nextRun(digest: String): Run {
         val ordinal = store.activeRun(digest).ordinal + 1
         if (ordinal > limits.runsPerSession) throw ApiFailure(429, "run_quota")
         return addRun(digest, ordinal)
