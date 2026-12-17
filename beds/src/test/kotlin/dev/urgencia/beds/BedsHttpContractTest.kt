@@ -4,17 +4,21 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import tools.jackson.databind.json.JsonMapper
@@ -33,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
         "beds.scope=shared",
-        "beds.test-run-id=run-a,run-b,run-c,run-d,run-e,run-f,run-g,run-h,run-i,run-j,run-k",
+        "beds.test-run-id=run-a,run-b,run-c,run-d,run-e,run-f,run-g,run-h,run-i,run-j,run-k,run-l,run-m,run-n,ops-startup",
         "beds.fast-mode=true",
         "beds.capacity=50",
         "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration," +
@@ -178,20 +182,69 @@ class BedsHttpContractTest {
             """{"clave":"op-1"}""" to 422,
             """{"paciente_id":"PAC-103","clave":"op-1","box":"BOX-9"}""" to 422,
             """{"paciente_id":"","clave":"op-1"}""" to 422,
-            """{"paciente_id":"PAC 103","clave":"op-1"}""" to 422,
             """{"paciente_id":103,"clave":"op-1"}""" to 422,
             """{"paciente_id":null,"clave":"op-1"}""" to 422,
-            """{"paciente_id":"PAC-103","clave":"${"k".repeat(129)}"}""" to 422,
+            """{"paciente_id":"PAC-103","clave":""}""" to 422,
+            """{"paciente_id":"PAC-103","clave":"${"k".repeat(257)}"}""" to 422,
+            """{"paciente_id":"${"p".repeat(257)}","clave":"op-1"}""" to 422,
+            """{"paciente_id":"PAC-103","clave":"op\u00011"}""" to 422,
+            """{"paciente_id":"PAC-\u0000103","clave":"op-1"}""" to 422,
         )
         for ((body, expected) in invalid) {
             assertEquals(expected, call("POST", "/asignar", body, "run-f").status, body)
         }
-        // Without a JSON body there is nothing to reserve: the original unavailable answer stays.
-        assertEquals(503, call("POST", "/asignar", request("PAC-103", "op-1"), "run-f", type = "text/plain").status)
-        assertEquals(503, call("POST", "/asignar", run = "run-f").status)
-        // An unauthorized caller learns nothing from a malformed body either.
+        // A request that is not JSON identifies no reservation: it is a client error and reserves nothing.
+        for (reply in listOf(
+            call("POST", "/asignar", request("PAC-103", "op-1"), "run-f", type = "text/plain"),
+            call("POST", "/asignar", request("PAC-103", "op-1"), "run-f", type = "application/x-www-form-urlencoded"),
+            call("POST", "/asignar", run = "run-f"),
+        )) {
+            assertEquals(415, reply.status)
+            assertEquals("", reply.body)
+        }
+        // An unauthorized caller learns nothing from a malformed body or from a wrong media type either.
         assertEquals(403, call("POST", "/asignar", "{", run = "run-z").status)
+        assertEquals(403, call("POST", "/asignar", request("PAC-103", "op-1"), run = "run-z", type = "text/plain").status)
+        assertEquals(403, call("POST", "/asignar", request("PAC-103", "op-1"), "run-f", token = null, type = "text/plain").status)
         assertEquals("[]", status("run-f").body)
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_a_rejected_media_type_consumes_no_draw_of_the_turn() {
+        // The turn of the startup suite fails its third call; calls that never reached the simulator do not count.
+        repeat(2) {
+            val refused = call("POST", "/asignar", request("PAC-103", "op-21"), "ops-startup", type = "text/plain")
+            assertEquals(415, refused.status)
+        }
+        val statuses = (1..3).map { assign("ops-startup", "PAC-10$it", "op-2$it").status }
+        assertEquals(listOf(200, 200, 503), statuses)
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_any_key_the_official_package_accepts_is_accepted() {
+        mode("run-l", "success")
+        val accepted = listOf(
+            "PAC-201" to "PAC-201:1",
+            "PAC-202" to "una-clave-por-paciente",
+            "Paciente ñandú 203" to "clave con espacios, ñ, % + ~ y / barras",
+            "PAC-204" to "k".repeat(256),
+        )
+        val replies = accepted.map { (patient, key) -> assign("run-l", patient, key) }
+        replies.forEachIndexed { index, reply -> assertEquals(200, reply.status, accepted[index].toString()) }
+        accepted.forEachIndexed { index, (patient, key) ->
+            assertEquals(replies[index].body, assign("run-l", patient, key).body)
+        }
+        assertEquals(accepted.size, list(status("run-l")).size)
+        assertEquals(accepted.map { it.first }, list(status("run-l")).map { (it as Map<*, *>)["paciente_id"] })
+        // The identity of every one of those keys is kept, so another patient cannot take it over.
+        accepted.forEach { (_, key) ->
+            val rejected = assign("run-l", "PAC-299", key)
+            assertEquals(409, rejected.status)
+            assertEquals(mapOf("code" to "key_conflict"), map(rejected))
+        }
+        assertEquals(accepted.size, list(status("run-l")).size)
     }
 
     // ------------------------------------------------------------------ SCN-021: reservations
@@ -216,16 +269,79 @@ class BedsHttpContractTest {
     @Tag("SCN-021")
     fun scn_021_a_reply_lost_after_the_reservation_is_recovered_with_the_same_key() {
         mode("run-h", "lost_reply")
-        // In fast mode the withheld reply takes 0.6 s: a connector that waits less never receives it.
-        assertThrows(HttpTimeoutException::class.java) {
-            assign("run-h", "PAC-103", "op-21", Duration.ofMillis(150))
+        // The withheld reply is held by the test, not by a clock: it is released only after the checks below.
+        val hold = Hold()
+        nextHold.set(hold)
+        try {
+            val withheld = CompletableFuture.supplyAsync { assign("run-h", "PAC-103", "op-21") }
+            assertTrue(hold.reached.await(10, TimeUnit.SECONDS), "the reply was never withheld")
+            assertFalse(withheld.isDone)
+            // The reservation took effect although its reply has not been sent.
+            val listed = status("run-h")
+            assertEquals(200, listed.status)
+            assertEquals(1, list(listed).size)
+            hold.resume.countDown()
+            assertEquals(200, withheld.get(10, TimeUnit.SECONDS).status)
+        } finally {
+            hold.resume.countDown()
+            nextHold.compareAndSet(hold, null)
         }
-        val listed = status("run-h")
-        assertEquals(200, listed.status)
-        assertEquals(1, list(listed).size)
         val repeated = assign("run-h", "PAC-103", "op-21")
         assertEquals(200, repeated.status)
         assertEquals(listOf(map(repeated)), list(status("run-h")))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_key_that_ended_in_503_stays_bound_to_its_first_patient() {
+        mode("run-m", "fail_twice")
+        assertEquals(503, assign("run-m", "PAC-103", "op-21").status)
+        for (other in listOf("PAC-104", "PAC-105")) {
+            val rejected = assign("run-m", other, "op-21")
+            assertEquals(409, rejected.status, other)
+            assertEquals(mapOf("code" to "key_conflict"), map(rejected))
+        }
+        assertEquals(503, assign("run-m", "PAC-103", "op-21").status)
+        val owner = assign("run-m", "PAC-103", "op-21")
+        assertEquals(200, owner.status)
+        assertEquals(409, assign("run-m", "PAC-104", "op-21").status)
+        assertEquals(listOf(map(owner)), list(status("run-m")))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_reservation_made_through_the_official_route_is_released_by_key_and_box() {
+        val run = "run-n"
+        fun release(key: String, visit: String, box: String) = call(
+            "POST", "/internal/v1/reservations/$key/release", """{"runId":"$run","visitId":"$visit","box":"$box"}""",
+        )
+
+        mode(run, "success")
+        val held = assign(run, "PAC-103", "op-51")
+        assertEquals(200, held.status)
+        val box = map(held)["box"].toString()
+
+        // A downed turn answers 503 on both routes before it looks at the identity of the key, and frees nothing.
+        mode(run, "offline")
+        assertEquals(503, assign(run, "PAC-104", "op-51").status)
+        val refused = release("op-51", "visit-7", box)
+        assertEquals(503, refused.status)
+        assertEquals(mapOf("code" to "temporary_failure"), map(refused))
+        mode(run, "success")
+        assertEquals(listOf(map(held)), list(status(run)))
+
+        // The connector holds no visit: the route releases by key and box, whatever visit the caller names.
+        assertEquals(409, release("op-51", "visit-7", "BOX-49").status)
+        assertEquals(204, release("op-51", "visit-7", box).status)
+        assertEquals("[]", status(run).body)
+        assertEquals(204, release("op-51", "visit-7", box).status)
+        assertEquals(404, release("op-99", "visit-7", box).status)
+        val closed = assign(run, "PAC-103", "op-51")
+        assertEquals(409, closed.status)
+        assertEquals(mapOf("code" to "key_closed"), map(closed))
+        val following = assign(run, "PAC-104", "op-52")
+        assertEquals(200, following.status)
+        assertEquals(box, map(following)["box"])
     }
 
     @Test
@@ -263,7 +379,20 @@ class BedsHttpContractTest {
         assertEquals(422, call("POST", "/internal/v1/simulation", """{"runId":"run-j","mode":"success","extra":1}""").status)
         assertEquals(422, call("POST", "/internal/v1/simulation", """{"runId":"run-j","mode":"success","operationId":"op-1"}""").status)
         assertEquals(409, call("POST", "/internal/v1/simulation", """{"runId":"run-j","mode":"sealed_absent","operationId":"op-1"}""").status)
-        assertEquals(415, call("POST", "/internal/v1/simulation", valid, type = "text/plain").status)
+        // The media type is judged after the credential, and its refusal follows the Http415 schema.
+        val wrongType = call("POST", "/internal/v1/simulation", valid, type = "text/plain")
+        assertEquals(415, wrongType.status)
+        assertEquals(mapOf("code" to "unsupported_media_type"), map(wrongType))
+        val noType = call("POST", "/internal/v1/simulation")
+        assertEquals(415, noType.status)
+        assertEquals(mapOf("code" to "unsupported_media_type"), map(noType))
+        for (path in listOf("/internal/v1/simulation", "/internal/v1/reservations", "/internal/v1/reservations/op-1/release")) {
+            val denied = call("POST", path, valid, token = null, type = "text/plain")
+            assertEquals(403, denied.status, path)
+            assertEquals(mapOf("code" to "forbidden"), map(denied))
+        }
+        assertEquals(415, call("POST", "/internal/v1/reservations", valid, type = "text/plain").status)
+        assertEquals(415, call("POST", "/internal/v1/reservations/op-1/release", valid, type = "text/plain").status)
         mode("run-j", "fail_twice")
         mode("run-j", "normal")
     }
@@ -325,8 +454,31 @@ class BedsHttpContractTest {
         mode(run, "success")
     }
 
+    /** A reply withheld by the test: [reached] opens when the simulator holds it, [resume] lets it go. */
+    class Hold {
+        val reached = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+    }
+
+    /** The waits of the service stay real unless a test asks to hold the next one. */
+    @TestConfiguration(proxyBeanMethods = false)
+    class WithheldReplies {
+        @Bean
+        fun pause(): Pause = Pause { millis ->
+            val hold = nextHold.getAndSet(null)
+            if (hold == null) {
+                Pause.SYSTEM.sleep(millis)
+            } else {
+                hold.reached.countDown()
+                hold.resume.await(10, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     companion object {
         private val credential = UUID.randomUUID().toString()
+
+        val nextHold = AtomicReference<Hold?>()
 
         @JvmStatic
         @DynamicPropertySource

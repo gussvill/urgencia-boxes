@@ -55,7 +55,7 @@ class ApplicationTest {
     private class Availability(private val target: Any) {
         fun status(headers: HttpHeaders) = call("status", headers)
 
-        fun unavailable(headers: HttpHeaders) = call("unavailable", headers)
+        fun unsupportedMediaType(headers: HttpHeaders) = call("unsupportedMediaType", headers)
 
         private fun call(name: String, headers: HttpHeaders): ResponseEntity<*> =
             target.javaClass.getMethod(name, HttpHeaders::class.java).invoke(target, headers) as ResponseEntity<*>
@@ -93,7 +93,7 @@ class ApplicationTest {
                 call(path, 403, "ops-startup", UUID.randomUUID().toString())
             }
             call("estado", 200, "ops-startup", probe)
-            call("asignar", 503, "ops-startup", probe)
+            call("asignar", 415, "ops-startup", probe)
             call("estado", 200, "ops-startup", probe)
         }
     }
@@ -104,11 +104,11 @@ class ApplicationTest {
         val empty = HttpHeaders()
         assertEquals(200, isolated.status(empty).statusCode.value())
         assertTrue((isolated.status(empty).body as Collection<*>).isEmpty())
-        assertEquals(503, isolated.unavailable(empty).statusCode.value())
+        assertEquals(415, isolated.unsupportedMediaType(empty).statusCode.value())
         for (name in listOf("X-Run-Id", "X-Service-Token")) {
             val headers = HttpHeaders().apply { add(name, "private") }
             assertEquals(403, isolated.status(headers).statusCode.value())
-            assertEquals(403, isolated.unavailable(headers).statusCode.value())
+            assertEquals(403, isolated.unsupportedMediaType(headers).statusCode.value())
         }
         for (service in listOf(
             availability("", "", "", "", ""),
@@ -124,7 +124,7 @@ class ApplicationTest {
     private fun assertDenied(scope: String, store: String, scenario: String) {
         val service = availability(scope, store, scenario, "", "")
         assertEquals(403, service.status(HttpHeaders()).statusCode.value())
-        assertEquals(403, service.unavailable(HttpHeaders()).statusCode.value())
+        assertEquals(403, service.unsupportedMediaType(HttpHeaders()).statusCode.value())
     }
 
     @Test

@@ -1,5 +1,7 @@
 package dev.urgencia.beds
 
+import java.io.IOException
+import java.io.UncheckedIOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -109,6 +111,42 @@ class BedsScenarioContractTest {
             assertEquals(null, after.status(denied).body)
             assertEquals(null, after.assign(denied, body).body)
         }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_a_store_that_fails_or_holds_a_corrupt_state_answers_503_instead_of_a_server_error() {
+        val valid = headers("run-a", credential)
+        val down = object : RunStore {
+            override fun load(run: String): String? {
+                throw UncheckedIOException(IOException("database down"))
+            }
+
+            override fun save(run: String, state: String) {
+                throw UncheckedIOException(IOException("database down"))
+            }
+        }
+        val corrupt = MemoryRunStore().also { it.save("run-a", "not a stored state") }
+        for (store in listOf<RunStore>(down, corrupt)) {
+            val service = shared(store)
+            assertEquals(503, service.status(valid).statusCode.value())
+            assertEquals(null, service.status(valid).body)
+            assertEquals(503, service.assign(valid, body).statusCode.value())
+            assertEquals(null, service.assign(valid, body).body)
+        }
+
+        // A store that reads but cannot write: the reservation is not acknowledged, and nothing was stored.
+        val unwritable = object : RunStore {
+            override fun load(run: String): String? = null
+
+            override fun save(run: String, state: String) {
+                throw UncheckedIOException(IOException("read only"))
+            }
+        }
+        val service = shared(unwritable)
+        assertEquals(200, service.status(valid).statusCode.value())
+        assertEquals(503, service.assign(valid, body).statusCode.value())
+        assertEquals(null, service.assign(valid, body).body)
     }
 
     @Test

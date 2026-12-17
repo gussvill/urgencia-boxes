@@ -1,5 +1,13 @@
 package dev.urgencia.beds
 
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -273,14 +281,25 @@ class BedSimulatorContractTest {
         assertEquals(Release.NOT_HOLDER, simulator.release("run-a", "op-1", "visit-2", holder.box))
         assertEquals(Release.NOT_HOLDER, simulator.release("run-a", "op-1", "visit-1", "BOX-2"))
         assertEquals(Release.UNKNOWN_KEY, simulator.release("run-b", "op-1", "visit-1", holder.box))
-        // A reservation made without a visit (the official interface) cannot prove its holder.
-        assertTrue(simulator.assign("run-a", "PAC-102", "op-2") is Assignment.Assigned)
-        assertEquals(Release.NOT_HOLDER, simulator.release("run-a", "op-2", "visit-2", "BOX-2"))
-        assertEquals(2, simulator.status("run-a")!!.size)
+        assertEquals(1, simulator.status("run-a")!!.size)
 
         assertEquals(Release.RELEASED, simulator.release("run-a", "op-1", "visit-1", holder.box))
-        assertEquals(listOf("PAC-102"), simulator.status("run-a")!!.map { it.patient })
+        assertEquals(emptyList<Holding>(), simulator.status("run-a"))
         assertNull(simulator.find("run-a", "op-1"))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_reservation_made_without_a_visit_is_released_by_its_key_and_box() {
+        val simulator = simulator(mode = SimulationMode.SUCCESS, capacity = 2)
+        // The official interface carries no visit: the box is recovered through the key and the box that it returned.
+        val official = assigned(simulator.assign("run-a", "PAC-102", "op-2"))
+        assertEquals(Release.NOT_HOLDER, simulator.release("run-a", "op-2", "visit-2", "BOX-9"))
+        assertEquals(1, simulator.status("run-a")!!.size)
+        assertEquals(Release.RELEASED, simulator.release("run-a", "op-2", "visit-2", official.box))
+        assertEquals(emptyList<Holding>(), simulator.status("run-a"))
+        assertEquals(Assignment.Conflict("key_closed"), simulator.assign("run-a", "PAC-102", "op-2"))
+        assertEquals(official.box, assigned(simulator.assign("run-a", "PAC-103", "op-3")).box)
     }
 
     @Test
@@ -386,6 +405,30 @@ class BedSimulatorContractTest {
 
     @Test
     @Tag("SCN-021")
+    fun scn_021_the_stored_state_keeps_any_text_the_official_package_accepts_as_patient_and_key() {
+        val patient = "Ñandú 103 + 100% ~ día"
+        val key = "clave con espacios ñ + % ~ \u00e9"
+        val store = MemoryRunStore()
+        val simulator = simulator(store = store, mode = SimulationMode.FAIL_TWICE)
+        // The first two calls fail but still leave the key bound to its patient, so that state must round trip too.
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", patient, key, "visita 1"))
+        val bound = store.load("run-a")!!
+        assertEquals(bound, RunState.parse(bound).format())
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", patient, key, "visita 1"))
+        val box = assigned(simulator.assign("run-a", patient, key, "visita 1")).box
+        simulator.assign("run-a", "PAC-104", "op-22")
+        simulator.assign("run-a", "PAC-104", "op-22")
+        simulator.assign("run-a", "PAC-104", "op-22")
+        val stored = store.load("run-a")!!
+        assertEquals(stored, RunState.parse(stored).format())
+        assertEquals(2, RunState.parse(stored).holdings.size)
+        assertEquals(Holding(patient, "visita 1", box, false), RunState.parse(stored).holdings[key])
+        assertEquals(Holding(patient, "visita 1", box, false), simulator(store = store).find("run-a", key))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator(store = store).assign("run-a", "PAC-104", key))
+    }
+
+    @Test
+    @Tag("SCN-021")
     fun scn_021_the_stored_state_rejects_malformed_lines() {
         val valid = "v1\nmode normal\ndraws 0\n"
         assertEquals(SimulationMode.NORMAL, RunState.parse(valid).mode)
@@ -399,6 +442,10 @@ class BedSimulatorContractTest {
             "v1\nmode normal\ndraws 0\nhold op-1 PAC-1 ~ BOX-1 maybe\n",
             "v1\nmode normal\ndraws 0\nunknown line\n",
             "v1\nmode normal\ndraws 0\nhold op-1 PAC-1 ~ BOX-1 0\nhold op-1 PAC-2 ~ BOX-2 0\n",
+            "v1\nmode normal\ndraws 0\nhold op%ZZ PAC-1 ~ BOX-1 0\n",
+            "v1\nmode normal\ndraws 0\nbind op-1 PAC-1\n",
+            "v1\nmode normal\ndraws 0\nbind op-1 PAC-1 ~\nbind op-1 PAC-2 ~\n",
+            "v1\nmode normal\ndraws 0\nbind op-1 PAC-1 ~\nhold op-1 PAC-1 ~ BOX-1 0\n",
         )) {
             assertThrows(IllegalStateException::class.java, { RunState.parse(broken) }, broken)
         }
@@ -410,5 +457,186 @@ class BedSimulatorContractTest {
         val started = System.nanoTime()
         Pause.SYSTEM.sleep(30)
         assertTrue(System.nanoTime() - started >= 25_000_000L)
+    }
+
+    // ---------------------------------------------------------------- a key keeps the identity it was first seen with
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_key_stays_bound_to_its_first_patient_after_an_unavailable_answer() {
+        val simulator = simulator(mode = SimulationMode.FAIL_TWICE)
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        // The rejected calls consumed no attempt: the owner still needs one more failure before its box.
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals("PAC-103", assigned(simulator.assign("run-a", "PAC-103", "op-21")).patient)
+        assertEquals(listOf("PAC-103"), simulator.status("run-a")!!.map { it.patient })
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_key_stays_bound_to_its_first_patient_after_a_no_capacity_answer() {
+        val simulator = simulator(mode = SimulationMode.NO_CAPACITY)
+        assertEquals(Assignment.NoCapacity, simulator.assign("run-a", "PAC-103", "op-21"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21"))
+        simulator.configure("run-a", SimulationMode.SUCCESS)
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21"))
+        assertEquals("PAC-103", assigned(simulator.assign("run-a", "PAC-103", "op-21")).patient)
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_a_key_is_bound_while_its_first_call_is_still_waiting() {
+        val waiting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        val simulator = simulator(
+            pause = Pause {
+                if (first.compareAndSet(true, false)) {
+                    waiting.countDown()
+                    resume.await(10, TimeUnit.SECONDS)
+                }
+            },
+            seed = BedSimulator.DEFAULT_SEED,
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val owner = executor.submit(Callable { simulator.assign("ops-startup", "PAC-103", "op-21") })
+            assertTrue(waiting.await(10, TimeUnit.SECONDS))
+            assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("ops-startup", "PAC-104", "op-21"))
+            resume.countDown()
+            assertEquals("PAC-103", assigned(owner.get(10, TimeUnit.SECONDS)).patient)
+        } finally {
+            resume.countDown()
+            executor.shutdownNow()
+        }
+        assertEquals(listOf("PAC-103"), simulator.status("ops-startup")!!.map { it.patient })
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_an_offline_turn_answers_503_before_it_checks_the_identity_of_the_key() {
+        val simulator = simulator(mode = SimulationMode.SUCCESS)
+        val held = assigned(simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        simulator.configure("run-a", SimulationMode.OFFLINE)
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-104", "op-21", "visit-1"))
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-21", "visit-1"))
+        assertEquals(Assignment.Unavailable, simulator.assign("run-a", "PAC-103", "op-22", "visit-1"))
+        // A release is a write too: it is refused while the turn is down and frees nothing.
+        assertNotEquals(Release.RELEASED, simulator.release("run-a", "op-21", "visit-1", held.box))
+        simulator.configure("run-a", SimulationMode.SUCCESS)
+        assertEquals(listOf("PAC-103" to held.box), boxes(simulator, "run-a"))
+        assertEquals(Assignment.Conflict("key_conflict"), simulator.assign("run-a", "PAC-104", "op-21", "visit-1"))
+        assertEquals(Release.RELEASED, simulator.release("run-a", "op-21", "visit-1", held.box))
+    }
+
+    // ---------------------------------------------------------------- concurrent calls
+
+    private fun <T> inParallel(vararg calls: () -> T): List<T> {
+        val executor = Executors.newFixedThreadPool(calls.size)
+        try {
+            val pending = calls.map { call -> executor.submit(Callable<T> { call() }) }
+            return pending.map { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    /** Holds every caller until [parties] of them wait, so that all the calls are admitted before any commits. */
+    private fun rendezvous(parties: Int): Pause {
+        val barrier = CyclicBarrier(parties)
+        return Pause { barrier.await(10, TimeUnit.SECONDS) }
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_two_simultaneous_calls_with_the_same_key_reserve_one_box() {
+        val simulator = simulator(pause = rendezvous(2), seed = BedSimulator.DEFAULT_SEED)
+        val replies = inParallel(
+            { simulator.assign("ops-startup", "PAC-103", "op-21") },
+            { simulator.assign("ops-startup", "PAC-103", "op-21") },
+        )
+        val box = assigned(replies[0])
+        assertEquals(box, replies[1])
+        assertEquals(listOf("PAC-103" to box.box), boxes(simulator, "ops-startup"))
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_two_simultaneous_calls_for_the_last_box_reserve_it_once() {
+        val simulator = simulator(pause = rendezvous(2), seed = BedSimulator.DEFAULT_SEED, capacity = 1)
+        val replies = inParallel(
+            { simulator.assign("ops-startup", "PAC-101", "op-1") },
+            { simulator.assign("ops-startup", "PAC-102", "op-2") },
+        )
+        assertEquals(1, replies.count { it is Assignment.Assigned })
+        assertEquals(1, replies.count { it == Assignment.NoCapacity })
+        assertEquals(1, simulator.status("ops-startup")!!.size)
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_two_simultaneous_calls_of_one_patient_with_different_keys_hold_one_box() {
+        val simulator = simulator(pause = rendezvous(2), seed = BedSimulator.DEFAULT_SEED)
+        val replies = inParallel(
+            { simulator.assign("ops-startup", "PAC-103", "op-1") },
+            { simulator.assign("ops-startup", "PAC-103", "op-2") },
+        )
+        assertEquals(1, replies.count { it is Assignment.Assigned })
+        assertEquals(1, replies.count { it == Assignment.Conflict("patient_conflict") })
+        assertEquals(1, simulator.status("ops-startup")!!.size)
+    }
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_the_store_is_never_used_by_two_calls_at_once() {
+        val inner = MemoryRunStore()
+        val inside = AtomicInteger()
+        val peak = AtomicInteger()
+        val held = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val gate = AtomicBoolean(true)
+        val store = object : RunStore {
+            private fun <T> visit(action: () -> T): T {
+                peak.accumulateAndGet(inside.incrementAndGet()) { a, b -> maxOf(a, b) }
+                try {
+                    if (gate.compareAndSet(true, false)) {
+                        held.countDown()
+                        resume.await(10, TimeUnit.SECONDS)
+                    }
+                    return action()
+                } finally {
+                    inside.decrementAndGet()
+                }
+            }
+
+            override fun load(run: String): String? = visit { inner.load(run) }
+
+            override fun save(run: String, state: String) = visit { inner.save(run, state) }
+        }
+        val simulator = simulator(store = store, mode = SimulationMode.SUCCESS)
+        val failure = AtomicReference<Throwable?>()
+        fun caller(patient: String, key: String) = Thread {
+            try {
+                simulator.assign("run-a", patient, key)
+            } catch (e: Throwable) {
+                failure.set(e)
+            }
+        }
+        val first = caller("PAC-101", "op-1")
+        val second = caller("PAC-102", "op-2")
+        first.start()
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        second.start()
+        // While the first call sits inside the store, the second one must wait for it, not enter the store.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (second.state != Thread.State.BLOCKED && inside.get() < 2 && System.nanoTime() < deadline) Thread.onSpinWait()
+        resume.countDown()
+        first.join(10_000)
+        second.join(10_000)
+        assertNull(failure.get())
+        assertEquals(1, peak.get())
+        assertEquals(2, simulator.status("run-a")!!.size)
     }
 }

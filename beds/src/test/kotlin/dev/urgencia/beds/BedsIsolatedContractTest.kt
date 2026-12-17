@@ -31,9 +31,15 @@ class BedsIsolatedContractTest {
 
     private val json = JsonMapper.builder().build()
 
-    private fun call(method: String, path: String, body: String? = null, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
+    private fun call(
+        method: String,
+        path: String,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        type: String = "application/json",
+    ): Pair<Int, String> {
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
-        if (body != null) request.header("Content-Type", "application/json")
+        if (body != null) request.header("Content-Type", type)
         headers.forEach { (name, value) -> request.header(name, value) }
         request.method(method, if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofString(body))
         HttpClient.newHttpClient().use { client ->
@@ -75,6 +81,24 @@ class BedsIsolatedContractTest {
         assertEquals(closed, call("POST", "/internal/v1/simulation", control, mapOf("X-Service-Token" to "private")))
         assertEquals(closed, call("GET", "/internal/v1/reservations/op-1?runId=run-a"))
         assertEquals(closed, call("POST", "/internal/v1/reservations/op-1/release", control))
+        assertEquals(closed, call("PUT", "/internal/v1/reservations/op-1", control))
+        assertEquals(closed, call("DELETE", "/internal/v1/reservations/op-1"))
+        assertEquals(closed, call("GET", "/internal/v1/simulation"))
+        assertEquals(closed, call("POST", "/internal/v1/simulation", control, type = "text/plain"))
+        assertEquals(closed, call("POST", "/internal/v1/reservations", control, type = "text/plain"))
+        assertEquals(closed, call("POST", "/internal/v1/reservations/op-1/release", control, type = "text/plain"))
         assertEquals(200, call("GET", "/estado").first)
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_a_request_that_is_not_json_is_a_client_error_that_reserves_nothing() {
+        val body = """{"paciente_id":"PAC-205","clave":"op-5"}"""
+        val before = call("GET", "/estado")
+        for (type in listOf("text/plain", "application/x-www-form-urlencoded", "application/xml")) {
+            assertEquals(415 to "", call("POST", "/asignar", body, type = type), type)
+        }
+        assertEquals(415 to "", call("POST", "/asignar"))
+        assertEquals(before, call("GET", "/estado"))
     }
 }
