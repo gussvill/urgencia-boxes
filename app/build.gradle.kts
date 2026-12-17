@@ -13,9 +13,9 @@ tasks.withType<Test>().configureEach {
     systemProperty("publicContracts", root.dir("contracts").asFile.absolutePath)
 }
 
-// The path that an official variable names. A variable that is set but empty must name nothing, so that it counts
-// as absent, as OfficialPackageContrastTest reads it, and no empty path reaches the inputs of the tests.
-fun officialPath(variable: Provider<String>): Provider<String> = variable
+// The path that an official variable names. A variable that is set but empty names nothing: Gradle cannot turn an
+// empty path into a file, and OfficialPackageContrastTest already counts a blank value as absent.
+fun officialPath(variable: Provider<String>): Provider<String> = variable.filter { it.isNotBlank() }
 
 val officialInputsCheck = tasks.register("officialInputsCheck") {
     group = "verification"
