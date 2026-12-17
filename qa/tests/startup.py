@@ -102,7 +102,8 @@ class StartupTest(unittest.TestCase):
         self.project = "ops" + secrets.token_hex(10)
         with tempfile.TemporaryDirectory(prefix="ops-", dir="/tmp") as private:
             self.directory = Path(private) / "keys"
-            self.env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+            # The simulator settings of the caller must not leak in: the suite checks the defaults of the stack.
+            self.env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "BEDS_"))}
             self.env.update(URGENCY_SECRETS_DIR=str(self.directory), BEDS_TEST_RUN_ID=",".join((RUN, OTHER_RUN)),
                             URGENCY_KAFKA_ENABLED="false", BUILDX_NO_DEFAULT_ATTESTATIONS="1")
             self.keys = {}
