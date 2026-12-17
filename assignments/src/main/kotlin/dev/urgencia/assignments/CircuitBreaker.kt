@@ -3,6 +3,7 @@ package dev.urgencia.assignments
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.LongSupplier
 
@@ -66,15 +67,65 @@ interface CircuitBreaker {
     }
 }
 
-/** The protection decided by this service itself, over the state stored for the run. */
+/**
+ * The protection decided by this service itself, over the state stored for the run.
+ *
+ * The wait is real time. The process that opened the protection measures it with the monotonic [ticker], so a change
+ * of the date cannot shorten it. Another process, or this one after a restart, starts from the stored deadline and
+ * never waits more than the whole period.
+ */
 class StoredCircuitBreaker(private val clock: Clock, private val ticker: LongSupplier) : CircuitBreaker {
-    override fun permits(circuit: Circuit): Boolean = true
+    private class Deadline(val until: Instant, val nanos: Long)
 
-    override fun answered(circuit: Circuit): Circuit = circuit
+    private val deadlines = ConcurrentHashMap<String, Deadline>()
 
-    override fun exhausted(circuit: Circuit): Circuit = circuit
+    override fun permits(circuit: Circuit): Boolean = !circuit.open
 
-    override fun claim(circuit: Circuit, token: String): ProbeClaim = Granted(circuit)
+    override fun answered(circuit: Circuit): Circuit = circuit.copy(streak = 0)
 
-    override fun probed(circuit: Circuit, available: Boolean): Circuit = circuit
+    override fun exhausted(circuit: Circuit): Circuit = when {
+        circuit.open -> circuit
+        circuit.streak + 1 < CircuitBreaker.threshold(circuit.mode) -> circuit.copy(streak = circuit.streak + 1)
+        else -> circuit.copy(open = true, revision = circuit.revision + 1, streak = 0, openUntil = wait(circuit.runId))
+    }
+
+    override fun claim(circuit: Circuit, token: String): ProbeClaim {
+        val left = left(circuit)
+        val now = now()
+        return when {
+            left > 0 -> NotDue(((left + NANOS - 1) / NANOS).toInt())
+            circuit.probeUntil != null && circuit.probeUntil > now -> Probing
+            else -> Granted(circuit.copy(probe = token, probeUntil = now + CircuitBreaker.PROBE_LEASE))
+        }
+    }
+
+    override fun probed(circuit: Circuit, available: Boolean): Circuit {
+        val ended = circuit.copy(probe = null, probeUntil = null)
+        if (!available) return ended.copy(openUntil = wait(circuit.runId))
+        deadlines.remove(circuit.runId)
+        return ended.copy(open = false, revision = circuit.revision + 1, streak = 0, openUntil = null)
+    }
+
+    private fun wait(runId: String): Instant {
+        val until = now() + CircuitBreaker.WAIT
+        deadlines[runId] = Deadline(until, ticker.asLong + CircuitBreaker.WAIT.toNanos())
+        return until
+    }
+
+    /** Nanoseconds until the next probe. */
+    private fun left(circuit: Circuit): Long {
+        val until = circuit.openUntil ?: return 0
+        val known = deadlines[circuit.runId]?.takeIf { it.until == until } ?: Deadline(
+            until,
+            ticker.asLong + Duration.between(now(), until).coerceIn(Duration.ZERO, CircuitBreaker.WAIT).toNanos(),
+        ).also { deadlines[circuit.runId] = it }
+        return known.nanos - ticker.asLong
+    }
+
+    // PostgreSQL keeps microseconds, and the stored deadline has to be recognised when it is read again.
+    private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
+
+    private companion object {
+        const val NANOS = 1_000_000_000L
+    }
 }

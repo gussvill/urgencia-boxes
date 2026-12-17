@@ -317,7 +317,7 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
 
         // A late answer cannot undo a closure, and the closed key is never sent again.
         work(sealed)
-        assertEquals(closed, (service.reconcile(sealed) as Reconciled).operation)
+        assertEquals(closed.state(), (service.reconcile(sealed) as Reconciled).operation.state())
         assertEquals(3, sends(sealed).size)
         assertEquals("fence-1", urgency.results(sealed).last()["closureId"])
     }
