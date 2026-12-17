@@ -233,7 +233,7 @@ class StartupTest(unittest.TestCase):
 
     def shared(self):
         origin = "http://beds:8081"
-        service_header = "X-Service-Token: " + self.keys["beds-token"] + "\n"
+        service_header = ": ".join(("X-Service-Token", self.keys["beds-token"])) + "\n"
         run = "X-Run-Id: " + RUN + "\n"
         for headers in ("", service_header, run, service_header + "X-Run-Id: other\n", run + "X-Service-Token: invalid\n"):
             for path, method in (("/estado", "GET"), ("/asignar", "POST")):
