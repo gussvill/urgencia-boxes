@@ -623,11 +623,18 @@
     },
     "Stage": {
       "Type": "AWS::ApiGatewayV2::Stage",
+      "DependsOn": ["HomeRoute", "AssetsRoute", "GetRoute", "PostRoute"],
       "Properties": {
         "ApiId": {"Ref": "Api"},
         "StageName": "$default",
         "AutoDeploy": true,
-        "DefaultRouteSettings": {"ThrottlingRateLimit": 25, "ThrottlingBurstLimit": 50, "DetailedMetricsEnabled": false},
+        "DefaultRouteSettings": {"ThrottlingRateLimit": 1, "ThrottlingBurstLimit": 1, "DetailedMetricsEnabled": false},
+        "RouteSettings": {
+          "GET /": {"ThrottlingRateLimit": 0.2, "ThrottlingBurstLimit": 10, "DetailedMetricsEnabled": false},
+          "GET /assets/{proxy+}": {"ThrottlingRateLimit": 0.2, "ThrottlingBurstLimit": 20, "DetailedMetricsEnabled": false},
+          "GET /api/v1/{proxy+}": {"ThrottlingRateLimit": 1, "ThrottlingBurstLimit": 20, "DetailedMetricsEnabled": false},
+          "POST /api/v1/{proxy+}": {"ThrottlingRateLimit": 0.1, "ThrottlingBurstLimit": 10, "DetailedMetricsEnabled": false}
+        },
         "AccessLogSettings": {
           "DestinationArn": {"Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AccessLogs}"},
           "Format": "{\"id\":\"$context.requestId\",\"route\":\"$context.routeKey\",\"status\":\"$context.status\",\"latency\":\"$context.responseLatency\",\"failure\":\"$context.integrationErrorMessage\"}"
@@ -638,7 +645,7 @@
   },
   "Outputs": {
     "SubnetA": {"Value": {"Ref": "SubnetA"}, "Export": {"Name": "urgency-demo-SubnetA"}},
-    "SubnetB": {"Value": {"Ref": "SubnetB"}, "Export": {"Name": "urgency-demo-SubnetB"}},
+    "ZoneA": {"Value": {"Ref": "AvailabilityZoneA"}, "Export": {"Name": "urgency-demo-ZoneA"}},
     "Namespace": {"Value": {"Fn::GetAtt": ["Namespace", "Id"]}, "Export": {"Name": "urgency-demo-Namespace"}},
     "WebTargets": {"Value": {"Ref": "WebTargets"}, "Export": {"Name": "urgency-demo-WebTargets"}},
     "DatabaseSubnets": {"Value": {"Ref": "DatabaseSubnets"}, "Export": {"Name": "urgency-demo-DatabaseSubnets"}},

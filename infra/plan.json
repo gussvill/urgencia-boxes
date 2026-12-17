@@ -10,14 +10,32 @@
       "purpose": "Connectivity trial with a synthetic answer",
       "stacks": ["foundation", "network", "probe"],
       "hours": 4,
-      "limitClp": 5000
+      "limitClp": 5000,
+      "budgetUsd": 5
     },
     "ENT-04": {
       "purpose": "Full demo for the evaluation",
       "stacks": ["foundation", "network", "services"],
-      "hours": 168,
-      "limitClp": 40000
+      "hours": 120,
+      "limitClp": 40000,
+      "budgetUsd": 40
     }
+  },
+  "traffic": {
+    "note": "Limits of each public route. The worst case assumes all of them sustained during the whole phase. The sizes of the answers of the API are an assumption until the load test measures them.",
+    "logKb": 0.5,
+    "routes": {
+      "GET /": {"requestsPerSecond": 0.2, "burst": 10, "requestKb": 1, "responseKb": 1},
+      "GET /assets/{proxy+}": {"requestsPerSecond": 0.2, "burst": 20, "requestKb": 1, "responseKb": 400},
+      "GET /api/v1/{proxy+}": {"requestsPerSecond": 1, "burst": 20, "requestKb": 1, "responseKb": 64},
+      "POST /api/v1/{proxy+}": {"requestsPerSecond": 0.1, "burst": 10, "requestKb": 2048, "responseKb": 64}
+    }
+  },
+  "snapshotDays": 7,
+  "internalNameUsd": {
+    "value": 15,
+    "confirmed": false,
+    "source": "Yearly registration of a common domain. Outside the phases and only if the owner decides to register a name"
   },
   "rates": [
     {
@@ -50,7 +68,8 @@
       "usd": 0.008,
       "confirmed": false,
       "source": "https://aws.amazon.com/elasticloadbalancing/pricing/",
-      "units": {"ENT-00": 1, "ENT-04": 1}
+      "units": {"ENT-00": 1, "ENT-04": 1},
+      "note": "One unit is 1 GB per hour"
     },
     {
       "item": "interface-endpoint",
@@ -95,12 +114,48 @@
       "note": "Includes the one managed by the database"
     },
     {
+      "item": "snapshot-gb-month",
+      "basis": "total",
+      "usd": 0.095,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
+      "units": {"ENT-00": 0, "ENT-04": 14},
+      "note": "Three copies of the whole storage during snapshotDays"
+    },
+    {
+      "item": "restored-database-hour",
+      "basis": "total",
+      "usd": 0.0192,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/rds/postgresql/pricing/",
+      "units": {"ENT-00": 0, "ENT-04": 4},
+      "note": "Instance and storage of one restore drill"
+    },
+    {
+      "item": "one-off-task-hour",
+      "basis": "total",
+      "usd": 0.0123,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/fargate/pricing/",
+      "units": {"ENT-00": 0, "ENT-04": 2},
+      "note": "Provision, mark and check"
+    },
+    {
       "item": "private-dns-zone",
       "basis": "total",
       "usd": 0.5,
       "confirmed": false,
       "source": "https://aws.amazon.com/route53/pricing/",
       "units": {"ENT-00": 1, "ENT-04": 1}
+    },
+    {
+      "item": "certificate-dns-zone",
+      "basis": "total",
+      "usd": 0.5,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/route53/pricing/",
+      "units": {"ENT-00": 1, "ENT-04": 1},
+      "note": "Public zone that validates the internal certificate. Zero if the name is managed elsewhere"
     },
     {
       "item": "vpc-link",
@@ -129,11 +184,12 @@
     },
     {
       "item": "image-gb",
-      "basis": "month",
+      "basis": "total",
       "usd": 0.1,
       "confirmed": false,
       "source": "https://aws.amazon.com/ecr/pricing/",
-      "units": {"ENT-00": 0.2, "ENT-04": 2}
+      "units": {"ENT-00": 0.2, "ENT-04": 2},
+      "note": "A whole month, because the images outlive each phase"
     },
     {
       "item": "outbound-gb",

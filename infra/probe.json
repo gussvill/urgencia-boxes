@@ -182,7 +182,7 @@
         "NetworkConfiguration": {
           "AwsvpcConfiguration": {
             "AssignPublicIp": "DISABLED",
-            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}],
+            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}],
             "SecurityGroups": [{"Fn::ImportValue": "urgency-demo-TaskGroup"}, {"Fn::ImportValue": "urgency-demo-WebGroup"}]
           }
         },

@@ -21,6 +21,7 @@
         "StorageType": "gp3",
         "PubliclyAccessible": false,
         "MultiAZ": false,
+        "AvailabilityZone": {"Fn::ImportValue": "urgency-demo-ZoneA"},
         "CACertificateIdentifier": "rds-ca-rsa2048-g1",
         "BackupRetentionPeriod": 7,
         "CopyTagsToSnapshot": true,

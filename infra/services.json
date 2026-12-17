@@ -113,6 +113,7 @@
         "StorageEncrypted": true,
         "PubliclyAccessible": false,
         "MultiAZ": false,
+        "AvailabilityZone": {"Fn::ImportValue": "urgency-demo-ZoneA"},
         "DBName": "urgency",
         "MasterUsername": "urgency_admin",
         "ManageMasterUserPassword": true,
@@ -281,7 +282,7 @@
         "NetworkConfiguration": {
           "AwsvpcConfiguration": {
             "AssignPublicIp": "DISABLED",
-            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}],
+            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}],
             "SecurityGroups": [{"Fn::ImportValue": "urgency-demo-TaskGroup"}, {"Fn::ImportValue": "urgency-demo-WebGroup"}]
           }
         },
@@ -486,7 +487,7 @@
         "NetworkConfiguration": {
           "AwsvpcConfiguration": {
             "AssignPublicIp": "DISABLED",
-            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}],
+            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}],
             "SecurityGroups": [{"Fn::ImportValue": "urgency-demo-TaskGroup"}, {"Fn::ImportValue": "urgency-demo-AppGroup"}]
           }
         },
@@ -697,7 +698,7 @@
         "NetworkConfiguration": {
           "AwsvpcConfiguration": {
             "AssignPublicIp": "DISABLED",
-            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}],
+            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}],
             "SecurityGroups": [{"Fn::ImportValue": "urgency-demo-TaskGroup"}, {"Fn::ImportValue": "urgency-demo-AssignmentsGroup"}]
           }
         },
@@ -893,7 +894,7 @@
         "NetworkConfiguration": {
           "AwsvpcConfiguration": {
             "AssignPublicIp": "DISABLED",
-            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}],
+            "Subnets": [{"Fn::ImportValue": "urgency-demo-SubnetA"}],
             "SecurityGroups": [{"Fn::ImportValue": "urgency-demo-TaskGroup"}, {"Fn::ImportValue": "urgency-demo-BedsGroup"}]
           }
         },

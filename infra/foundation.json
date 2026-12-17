@@ -10,10 +10,9 @@
     },
     "MonthlyLimitUsd": {
       "Type": "Number",
-      "Default": 45,
       "MinValue": 1,
-      "MaxValue": 45,
-      "Description": "Billing currency. plan.json keeps the limit in CLP and the assumed rate"
+      "MaxValue": 40,
+      "Description": "Budget of the approved phase, budgetUsd in plan.json. It has no default on purpose"
     },
     "RetireBy": {
       "Type": "String",

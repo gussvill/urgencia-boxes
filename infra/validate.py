@@ -9,6 +9,7 @@ python3 infra/validate.py --identity [--terms FILE]  search tracked files and hi
 import argparse
 from datetime import date, datetime
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -30,7 +31,7 @@ TYPES = {
     "ApiGatewayV2::Integration": ("ApiId IntegrationType IntegrationMethod PayloadFormatVersion ConnectionType ConnectionId "
                                   "IntegrationUri RequestParameters TimeoutInMillis TlsConfig",),
     "ApiGatewayV2::Route": ("ApiId RouteKey AuthorizationType Target",),
-    "ApiGatewayV2::Stage": ("ApiId StageName AutoDeploy DefaultRouteSettings AccessLogSettings Tags",),
+    "ApiGatewayV2::Stage": ("ApiId StageName AutoDeploy DefaultRouteSettings RouteSettings AccessLogSettings Tags",),
     "ApiGatewayV2::VpcLink": ("Name SubnetIds SecurityGroupIds Tags",),
     "Budgets::Budget": ("Budget NotificationsWithSubscribers ResourceTags",),
     "EC2::RouteTable": ("VpcId Tags",),
@@ -56,7 +57,7 @@ TYPES = {
     "IAM::Role": ("AssumeRolePolicyDocument Policies Tags", "Arn"),
     "Logs::LogGroup": ("LogGroupName RetentionInDays Tags", "Arn"),
     "RDS::DBInstance": ("DBSnapshotIdentifier? Engine EngineVersion? DBInstanceClass AllocatedStorage? StorageType StorageEncrypted? "
-                        "PubliclyAccessible MultiAZ DBName? MasterUsername? ManageMasterUserPassword? CACertificateIdentifier "
+                        "PubliclyAccessible MultiAZ AvailabilityZone DBName? MasterUsername? ManageMasterUserPassword? CACertificateIdentifier "
                         "BackupRetentionPeriod CopyTagsToSnapshot AutoMinorVersionUpgrade DBSubnetGroupName DBParameterGroupName "
                         "VPCSecurityGroups Tags", "Endpoint.Address", "MasterUserSecret.SecretArn"),
     "RDS::DBParameterGroup": ("Description Family Parameters Tags",),
@@ -73,6 +74,9 @@ UNTAGGED = {"ApiGatewayV2::Integration", "ApiGatewayV2::Route", "EC2::SecurityGr
 NAMES = {"Name", "BudgetName", "ClusterName", "Family", "LogGroupName", "RepositoryName", "ServiceName"}
 ACTIONS = {"ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
            "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"}
+RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity", "interface-endpoint", "interface-endpoint-gb",
+         "database-instance", "database-storage-gb", "secret", "snapshot-gb-month", "restored-database-hour", "one-off-task-hour",
+         "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
 LOGGED = {"requestId", "routeKey", "status", "responseLatency", "integrationErrorMessage"}
 DIGEST = "sha256:[0-9a-f]{64}"
 
@@ -204,10 +208,14 @@ def exposure_problems(bundle):
         if item.get("TlsConfig") != {"Fn::If": ["InternalHttps", {"ServerNameToVerify": {"Ref": "InternalServerName"}},
                                                 {"Ref": "AWS::NoValue"}]}:
             yield "network: the name in the private certificate is not verified"
-    for item in typed(network, "ApiGatewayV2::Stage").values():
-        limits = item.get("DefaultRouteSettings") or {}
-        if not 0 < limits.get("ThrottlingRateLimit", 0) <= 50 or not 0 < limits.get("ThrottlingBurstLimit", 0) <= 100:
-            yield "network: missing or excessive throttling"
+    planned = {key: {"ThrottlingRateLimit": item["requestsPerSecond"], "ThrottlingBurstLimit": item["burst"], "DetailedMetricsEnabled": False}
+               for key, item in bundle["plan"]["traffic"]["routes"].items()}
+    for key, item in typed(network, "ApiGatewayV2::Stage").items():
+        # The provider rejects the settings of a route that does not exist yet.
+        order = items(get(network, "Resources", key, "DependsOn"))
+        if (planned.keys() != ROUTES or item.get("RouteSettings") != planned or set(order) != typed(network, "ApiGatewayV2::Route").keys()
+                or item.get("DefaultRouteSettings") != {"ThrottlingRateLimit": 1, "ThrottlingBurstLimit": 1, "DetailedMetricsEnabled": False}):
+            yield "network: the throttling of each route differs from the one in the plan"
         text = get(item, "AccessLogSettings", "Format") or ""
         if not text or set(re.findall(r"\$context\.([A-Za-z.]+)", text)) - LOGGED:
             yield "network: the access log carries personal or unexpected fields"
@@ -299,6 +307,21 @@ def attachment_problems(bundle):
                 yield f"{name}: {key} does not use its own security group"
             if ("LoadBalancers" in item) != (own == "Web"):
                 yield f"{name}: only web can be a target of the balancer, not {key}"
+
+
+def zone_problems(bundle):
+    """The traffic between zones is billed, and the private endpoints are in one zone only."""
+    network, zone = bundle["network"], {"Ref": "AvailabilityZoneA"}
+    if (get(network, "Outputs", "SubnetA", "Value") != {"Ref": "SubnetA"} or get(network, "Outputs", "ZoneA", "Value") != zone
+            or get(network, "Resources", "SubnetA", "Properties", "AvailabilityZone") != zone):
+        yield "network: the tasks and the database must share one zone"
+    for name in TEMPLATES:
+        for key, item in typed(bundle[name], "ECS::Service").items():
+            if get(item, "NetworkConfiguration", "AwsvpcConfiguration", "Subnets") != [{"Fn::ImportValue": "urgency-demo-SubnetA"}]:
+                yield f"{name}: {key} must stay in one zone"
+        for key, item in typed(bundle[name], "RDS::DBInstance").items():
+            if item.get("AvailabilityZone") != {"Fn::ImportValue": "urgency-demo-ZoneA"}:
+                yield f"{name}: {key} must stay in one zone"
 
 
 def workload_problems(bundle):
@@ -411,7 +434,7 @@ def label_problems(bundle):
 def usage(bundle, phase):
     """Count in the templates what is billed by the hour or by the month."""
     found = dict.fromkeys(("fargate-vcpu", "fargate-gb", "load-balancer", "interface-endpoint", "database-instance",
-                           "database-storage-gb", "secret"), 0)
+                           "database-storage-gb", "secret", "snapshot-gb-month"), 0)
     for name in bundle["plan"]["phases"][phase]["stacks"]:
         template = bundle[name]
         for service in typed(template, "ECS::Service").values():
@@ -426,30 +449,58 @@ def usage(bundle, phase):
             found["database-instance"] += 1
             found["database-storage-gb"] += int(database.get("AllocatedStorage", 0))
             found["secret"] += database.get("ManageMasterUserPassword") is True
+            # The copy before an update, the final one and that of the restored instance are billed until they are deleted.
+            found["snapshot-gb-month"] += 3 * int(database.get("AllocatedStorage", 0)) * bundle["plan"]["snapshotDays"] / 30
     return found
 
 
-def estimate_clp(plan, phase):
+def traffic_units(plan, phase):
+    """What is billed when every public route is called at its limit during the whole phase."""
+    hours, calls, metered, sent, received = plan["phases"][phase]["hours"], 0, 0, 0, 0
+    for route in plan["traffic"]["routes"].values():
+        number = route["requestsPerSecond"] * hours * 3600 + route["burst"]
+        calls += number
+        metered += number * max(1, *(math.ceil(route[field] / 512) for field in ("requestKb", "responseKb")))
+        sent += number * route["responseKb"] / 1e6
+        received += number * route["requestKb"] / 1e6
+    usual = next(rate["units"][phase] for rate in plan["rates"] if rate["item"] == "log-gb")
+    return {"api-million-requests": metered / 1e6, "outbound-gb": sent, "log-gb": usual + calls * plan["traffic"]["logKb"] / 1e6,
+            "load-balancer-capacity": max(1, (sent + received) / hours)}
+
+
+def estimate_clp(plan, phase, units=None):
     hours = plan["phases"][phase]["hours"]
     factor = {"hour": hours, "month": hours / 730, "total": 1}
-    usd = sum(rate["usd"] * rate["units"][phase] * factor[rate["basis"]] for rate in plan["rates"])
+    usd = sum(rate["usd"] * (units or {}).get(rate["item"], rate["units"][phase]) * factor[rate["basis"]] for rate in plan["rates"])
     return usd * (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
+
+
+def worst_clp(plan, phase):
+    return estimate_clp(plan, phase, traffic_units(plan, phase))
 
 
 def cost_problems(bundle):
     plan, foundation = bundle["plan"], bundle["foundation"]
     rates = {rate["item"]: rate for rate in plan["rates"]}
+    for name in sorted(RATES ^ rates.keys()):
+        yield f"plan: the estimate leaves out or adds {name}"
+    if not plan["phases"]:
+        yield "plan: there are no phases"
     for phase, item in plan["phases"].items():
         for name, amount in usage(bundle, phase).items():
             if get(rates, name, "units", phase) != amount:
                 yield f"plan: {phase} usage of {name} is {amount} in the templates"
         if not 0 < estimate_clp(plan, phase) <= item["limitClp"]:
             yield f"plan: the estimate of {phase} exceeds its limit"
+        if RATES <= rates.keys() and worst_clp(plan, phase) > item["limitClp"]:
+            yield f"plan: the worst case of {phase} exceeds its limit"
+        if not 0 < item["budgetUsd"] * plan["clpPerUsd"]["value"] <= item["limitClp"]:
+            yield f"plan: the budget of {phase} exceeds its limit"
     if sum(item["limitClp"] for item in plan["phases"].values()) > plan["limitClp"]:
         yield "plan: the phases exceed the total limit"
     limit = foundation["Parameters"]["MonthlyLimitUsd"]
-    if not 0 < limit["Default"] <= limit["MaxValue"] or limit["MaxValue"] * plan["clpPerUsd"]["value"] > plan["limitClp"]:
-        yield "foundation: the budget exceeds the limit in CLP"
+    if "Default" in limit or limit["MaxValue"] != max(item["budgetUsd"] for item in plan["phases"].values()):
+        yield "foundation: the budget must be chosen for the approved phase and never exceed the largest one"
     budgets = list(typed(foundation, "Budgets::Budget").values())
     if [get(item, "Budget", "BudgetLimit") for item in budgets] != [{"Amount": {"Ref": "MonthlyLimitUsd"}, "Unit": "USD"}]:
         yield "foundation: there must be one budget with the approved limit"
@@ -490,7 +541,7 @@ def size_problems(folder=ROOT / "infra"):
 
 
 def problems(bundle):
-    checks = (structure_problems, exposure_problems, workload_problems, label_problems, cost_problems, image_problems)
+    checks = (structure_problems, exposure_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
     return [line for check in checks for line in check(bundle)]
 
 
@@ -597,7 +648,8 @@ def main():
         terms = options.terms.read_text().splitlines() if options.terms else []
         found += identity_problems(published_texts(), [term.strip() for term in terms if term.strip()])
     for phase, item in bundle["plan"]["phases"].items():
-        print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP")
+        print(f"{phase}: estimate {round(estimate_clp(bundle['plan'], phase))} CLP, worst case "
+              f"{round(worst_clp(bundle['plan'], phase))} CLP, limit {item['limitClp']} CLP, MonthlyLimitUsd {item['budgetUsd']}")
     raise SystemExit("\n".join(found) if found else 0)
 
 
