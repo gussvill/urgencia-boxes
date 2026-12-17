@@ -61,13 +61,13 @@ class JdbcEventStore(
                 "SELECT run_id, CAST(? AS timestamptz), created_at, 0, 0 FROM run WHERE run_id = ? ON CONFLICT DO NOTHING",
             RunClock.ORIGIN, runId,
         )
-        return select(runId, " FOR UPDATE OF s").single()
+        return lockedState(runId).single()
     }
 
     // The revision is the one of the run, which the session layer reports too. Only the state of the run is locked.
-    private fun select(runId: String, lock: String) = sql(
+    private fun lockedState(runId: String) = sql(
         """SELECT s.run_id, r.revision, s.clock, s.confirmed_at, s.receipts, s.sequence
-           FROM run_state s JOIN run r ON r.run_id = s.run_id WHERE s.run_id = ?$lock""",
+           FROM run_state s JOIN run r ON r.run_id = s.run_id WHERE s.run_id = ? FOR UPDATE OF s""",
         runId,
     ).query(runRow)
 
