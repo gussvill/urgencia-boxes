@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -42,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper
 @Import(QueueHttpTest.Wiring::class)
 class QueueHttpTest(
     @Value("\${local.server.port}") private val port: Int,
-    @Autowired private val handlers: RequestMappingHandlerMapping,
+    @Autowired @Qualifier("requestMappingHandlerMapping") private val handlers: RequestMappingHandlerMapping,
 ) {
     @TestConfiguration(proxyBeanMethods = false)
     class Wiring {
