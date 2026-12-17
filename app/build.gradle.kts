@@ -13,6 +13,24 @@ tasks.withType<Test>().configureEach {
     systemProperty("publicContracts", root.dir("contracts").asFile.absolutePath)
 }
 
+// The path that an official variable names. A variable that is set but empty must name nothing, so that it counts
+// as absent, as OfficialPackageContrastTest reads it, and no empty path reaches the inputs of the tests.
+fun officialPath(variable: Provider<String>): Provider<String> = variable
+
+val officialInputsCheck = tasks.register("officialInputsCheck") {
+    group = "verification"
+    description = "Check that an official variable that is empty declares no input file"
+    doLast {
+        for (empty in listOf("", " ", "\t")) {
+            val declared = files(officialPath(providers.provider { empty })).files
+            check(declared.isEmpty()) { "an official variable that is empty declared ${declared.size} input file(s)" }
+        }
+        val named = files(officialPath(providers.provider { "events.jsonl" })).files
+        check(named.size == 1) { "an official variable that names a file declared ${named.size} input file(s)" }
+    }
+}
+tasks.named("check") { dependsOn(officialInputsCheck) }
+
 // Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test.
 tasks.named<Test>("test") {
     useJUnitPlatform { excludeTags("postgres") }
@@ -20,7 +38,7 @@ tasks.named<Test>("test") {
     // variables and the files are inputs, so exporting them or changing the files runs the task again instead of
     // reusing a result that never contrasted them. Neither is required, and the files are not part of the repository.
     for (variable in listOf("URGENCY_OFFICIAL_EVENTS", "URGENCY_OFFICIAL_EXAMPLES")) {
-        val path = providers.environmentVariable(variable)
+        val path = officialPath(providers.environmentVariable(variable))
         inputs.property(variable, path.orElse(""))
         inputs.files(path).withPropertyName("$variable.file").withPathSensitivity(PathSensitivity.NONE).optional()
     }
