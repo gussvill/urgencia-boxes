@@ -1,28 +1,32 @@
 package dev.urgencia.app
 
+import java.time.Clock
 import java.time.Duration
-import org.springframework.context.SmartLifecycle
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
+/** The orders keep their state next to the events, and reach Asignaciones only where the deployment says it is. */
 @Configuration(proxyBeanMethods = false)
 class OrderConfiguration {
-    fun assignmentsGateway(base: String, token: String): AssignmentsGateway = HttpAssignments(base, token)
-}
+    /** A blank address sends nothing; a wrong one stops the start, because it can never be right later. */
+    @Bean
+    fun assignmentsGateway(
+        @Value("\${assignments.base-url:}") base: String,
+        @Value("\${service.assignments-token:}") token: String,
+    ): AssignmentsGateway = if (base.isBlank()) NoAssignments else HttpAssignments(base, token)
 
-class HttpAssignments(base: String, token: String, limit: Duration = Duration.ofSeconds(5)) : AssignmentsGateway {
-    override fun request(runId: String, order: Order): GatewayAnswer? = GatewayAnswer(501)
+    @Bean
+    fun orderService(store: EventStore, queue: QueueRecorder, orders: JdbcOrderStore, assignments: AssignmentsGateway, clock: Clock) =
+        OrderService(store, queue, orders, assignments, clock)
 
-    override fun reconcile(runId: String, operationId: String): GatewayAnswer? = GatewayAnswer(501)
+    @Bean
+    @ConditionalOnProperty("assignments.base-url")
+    fun orderRelay(service: OrderService, store: EventStore, orders: JdbcOrderStore) = OrderRelay(service, store, orders, WAITS)
 
-    override fun release(runId: String, order: Order): GatewayAnswer? = GatewayAnswer(501)
-
-    override fun simulate(runId: String, mode: String): GatewayAnswer? = GatewayAnswer(501)
-}
-
-class OrderRelay(service: OrderService, events: EventStore, orders: OrderStore, waits: List<Duration>) : SmartLifecycle {
-    override fun start() {}
-
-    override fun stop() {}
-
-    override fun isRunning(): Boolean = false
+    private companion object {
+        /** The waits after a silence of Asignaciones: short at first, then once every few seconds. */
+        val WAITS: List<Duration> = listOf(1L, 2L, 5L).map(Duration::ofSeconds)
+    }
 }
