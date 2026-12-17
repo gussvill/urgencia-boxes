@@ -48,12 +48,12 @@ class EventsHttpTest(
 
         @Bean
         @Primary
-        fun sessions() = MemorySessionStore()
+        fun memorySessionStore() = MemorySessionStore()
 
         /** The events of the sessions of [sessions], which are the ones the guards of the boundary authenticate. */
         @Bean
         @Primary
-        fun store(sessions: MemorySessionStore, outage: AtomicBoolean): EventStore {
+        fun memoryEventStore(sessions: MemorySessionStore, outage: AtomicBoolean): EventStore {
             val directory = object : EventProcessorTest.Directory() {
                 override fun active(session: String): RunRef? =
                     sessions.state.runs[session]?.maxByOrNull { it.ordinal }?.let { RunRef(it.runId, it.ordinal) }
