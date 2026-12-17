@@ -84,6 +84,8 @@ Las pruebas se identifican por escenario:
 
 Si la imagen no está descargada, `postgresTest` falla enseguida sin descargarla ni dejar contenedores.
 
+`JdbcEventStoreTest` forma parte de `check` y no necesita base de datos: sustituye al cliente JDBC por uno que registra cada sentencia con sus parámetros y responde las filas que la prueba le da, y comprueba qué envía el almacén (cada sentencia acotada por turno o por sesión, el bloqueo solo del estado del turno, el orden de las escrituras) y cómo lee las filas. Así la cobertura de `check` incluye ese código. Lo que solo muestra una base real (bloqueos, índices únicos, cascada, migraciones) lo cubre `postgresTest`.
+
 Una prueba opcional, `OfficialPackageContrastTest`, contrasta el motor con el día oficial. Lee las rutas de los dos archivos de las variables `URGENCY_OFFICIAL_EVENTS` (el JSONL de eventos) y `URGENCY_OFFICIAL_EXAMPLES` (los ejemplos de aceptación), pasa cada línea por el adaptador y el procesador, y compara recuentos e identificadores (161 registros, 152 aceptados, 5 duplicados y 4 rechazados a las 12:00; 311, 298, 9 y 4 en la jornada). Sin las dos variables se omite, y el repositorio no guarda nada del paquete.
 
 Las pruebas HTTP (`EventsHttpTest` con almacenes en memoria y `PostgresApplicationTest` sobre PostgreSQL) pasan por la sesión real: piden el token a `bootstrap`, abren la sesión con `Origin`, y envían cookie, `X-CSRF-Token` y `Origin` en cada escritura. No hay ninguna cabecera de prueba que elija el turno.
