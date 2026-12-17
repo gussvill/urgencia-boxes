@@ -1,0 +1,138 @@
+package dev.urgencia.app
+
+import java.time.Instant
+import java.util.UUID
+import javax.sql.DataSource
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.postgresql.PostgreSQLContainer
+
+/** One PostgreSQL per test JVM, migrated by the migrations of the service in its own schema and with its own role. */
+private object SessionDatabase {
+    val source: DataSource by lazy {
+        val container = PostgreSQLContainer("postgres:18")
+            .withDatabaseName("urgency")
+            .withUsername("urgency_app")
+            .withPassword("urgency-test-" + UUID.randomUUID())
+        container.start()
+        val owner = DriverManagerDataSource(container.jdbcUrl, container.username, container.password)
+        JdbcClient.create(owner).sql("CREATE SCHEMA urgency AUTHORIZATION urgency_app").update()
+        val separator = if ('?' in container.jdbcUrl) "&" else "?"
+        val source = DriverManagerDataSource(
+            container.jdbcUrl + separator + "currentSchema=urgency", container.username, container.password,
+        )
+        Flyway.configure().dataSource(source).schemas("urgency").defaultSchema("urgency").createSchemas(false)
+            .locations("classpath:db/migration").load().migrate()
+        source
+    }
+}
+
+/** The PostgreSQL adapter of the sessions against a real database: every operation of the port, read back. */
+class JdbcSessionStoreTest {
+    private val source = SessionDatabase.source
+    private val store = JdbcSessionStore(JdbcClient.create(source), TransactionTemplate(DataSourceTransactionManager(source)))
+    private val now = Instant.parse("2026-12-16T12:00:00.123456Z")
+
+    private fun digest() = SessionTokens.digest("session-" + UUID.randomUUID())
+
+    private fun session(digest: String = digest(), opened: Instant = now, seen: Instant = now) =
+        StoredSession(digest, opened, seen, Budget(now.minusSeconds(5), 2))
+
+    @Test
+    fun aTransactionReturnsItsResultAndUndoesEverythingOnFailure() {
+        assertEquals(7, store.transaction { 7 })
+        val digest = digest()
+        runCatching {
+            store.transaction {
+                store.addSession(session(digest))
+                error("abort")
+            }
+        }
+        assertNull(store.transaction { store.findSession(digest) })
+    }
+
+    @Test
+    fun theGateKeepsOneSigningKeyAndTheBudgetOfTheOpenings() {
+        val key = store.transaction { store.signingKey() }
+        assertEquals(32, key.size)
+        assertArrayEquals(key, store.transaction { store.signingKey() })
+        // The database outlives a test run (mutation testing reruns the tests in one JVM): write a fresh value.
+        val budget = Budget(now.plusSeconds((1L..86_400L).random()), (1..59).random())
+        store.transaction { store.saveOpenings(budget) }
+        assertEquals(budget, store.transaction { store.lockOpenings() })
+        assertEquals(budget.used, store.transaction { store.lockOpenings() }.used)
+    }
+
+    @Test
+    fun anOpeningTokenIsConsumedOnceUntilItExpires() {
+        val opening = Opening("nonce-" + UUID.randomUUID(), now)
+        assertTrue(store.transaction { store.consume(opening) })
+        assertFalse(store.transaction { store.consume(opening) })
+        store.transaction { store.removeExpired(Instant.EPOCH, Instant.EPOCH, now.minusSeconds(1)) }
+        assertFalse(store.transaction { store.consume(opening) }, "a token that has not expired stays consumed")
+        store.transaction { store.removeExpired(Instant.EPOCH, Instant.EPOCH, now) }
+        assertTrue(store.transaction { store.consume(opening) }, "an expired token is forgotten")
+    }
+
+    @Test
+    fun aSessionIsStoredUpdatedAndRemoved() {
+        val stored = session()
+        store.transaction { store.addSession(stored) }
+        assertEquals(stored, store.transaction { store.findSession(stored.digest) })
+        assertEquals(stored, store.transaction { store.lockSession(stored.digest) })
+        val later = stored.copy(lastSeenAt = now.plusSeconds(30), writes = Budget(now.plusSeconds(10), 4))
+        store.transaction { store.saveSession(later) }
+        assertEquals(later, store.transaction { store.lockSession(stored.digest) })
+        store.transaction { store.removeSession(stored.digest) }
+        assertNull(store.transaction { store.findSession(stored.digest) })
+        assertNull(store.transaction { store.lockSession(stored.digest) })
+    }
+
+    @Test
+    fun expiredSessionsAreRemovedByIdlenessOrByAge() {
+        val idle = session(seen = now.minusSeconds(3600))
+        val old = session(opened = now.minusSeconds(4 * 3600), seen = now)
+        val live = session(opened = now.minusSeconds(60), seen = now.minusSeconds(10))
+        store.transaction { listOf(idle, old, live).forEach(store::addSession) }
+        store.transaction { store.removeExpired(now.minusSeconds(3600), now.minusSeconds(4 * 3600), now) }
+        assertNull(store.transaction { store.findSession(idle.digest) })
+        assertNull(store.transaction { store.findSession(old.digest) })
+        assertEquals(live, store.transaction { store.findSession(live.digest) })
+    }
+
+    @Test
+    fun theActiveRunIsTheHighestOrdinalAndRunsBelongToTheirSession() {
+        val owner = session().also { store.transaction { store.addSession(it) } }
+        val other = session().also { store.transaction { store.addSession(it) } }
+        val first = Run("run-" + UUID.randomUUID(), 1, 0)
+        val second = Run("run-" + UUID.randomUUID(), 2, 3)
+        store.transaction {
+            store.addRun(owner.digest, first)
+            store.addRun(owner.digest, second)
+        }
+        assertEquals(second, store.transaction { store.activeRun(owner.digest) })
+        assertEquals(3, store.transaction { store.activeRun(owner.digest) }.revision)
+        assertEquals(first, store.transaction { store.ownedRun(owner.digest, first.runId) })
+        assertNull(store.transaction { store.ownedRun(other.digest, first.runId) })
+    }
+
+    @Test
+    fun anActionIsRecordedOncePerKeyWithItsRun() {
+        val owner = session().also { store.transaction { store.addSession(it) } }
+        val run = Run("run-" + UUID.randomUUID(), 1, 2)
+        store.transaction { store.addRun(owner.digest, run) }
+        val action = RecordedAction(SessionTokens.digest("POST /api/v1/scenarios empty"), run)
+        store.transaction { store.recordAction(owner.digest, "key-1", action) }
+        assertEquals(action, store.transaction { store.recordedAction(owner.digest, "key-1") })
+        assertNull(store.transaction { store.recordedAction(owner.digest, "key-2") })
+    }
+}
