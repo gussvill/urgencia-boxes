@@ -36,21 +36,23 @@ class JdbcEventStore(
 
     override fun <T> transaction(work: () -> T): T = transactions.execute { work() }
 
-    override fun run(runId: String, now: Instant): RunState = load(runId, now, "")
+    // A read never writes: a run without state is answered at its origin and stored when its first event arrives.
+    override fun run(runId: String, now: Instant): RunState =
+        select(runId, "").optional().getOrNull() ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
 
-    override fun lock(runId: String, now: Instant): RunState = load(runId, now, " FOR UPDATE")
-
-    private fun load(runId: String, now: Instant, lock: String): RunState {
+    override fun lock(runId: String, now: Instant): RunState {
         change(
             "INSERT INTO run_state (run_id, revision, clock, confirmed_at, receipts, sequence) VALUES (?, 0, ?, ?, 0, 0) " +
                 "ON CONFLICT DO NOTHING",
             runId, RunClock.ORIGIN, now,
         )
-        return sql(
-            "SELECT run_id, revision, clock, confirmed_at, receipts, sequence FROM run_state WHERE run_id = ?$lock",
-            runId,
-        ).query(runRow).single()
+        return select(runId, " FOR UPDATE").single()
     }
+
+    private fun select(runId: String, lock: String) = sql(
+        "SELECT run_id, revision, clock, confirmed_at, receipts, sequence FROM run_state WHERE run_id = ?$lock",
+        runId,
+    ).query(runRow)
 
     override fun save(state: RunState) = change(
         "UPDATE run_state SET revision = ?, clock = ?, confirmed_at = ?, receipts = ?, sequence = ? WHERE run_id = ?",

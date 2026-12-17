@@ -9,9 +9,13 @@ import java.time.Instant
 interface EventStore {
     fun <T> transaction(work: () -> T): T
 
-    /** The state of the run. A run that never had events starts at its origin with revision 0. */
+    /**
+     * The state of the run. A run that never had events is at its origin with revision 0, and reading it stores
+     * nothing: a read never writes.
+     */
     fun run(runId: String, now: Instant): RunState
 
+    /** The state of the run for a writer, which creates it at its origin if it is not there yet. */
     fun lock(runId: String, now: Instant): RunState
 
     fun save(state: RunState)
