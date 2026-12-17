@@ -204,9 +204,11 @@ class PostgresApplicationTest {
         val reads = listOf("history", "queue", "alerts", "bootstrap", "runs/$run/evidence").map { json.readTree(get(port, session, it)) }
         assertEquals(List(5) { revision }, reads.map { it.get("revision").asInt() })
         assertEquals(List(5) { run }, listOf(reads[0], reads[1], reads[2], reads[3], reads[4]).map { it.get("runId").asString() })
+        val queue = json.readValue(get(port, session, "queue"), Map::class.java)
         assertEquals(
             listOf("PAC-103", "PAC-104", "PAC-101", "PAC-102"),
-            reads[1].get("items").map { it.get("patientId").asString() },
+            (queue["items"] as? List<*>)?.map { (it as Map<*, *>)["patientId"] },
+            queue.keys.toString(),
         )
         assertEquals(started.body(), scenario(port, session, "key-queue", "queue").body())
         assertEquals(8, count("SELECT count(*) FROM received_event WHERE run_id = '$run'"))
