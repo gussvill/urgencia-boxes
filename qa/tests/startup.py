@@ -26,6 +26,7 @@ MOUNTS = {
     "assignments": {DB_KEY, "service.app-token", "service.assignments-token", "service.beds-token"},
     "beds": {DB_KEY, "service.beds-token"},
 }
+DB_FILES = {"app": "db-app", "assignments": "db-assignments", "beds": "db-beds"}
 FILES = {"db-admin", "db-app", "db-assignments", "db-beds",
          "app-token", "assignments-token", "beds-token"}
 BASE = {"web", "db", "app", "assignments", "beds"}
@@ -131,6 +132,7 @@ class StartupTest(unittest.TestCase):
                 self.assertEqual(self.volume(first), self.volume(self.inventory(BASE | {"kafka"})))
                 self.assertEqual(versions, self.storage(create=False))
                 self.app_without_dependencies()
+                self.proxy_without_app()
             finally:
                 self.down(self.project)
 
@@ -172,9 +174,12 @@ class StartupTest(unittest.TestCase):
             self.assert_redacted(self.command("docker", "image", "inspect", image).stdout)
             self.assertFalse(any("/run/secrets" in line and ("COPY" in line or "ADD" in line)
                                  for line in history.splitlines()), f"Secret path copied into {image}")
-            self.command("docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
-                         "--cap-drop=ALL", "--entrypoint", "sh", image, "-ec",
-                         'test ! -e /run/secrets || test -z "$(ls -A /run/secrets)"')
+            with self.subTest("No secrets inside the image", image=image):
+                # Keep the listing status: an unreadable directory is not an empty one.
+                self.command("docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+                             "--cap-drop=ALL", "--entrypoint", "sh", image, "-ec",
+                             'test ! -e /run/secrets || '
+                             '{ entries=$(ls -A /run/secrets) && test -z "$entries"; }')
 
     def stop_and_resume(self, initial, versions):
         stopped = self.command("./dev", "down", timeout=120)
@@ -192,16 +197,27 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(ids, [], "Containers left behind by ./dev down")
 
     def app_without_dependencies(self):
-        stopped = ("assignments", "beds", "kafka")
-        self.command("docker", "compose", "--profile", "kafka", "stop", *stopped, timeout=90)
-        for service in stopped:
+        self.stop("assignments", "beds", "kafka")
+        body = self.http("web", "http://app:8080/actuator/health/readiness")
+        self.assertEqual(json.loads(body)["status"], "UP")
+        self.assertEqual(json.loads(self.http(None, "http://127.0.0.1:8080/api/v1/health")), {"status": "ok"})
+
+    def proxy_without_app(self):
+        # With no upstream left, only the proxy itself can deny a method on the public route.
+        self.stop("app")
+        health = "http://127.0.0.1:8080/api/v1/health"
+        self.http(None, health, (502, 504))
+        for method in ("POST", "DELETE"):
+            with self.subTest("Denied by the proxy", method=method):
+                self.http(None, health, 404, method)
+
+    def stop(self, *services):
+        self.command("docker", "compose", "--profile", "kafka", "stop", *services, timeout=90)
+        for service in services:
             running = self.command("docker", "ps", "-q", "--filter",
                                    f"label=com.docker.compose.project={self.project}", "--filter",
                                    f"label=com.docker.compose.service={service}").stdout.split()
             self.assertEqual(running, [], f"{service} is still running")
-        body = self.http("web", "http://app:8080/actuator/health/readiness")
-        self.assertEqual(json.loads(body)["status"], "UP")
-        self.assertEqual(json.loads(self.http(None, "http://127.0.0.1:8080/api/v1/health")), {"status": "ok"})
 
     def command(self, *args, project=None, data="", expect_error=False, timeout=25):
         # Never send raw output, inspect metadata, or credential-bearing stdin to the test log.
@@ -268,6 +284,11 @@ class StartupTest(unittest.TestCase):
             self.assertFalse(any(m["RW"] for m in secret_mounts), name)
             mounted = {m["Destination"].removeprefix("/run/secrets/") for m in secret_mounts}
             self.assertEqual(mounted, MOUNTS.get(name, set()), name)
+            if name in DB_FILES:
+                # D4: each service logs in with its own role, never with the administrator key.
+                sources = [m["Source"] for m in secret_mounts if m["Destination"] == "/run/secrets/" + DB_KEY]
+                with self.subTest("Datasource key source", service=name):
+                    self.assertEqual(sources, [str(self.directory.resolve() / DB_FILES[name])])
             if mounted:
                 self.command("docker", "exec", c["Id"], "sh", "-ec",
                              'for file do test -r "/run/secrets/$file"; done', "sh", *sorted(mounted))
