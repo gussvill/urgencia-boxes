@@ -21,12 +21,13 @@ val officialInputsCheck = tasks.register("officialInputsCheck") {
     group = "verification"
     description = "Check that an official variable that is empty declares no input file"
     doLast {
+        // The inputs of the tests accept a provider without a value, but not one that holds an empty path.
         for (empty in listOf("", " ", "\t")) {
-            val declared = files(officialPath(providers.provider { empty })).files
-            check(declared.isEmpty()) { "an official variable that is empty declared ${declared.size} input file(s)" }
+            val path = officialPath(providers.provider { empty })
+            check(!path.isPresent) { "an official variable that is empty still names the path '${path.get()}'" }
         }
-        val named = files(officialPath(providers.provider { "events.jsonl" })).files
-        check(named.size == 1) { "an official variable that names a file declared ${named.size} input file(s)" }
+        val named = officialPath(providers.provider { "events.jsonl" })
+        check(named.isPresent && files(named).files.size == 1) { "an official variable that names a file must declare it" }
     }
 }
 tasks.named("check") { dependsOn(officialInputsCheck) }
