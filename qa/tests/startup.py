@@ -228,12 +228,69 @@ class StartupTest(unittest.TestCase):
             self.assertEqual(running, [], f"{service} is still running")
 
     def command(self, *args, project=None, data="", expect_error=False, timeout=25):
-        # Never send raw output, inspect metadata, or credential-bearing stdin to the test log.
-        result = subprocess.run(args, env=dict(self.env, COMPOSE_PROJECT_NAME=project or self.project),
-                                input=data, capture_output=True, text=True, timeout=timeout)
-        self.assertEqual(result.returncode != 0, expect_error,
-                         f"{args[0]} {args[1]} failed expectation (exit {result.returncode})")
+        # Never send raw output, inspect metadata, or credential-bearing stdin to the test log: only a diagnosis.
+        try:
+            result = subprocess.run(args, env=dict(self.env, COMPOSE_PROJECT_NAME=project or self.project),
+                                    input=data, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as expired:
+            self.fail(f"{args[0]} {args[1]} did not finish in {timeout} s" + self.diagnosis(expired))
+        if (result.returncode != 0) != expect_error:
+            self.fail(f"{args[0]} {args[1]} failed expectation (exit {result.returncode})" + self.diagnosis(result))
         return result
+
+    def diagnosis(self, result):
+        """What a command printed and how the containers of this test were, bounded and without credentials."""
+        def docker(*args):
+            try:
+                return subprocess.run(["docker", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+
+        def safe(output, size):
+            # Hide first and cut later, so that no part of a credential is left. Its known values, and any text as long
+            # as a key, a session or a digest. An interrupted command returns bytes.
+            output = output.decode("utf-8", "replace") if isinstance(output, bytes) else output or ""
+            output = output.replace(self.project, "project")
+            for key in self.keys.values():
+                output = output.replace(key, "[hidden]")
+            return re.sub("[A-Za-z0-9_-]{40,}", "[hidden]", output).strip()[-size:]
+
+        states = []
+        ids = docker("ps", "-a", "-q", "--filter", "name=" + self.project).split()
+        for container in json.loads(docker("inspect", *ids) or "[]") if ids else []:
+            state = container["State"]
+            health = state.get("Health") or {}
+            probe = (health.get("Log") or [{}])[-1].get("Output", "")
+            states.append(safe(f'{container["Name"]}: {state["Status"]}, exit {state["ExitCode"]}, out of memory {state["OOMKilled"]}, '
+                               f'health {health.get("Status")}, error {state["Error"]!r}, probe ', 300) + " " + safe(probe, 200))
+        return "\n".join(["", "stdout: " + safe(result.stdout, 1500), "stderr: " + safe(result.stderr, 1500),
+                          "containers:", *(states or ["none"])])
+
+    def test_failed_commands_are_explained_without_credentials(self):
+        key, session = secrets.token_hex(32), secrets.token_urlsafe(32)
+        self.project, self.keys = "ops" + secrets.token_hex(10), {"db-app": "known-short-key"}
+        state = {"Status": "running", "ExitCode": 0, "OOMKilled": False, "Error": "",
+                 "Health": {"Status": "unhealthy", "Log": [{"Output": f"connection refused {key}"}]}}
+        with tempfile.TemporaryDirectory(prefix="ops-") as private:
+            docker = Path(private) / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in\nps) echo 1 ;;\ninspect) cat "$0.json" ;;\n'
+                              'sleep) echo started; exec sleep 5 ;;\n*) cat "$0.out"; cat "$0.err" >&2; exit 125 ;;\nesac\n')
+            docker.chmod(0o700)
+            Path(private, "docker.json").write_text(json.dumps([{"Name": f"/{self.project}-app-1", "State": state}]))
+            Path(private, "docker.out").write_text("early line\n" + "filler\n" * 1000 + f"known-short-key\nURGENCY_SESSION={session}\n")
+            Path(private, "docker.err").write_text(f"network {self.project}qa_official_qa not found {key}\n")
+            self.env = {"PATH": f"{private}:{os.environ['PATH']}"}
+            with self.assertRaises(self.failureException) as refused:
+                self.command("docker", "run")
+            with self.assertRaises(self.failureException) as interrupted:
+                self.command("docker", "sleep", timeout=1)
+        message = str(refused.exception)
+        for expected in ("docker run failed expectation (exit 125)", "network projectqa_official_qa not found [hidden]",
+                         "/project-app-1: running, exit 0, out of memory False, health unhealthy", "connection refused [hidden]"):
+            self.assertIn(expected, message)
+        self.assertFalse([value for value in (key, session, "known-short-key", "early line") if value in message])
+        self.assertLess(len(message), 4000)
+        self.assertIn("docker sleep did not finish in 1 s\nstdout: started", str(interrupted.exception))
 
     def up(self):
         result = self.command("./dev", "up", timeout=200)
