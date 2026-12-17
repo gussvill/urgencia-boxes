@@ -16,15 +16,18 @@ export const eventDraft = z.object({
   tipo: z.enum(Object.keys(eventTypes) as [EventType, ...EventType[]]),
   paciente: identifier('Escribe el paciente.'),
   categoria: z.string(),
-  box: z.string().trim().max(limits.box.maxLength, `Usa ${limits.box.maxLength} caracteres como máximo.`),
+  box: z.string().trim(),
   fecha: z.string().trim().refine((text) => instantOf(text) !== undefined, 'Escribe una fecha y hora existentes, como 2026-12-16 11:00:01.'),
   evento: identifier('Escribe el identificador del evento.'),
 }).superRefine(({ tipo, categoria, box }, context) => {
   if (tipo === 'triage' && categoria === '') {
     context.addIssue({ code: 'custom', path: ['categoria'], message: 'Elige la categoría del triage.' })
   }
-  if (tipo === 'inicio_atencion' && box === '') {
-    context.addIssue({ code: 'custom', path: ['box'], message: 'Escribe el box donde empieza la atención.' })
+  // The form hides the box of the other events, so an error there would stop them without a visible reason.
+  if (tipo !== 'inicio_atencion') return
+  if (box === '') context.addIssue({ code: 'custom', path: ['box'], message: 'Escribe el box donde empieza la atención.' })
+  if (box.length > limits.box.maxLength) {
+    context.addIssue({ code: 'custom', path: ['box'], message: `Usa ${limits.box.maxLength} caracteres como máximo.` })
   }
 })
 

@@ -1,10 +1,15 @@
-import type { Alerts, Queue } from '../api/contract'
+import type { Alerts, Evidence, Queue } from '../api/contract'
 import { alertText } from './labels'
 
 interface Cut {
   queue: Queue
   alerts: Alerts
+  evidence?: Evidence | undefined
 }
+
+/** The service has not finished the file of a replay, so its queue and its alerts may be partial. */
+export const isPartial = ({ queue, evidence }: Cut): boolean =>
+  queue.mode === 'replay' && (!evidence || evidence.status === 'processing')
 
 // After a long advance of the clock, a list of every change would take minutes to listen to.
 const several = 3
@@ -17,6 +22,7 @@ export function newsBetween(before: Cut, after: Cut): string[] {
   const known = new Set(before.alerts.items.map((alert) => JSON.stringify(alert)))
   const alerts = after.alerts.items.filter((alert) => !known.has(JSON.stringify(alert)))
   return [
+    ...(isPartial(before) && !isPartial(after) ? ['El servicio terminó de procesar el archivo.'] : []),
     ...(head && head !== before.queue.items[0]?.patientId ? [`${head} encabeza la cola.`] : []),
     ...(raises.length > several
       ? [`${raises.length} visitas subieron de categoría.`]

@@ -5,7 +5,7 @@
 export type Origin = 'live' | 'example' | 'saturation' | 'replay' | 'unknown'
 
 const prefix = 'origin-of-'
-const remembered: readonly string[] = ['live', 'example', 'saturation', 'replay'] satisfies Origin[]
+const remembered: readonly string[] = ['live', 'example', 'saturation'] satisfies Origin[]
 
 export function rememberOrigin(runId: string, origin: Origin): void {
   try {
@@ -26,7 +26,7 @@ export function recallOrigin(runId: string): Origin {
 
 export const originTexts: Record<Origin, string> = {
   live: 'Operación en vivo',
-  unknown: 'Operación en vivo',
+  unknown: 'No informado por el servicio',
   example: 'Ejemplo aislado de las 11:05',
   saturation: 'Ejemplo de saturación',
   replay: 'Reproducción de un archivo, solo lectura',

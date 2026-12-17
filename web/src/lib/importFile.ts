@@ -29,7 +29,10 @@ export async function review(file: File): Promise<Review> {
   return problems.length > 0 ? { problems: firstOnes(problems) } : { bytes }
 }
 
-/** After a refusal without a place, finds the fields that do not follow the contract. It decides nothing. */
+const common = ['event_id', 'paciente_id', 'tipo', 'fecha_hora']
+const own: Partial<Record<string, string>> = { triage: 'categoria', inicio_atencion: 'box' }
+
+/** After a refusal without a place, finds the fields that may explain it. It decides nothing. */
 export function diagnose(bytes: Uint8Array): string[] {
   return firstOnes(linesOf(bytes).flatMap((line, index) => {
     const event = parse(decode(line) ?? '')
@@ -43,16 +46,26 @@ function wrongFields(event: Record<string, unknown>): [string, string][] {
   const isIdentifier = (value: unknown) =>
     typeof value === 'string' && value.length <= identifier.maxLength && new RegExp(identifier.pattern).test(value)
   const isTime = typeof time === 'string' && /T\d{2}:\d{2}$/.test(time) && instantOf(`${time.replace('T', ' ')}:00`) !== undefined
+  const kind = typeof tipo === 'string' ? tipo : ''
+  const isKnownType = Object.hasOwn(eventTypes, kind)
   const isCategory = Number.isInteger(categoria) && Number(categoria) >= category.minimum && Number(categoria) <= category.maximum
   const checks: [string, boolean, string][] = [
     ...['event_id', 'paciente_id'].map((name): [string, boolean, string] => [
       name, isIdentifier(event[name]), `usa solo letras sin tilde, números, guion y guion bajo, hasta ${identifier.maxLength} caracteres.`,
     ]),
-    ['tipo', typeof tipo === 'string' && Object.hasOwn(eventTypes, tipo), 'no es uno de los cinco tipos de evento.'],
-    ['fecha_hora', isTime, 'usa AAAA-MM-DDTHH:MM, sin zona.'],
-    ['categoria', tipo !== 'triage' || isCategory, `debe ser un entero de ${category.minimum} a ${category.maximum}.`],
-    ['box', tipo !== 'inicio_atencion' || (typeof place === 'string' && place.trim() !== ''), 'falta el box del inicio de atención.'],
-    ['box', typeof place !== 'string' || place.length <= box.maxLength, `usa ${box.maxLength} caracteres como máximo.`],
+    ['tipo', isKnownType, 'no es uno de los cinco tipos de evento.'],
+    ['fecha_hora', isTime, 'el archivo del desafío la escribe como AAAA-MM-DDTHH:MM, sin zona.'],
+    ...(tipo === 'triage'
+      ? [['categoria', isCategory, `debe ser un entero de ${category.minimum} a ${category.maximum}.`] satisfies [string, boolean, string]]
+      : []),
+    ...(tipo === 'inicio_atencion'
+      ? [
+          ['box', typeof place === 'string' && place.trim() !== '', 'falta el box del inicio de atención.'],
+          ['box', typeof place !== 'string' || place.length <= box.maxLength, `usa ${box.maxLength} caracteres como máximo.`],
+        ] satisfies [string, boolean, string][]
+      : []),
+    ...(isKnownType ? Object.keys(event).filter((name) => !common.includes(name) && name !== own[kind]) : [])
+      .map((name): [string, boolean, string] => [name, false, 'el contrato no lo admite en este tipo de evento.']),
   ]
   return checks.filter(([, valid]) => !valid).map(([name, , reason]) => [name, reason])
 }

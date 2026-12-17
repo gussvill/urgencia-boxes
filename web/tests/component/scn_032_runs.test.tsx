@@ -243,6 +243,20 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
     expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 00:00:00')
   })
 
+  it.each(names)('claims no result of %s for the visible shift when the active one changed on the way', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    service.on(name, () => {
+      service.shift = shift(3, { runId: 'run-9' })
+      return answer(200, actions[name].accepted)
+    })
+    await actions[name].prepare(opened)
+    await user.click(screen.getByRole('button', { name: actions[name].button }))
+    await screen.findByText('No sabemos si el servicio aplicó esta acción.')
+    expect(screen.queryByText(/^El reloj del turno marca|^Aceptado/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ver el turno activo' })).toBeTruthy()
+  })
+
   it.each(names)('does not resend %s after a lost answer when the active shift is another one', async (name) => {
     const opened = await openConsole(example.atTheLimit)
     const { service, user } = opened

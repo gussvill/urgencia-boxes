@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useOpenShift } from '../state/context'
 import { ActivityView } from './ActivityView'
@@ -29,11 +29,19 @@ export function Workspace() {
   }
   const goToQueue = useCallback(() => headingOf('queue')?.focus(), [])
 
+  // The control that asked for another run leaves with the previous one, and its focus goes to the visible view.
+  const shownRun = useRef(runId)
+  useEffect(() => {
+    if (shownRun.current === runId) return
+    shownRun.current = runId
+    if (document.activeElement === document.body) headingOf(view)?.focus()
+  }, [runId, view])
+
   // Drafts and selections belong to a run and do not pass to another one.
   const content: Record<View, ReactNode> = {
     queue: <QueueView key={runId} prepare={prepare} goToHeading={goToQueue} />,
     events: <EventsView key={runId} ref={events} />,
-    file: <FileView />,
+    file: <FileView key={runId} />,
     clock: <ClockView key={runId} />,
     activity: <ActivityView key={runId} />,
   }

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ServiceFailure } from '../api/client'
+import { useShift } from './context'
 import { failureOf } from './shift'
+
+/** How long an answer takes before the page says that it is still waiting. */
+const slow = 2_000
 
 export type Step =
   | { name: 'idle' }
@@ -13,9 +17,8 @@ export interface Action<Input, Result> {
   send: (input: Input, key: string) => Promise<Result>
   /** Looks for the effect of an uncertain action without repeating it. */
   check: (input: Input) => Promise<{ result: Result } | { finding: string }>
-  onDone: (result: Result, input: Input) => void | Promise<void>
+  onDone?: (result: Result, input: Input) => void
   onRefused?: (failure: ServiceFailure, input: Input) => void
-  announce: (text: string) => void
 }
 
 export interface Command<Input> {
@@ -30,10 +33,12 @@ export interface Command<Input> {
 
 /**
  * Sends one action at a time. Each new action has its own key. An action without a known result keeps its key and its
- * content, so repeating it cannot apply it twice.
+ * content, so repeating it cannot apply it twice. Until its result is known, no other action of the page can start.
  */
 export function useCommand<Input, Result>(action: Action<Input, Result>): Command<Input> {
+  const { announce, hold } = useShift()
   const [step, setStep] = useState<Step>({ name: 'idle' })
+  const busy = step.name === 'sending' || step.name === 'uncertain'
   const sent = useRef<{ input: Input; key: string } | undefined>(undefined)
   const waiting = useRef(false)
   // The form of a run leaves with it, and an answer that arrives later says nothing about the visible one (SCN-032).
@@ -42,6 +47,12 @@ export function useCommand<Input, Result>(action: Action<Input, Result>): Comman
     present.current = true
     return () => { present.current = false }
   }, [])
+  useEffect(() => (busy ? hold() : undefined), [busy, hold])
+  useEffect(() => {
+    if (step.name !== 'sending') return
+    const timer = setTimeout(() => announce('La acción sigue en camino. El servicio todavía no la confirma.'), slow)
+    return () => clearTimeout(timer)
+  }, [step.name, announce])
 
   async function attempt(work: () => Promise<void>) {
     if (waiting.current) return
@@ -53,9 +64,9 @@ export function useCommand<Input, Result>(action: Action<Input, Result>): Comman
     }
   }
 
-  async function finish(result: Result, input: Input) {
+  function finish(result: Result, input: Input) {
     if (!present.current) return
-    await action.onDone(result, input)
+    action.onDone?.(result, input)
     sent.current = undefined
     setStep({ name: 'idle' })
   }
@@ -71,21 +82,21 @@ export function useCommand<Input, Result>(action: Action<Input, Result>): Comman
       if (!present.current) return
       if (failure.uncertain) {
         setStep({ name: 'uncertain', finding: undefined, checked: false })
-        action.announce('Falta confirmar la última acción. Revisa el mensaje junto a su formulario.')
+        announce('Falta confirmar la última acción. Revisa el mensaje junto a su formulario.')
       } else {
         sent.current = undefined
         setStep({ name: 'refused', failure })
-        action.announce('La última acción no se aplicó. Revisa el mensaje junto a su formulario.')
+        announce('La última acción no se aplicó. Revisa el mensaje junto a su formulario.')
         action.onRefused?.(failure, delivery.input)
       }
       return
     }
-    await finish(result, delivery.input)
+    finish(result, delivery.input)
   }
 
   return {
     step,
-    busy: step.name === 'sending' || step.name === 'uncertain',
+    busy,
     run: (input) => attempt(async () => {
       if (!sent.current) await deliver({ input, key: crypto.randomUUID() })
     }),
@@ -94,7 +105,7 @@ export function useCommand<Input, Result>(action: Action<Input, Result>): Comman
       if (!delivery) return
       try {
         const answer = await action.check(delivery.input)
-        if ('result' in answer) await finish(answer.result, delivery.input)
+        if ('result' in answer) finish(answer.result, delivery.input)
         else setStep({ name: 'uncertain', finding: answer.finding, checked: true })
       } catch (reason) {
         failureOf(reason)

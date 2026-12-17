@@ -1,17 +1,19 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { isPartial } from '../lib/news'
 import { showInstant } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
 import { originTexts } from '../state/origin'
 import { blockOf, checkRun } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
-import { Facts } from './parts'
+import { Confirmation, Facts } from './parts'
 
 /** Which shift is on the screen, how recent it is and what can replace it. */
 export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
   const shift = useShift()
   const open = useOpenShift()
-  const { run: { origin, queue }, lost, changedElsewhere } = open
+  const { run, lost, changedElsewhere } = open
+  const { runId, origin, queue } = run
   return (
     <>
       <div className="shift">
@@ -23,10 +25,15 @@ export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
           ]}
         />
         <button type="button" className="secondary" onClick={() => void shift.refresh()}>Actualizar</button>
-        <RunSwitcher />
+        <RunSwitcher key={runId} />
       </div>
       {origin === 'unknown' && (
         <p className="hint">Esta pestaña no inició el turno y el servicio no informa si viene de un ejemplo.</p>
+      )}
+      {isPartial(run) && (
+        <p className="notice">
+          El servicio todavía no termina de procesar el archivo. La cola y las alertas pueden estar incompletas.
+        </p>
       )}
       {lost && (
         <p className="notice warning">
@@ -64,23 +71,17 @@ type Scenario = (typeof scenarios)[number]['name']
 
 function RunSwitcher() {
   const shift = useShift()
-  const block = blockOf(useOpenShift(), 'open')
+  const open = useOpenShift()
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
-  const first = useRef<HTMLInputElement>(null)
   const [asking, setAsking] = useState(false)
   const [scenario, setScenario] = useState<Scenario>('empty')
   const command = useCommand<Scenario, void>({
     send: (name, key) => shift.startScenario(name, key),
     check: () => checkRun(shift),
-    onDone: () => undefined,
-    announce: shift.announce,
   })
+  const block = blockOf(open, 'open', command.busy)
   const stopped = Boolean(block) || command.busy
-
-  useEffect(() => {
-    if (asking) first.current?.focus()
-  }, [asking])
 
   function leave() {
     setAsking(false)
@@ -102,13 +103,18 @@ function RunSwitcher() {
       </button>
       {block && <p id={`${id}-block`} className="hint">{block}</p>}
       {asking && (
-        <fieldset className="panel" onKeyDown={(event) => { if (event.key === 'Escape') leave() }}>
-          <legend>Confirmar otro turno</legend>
-          <p>El turno que ves deja de ser el activo. El servicio conserva su evidencia.</p>
-          {scenarios.map(({ name, label, about }, index) => (
+        <Confirmation
+          title="Confirmar otro turno"
+          accept="Iniciar este turno"
+          onAccept={() => {
+            leave()
+            if (!stopped) void command.run(scenario)
+          }}
+          onLeave={leave}
+        >
+          {scenarios.map(({ name, label, about }) => (
             <div key={name} className="choice">
               <input
-                ref={index === 0 ? first : undefined}
                 type="radio"
                 id={`${id}-${name}`}
                 name={id}
@@ -122,19 +128,7 @@ function RunSwitcher() {
               </div>
             </div>
           ))}
-          <div className="actions">
-            <button
-              type="button"
-              onClick={() => {
-                leave()
-                void command.run(scenario)
-              }}
-            >
-              Iniciar este turno
-            </button>
-            <button type="button" className="secondary" onClick={leave}>Cancelar</button>
-          </div>
-        </fieldset>
+        </Confirmation>
       )}
       <CommandStatus command={command} />
     </div>

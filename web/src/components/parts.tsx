@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 /** A table that scrolls inside its own box, so the page never does it sideways. */
 export function Table({ name, headings, children }: { name: string; headings: string[]; children: ReactNode }) {
@@ -46,6 +46,32 @@ export function Field({ label, hint, error, children }: FieldProps) {
       {hint && <p id={`${id}-hint`} className="hint">{hint}</p>}
       {error && <p id={`${id}-error`} className="field-error">{error}</p>}
     </div>
+  )
+}
+
+interface ConfirmationProps {
+  title: string
+  accept: string
+  onAccept: () => void
+  /** Returns the focus to the control that asked. Escape and Cancelar end here. */
+  onLeave: () => void
+  children?: ReactNode
+}
+
+/** Asks before the visible shift stops being the active one, and takes the focus to the question. */
+export function Confirmation({ title, accept, onAccept, onLeave, children }: ConfirmationProps) {
+  const group = useRef<HTMLFieldSetElement>(null)
+  useEffect(() => group.current?.querySelector<HTMLElement>('input, button')?.focus(), [])
+  return (
+    <fieldset ref={group} className="panel" onKeyDown={(event) => { if (event.key === 'Escape') onLeave() }}>
+      <legend>{title}</legend>
+      <p>El turno que ves deja de ser el activo. El servicio conserva su evidencia.</p>
+      {children}
+      <div className="actions">
+        <button type="button" onClick={onAccept}>{accept}</button>
+        <button type="button" className="secondary" onClick={onLeave}>Cancelar</button>
+      </div>
+    </fieldset>
   )
 }
 

@@ -106,7 +106,9 @@ export function refusalText({ code, status, retryAfter }: ServiceFailure, renewe
     const next = retryAfter === undefined ? 'La acción no se aplicó.' : `Vuelve a intentarlo en ${retryAfter} s.`
     return `${limits[code] ?? 'Se alcanzó el límite de acciones de la sesión.'} ${next}`
   }
-  if (status === 409) return 'El servicio ya recibió otra acción con esta clave. Confírmala de nuevo para enviarla con una clave nueva.'
+  if (code === 'idempotency_conflict') return 'El servicio ya recibió otra acción con esta clave. Confírmala de nuevo para enviarla con una clave nueva.'
+  if (code === 'replay_read_only') return 'El turno activo es una reproducción de solo lectura y no admite esta acción. Nada cambió.'
+  if (status === 409) return 'El servicio rechazó la acción por el estado actual del turno. Nada cambió.'
   if (status === 413) return 'El servicio rechazó el envío por su tamaño. El turno no cambió.'
   if (status === 400 || status === 422) return 'El servicio rechazó los datos. El turno no cambió.'
   return 'El servicio rechazó la acción. El turno no cambió.'

@@ -6,7 +6,7 @@ import { categories, eventDraft, mentionsOf, newDraft, resultIn, toEvent, type E
 import { boxOf, eventTypes, excess, resultText, step, typeInSentence, type EventType } from '../lib/labels'
 import { showDuration, wallText } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
-import { blockOf, type Run } from '../state/shift'
+import { blockOf, reachesAnotherRun, type Run } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
 import { Facts, Field } from './parts'
@@ -33,7 +33,6 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
   const { run } = open
   const clock = wallText(run.queue.simulatedAt)
   const blockId = useId()
-  const block = blockOf(open, 'change')
   const [outcome, setOutcome] = useState<Outcome>()
   const [proposal, setProposal] = useState<EventDraft>()
   // A draft follows the clock of the shift until somebody writes a time or loads an event again.
@@ -68,14 +67,14 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
   const command = useCommand<Delivery, EventResult>({
     send: ({ event }, key) => shift.recordEvent(event, key),
     async check({ event, before }) {
-      const { run: { history } } = await shift.readAgain()
+      const { run: { history }, changedElsewhere } = await shift.readAgain()
       const result = resultIn(history, event.event_id, before)
-      return result
-        ? { result }
+      if (result) return { result }
+      return changedElsewhere
+        ? { finding: reachesAnotherRun }
         : { finding: 'El historial del turno no muestra este envío. Puedes reenviarlo: conserva su clave y no se aplicará dos veces.' }
     },
-    async onDone(result, { draft }) {
-      await shift.refresh()
+    onDone(result, { draft }) {
       setOutcome({ draft, result })
       shift.announce(resultText(result, draft.tipo, draft.paciente))
       if (getValues('evento') !== draft.evento) return
@@ -85,13 +84,16 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
       if (result.outcome === 'rejected') resetField('evento', { defaultValue: next.evento })
       else load(next, true)
     },
-    announce: shift.announce,
   })
+  const block = blockOf(open, 'change', command.busy)
 
-  const confirm = handleSubmit(async (draft) => {
-    const event = toEvent(draft)
-    await command.run({ draft, event, before: mentionsOf(run.history, event.event_id) })
-  })
+  const confirm = handleSubmit(
+    async (draft) => {
+      const event = toEvent(draft)
+      await command.run({ draft, event, before: mentionsOf(run.history, event.event_id) })
+    },
+    () => shift.announce('El evento no se envió. Revisa los campos marcados.'),
+  )
 
   return (
     <div className="columns">
@@ -148,7 +150,7 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
         <button type="submit" aria-disabled={Boolean(block) || command.busy} aria-describedby={block ? blockId : undefined}>
           Confirmar {typeInSentence(tipo)}
         </button>
-        <CommandStatus command={command} />
+        <CommandStatus command={command} blockId={block && blockId} />
       </form>
       <LastResult outcome={outcome} run={run} repeat={(draft) => load(draft, false)} />
     </div>

@@ -23,6 +23,8 @@ export interface OpenShift {
   changedElsewhere: boolean
   /** This page asked for another run and waits for it. */
   changing: boolean
+  /** An action of this page waits for its answer or lost it, and it belongs to the visible run. */
+  unresolved: boolean
 }
 
 export type State =
@@ -54,6 +56,7 @@ export function createShift() {
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
   let lastNews = 0
+  let unresolved = 0
   const listeners = new Set<() => void>()
 
   function publish(state: State, news: string[] = []) {
@@ -91,23 +94,27 @@ export function createShift() {
     }
   }
 
-  /** Makes the active run of the session the visible one, all of it at once. */
-  async function enter(origin?: Origin): Promise<void> {
+  /** Makes the active run of the session the visible one, all of it at once. `asked` is the run that this page opened. */
+  async function enter(asked?: string): Promise<void> {
     const [queue, alerts, history] = await Promise.all([call('readQueue'), call('readAlerts'), call('readHistory')])
     const { runId } = queue
     if (alerts.runId !== runId || history.runId !== runId) throw new ServiceFailure('run_changed')
-    if (origin) rememberOrigin(runId, origin)
+    if (asked && asked !== runId && open()) {
+      // Another page opened one more run in between, so the person has to decide again.
+      patch({ changing: false, changedElsewhere: true }, [changedNews])
+      return schedule()
+    }
     const evidence = queue.mode === 'replay' ? await readEvidence(runId) : undefined
     const run: Run = { runId, origin: queue.mode === 'replay' ? 'replay' : recallOrigin(runId), queue, alerts, history, evidence }
     delay = pace
-    publish({ phase: 'open', run, lost: undefined, changedElsewhere: false, changing: false }, [summary(run)])
+    publish({ phase: 'open', run, lost: undefined, changedElsewhere: false, changing: false, unresolved: unresolved > 0 }, [summary(run)])
     schedule()
   }
 
   /** Enters the active run, or leaves a state from which the person can try again. */
-  async function enterOrStop(origin?: Origin): Promise<void> {
+  async function enterOrStop(asked?: string): Promise<void> {
     try {
-      await enter(origin)
+      await enter(asked)
     } catch (reason) {
       if (failureOf(reason).status === 401) close(true)
       else publish({ phase: 'unreachable' })
@@ -133,7 +140,8 @@ export function createShift() {
       if (await readSession()) return await enterOrStop()
       const session = await call('createSession', { body: {}, csrfToken })
       csrfToken = session.csrfToken
-      await enterOrStop('live')
+      rememberOrigin(session.runId, 'live')
+      await enterOrStop(session.runId)
     } catch (reason) {
       close(before.ended, failureOf(reason))
     }
@@ -146,7 +154,7 @@ export function createShift() {
       const queue = await call('readQueue')
       if (queue.runId !== asked.runId) {
         if (open()?.run.runId === asked.runId && !open()?.changing) {
-          patch({ changedElsewhere: true }, open()?.changedElsewhere ? [] : ['El turno activo cambió.'])
+          patch({ changedElsewhere: true }, open()?.changedElsewhere ? [] : [changedNews])
         }
       } else {
         await readRest(asked, queue)
@@ -221,20 +229,33 @@ export function createShift() {
       const failure = failureOf(reason)
       if (failure.status === 401) close(true)
       if (failure.code === 'csrf_rejected') await readSession().catch(() => { csrfToken = undefined })
+      // Another page opened a replay, and this one has not noticed it yet.
+      if (failure.code === 'replay_read_only') await refresh()
       throw failure
     }
+  }
+
+  /** Sends an action to the visible run. It ends when the page has read what the action changed. */
+  async function act<K extends Action>(id: K, body: CallOptions<K>['body'], key: string): Promise<Operations[K]['response']> {
+    const result = await send(id, body, key)
+    await refresh()
+    // The answer does not say which run took the action, and the visible one may not be it.
+    if (open()?.changedElsewhere) throw new ServiceFailure('run_changed')
+    return result
   }
 
   /** Sends an action that opens another run, and shows that run when the service confirms it. */
   async function changeRun(request: () => Promise<{ runId: string }>, origin: Origin): Promise<void> {
     patch({ changing: true })
+    let opened: string
     try {
-      await request()
+      opened = (await request()).runId
     } catch (reason) {
       patch({ changing: false })
       throw reason
     }
-    await enterOrStop(origin)
+    rememberOrigin(opened, origin)
+    await enterOrStop(opened)
   }
 
   return {
@@ -260,10 +281,19 @@ export function createShift() {
     /** Accepts the run that another page opened. */
     showActiveRun: () => void enterOrStop(),
     announce: (text: string) => publish(snapshot.state, [text]),
+    /** Keeps the visible run while an action has no known result. The returned function ends the wait. */
+    hold() {
+      unresolved += 1
+      patch({ unresolved: true })
+      return () => {
+        unresolved -= 1
+        patch({ unresolved: unresolved > 0 })
+      }
+    },
     /** False when the page could not renew a refused token. */
     canConfirm: () => csrfToken !== undefined,
-    recordEvent: (body: Operations['recordEvent']['body'], key: string) => send('recordEvent', body, key),
-    advanceClock: (seconds: number, key: string) => send('advanceClock', { seconds }, key),
+    recordEvent: (body: Operations['recordEvent']['body'], key: string) => act('recordEvent', body, key),
+    advanceClock: (seconds: number, key: string) => act('advanceClock', { seconds }, key),
     startScenario: (scenario: 'empty' | 'queue' | 'saturation', key: string) =>
       changeRun(() => send('startScenario', { scenario }, key), origins[scenario]),
     importEvents: (bytes: Uint8Array<ArrayBuffer>, key: string) => changeRun(() => send('importEvents', bytes, key), 'replay'),
@@ -272,6 +302,7 @@ export function createShift() {
 
 export type Shift = ReturnType<typeof createShift>
 
+const changedNews = 'El turno activo cambió.'
 const origins = { empty: 'live', queue: 'example', saturation: 'saturation' } as const
 
 export const failureOf = (reason: unknown): ServiceFailure => {
@@ -279,13 +310,20 @@ export const failureOf = (reason: unknown): ServiceFailure => {
   throw reason
 }
 
-/** Why the person cannot change the visible run now, or undefined when nothing prevents it. */
-export function blockOf({ run, changedElsewhere, changing }: OpenShift, action: 'change' | 'open'): string | undefined {
-  if (changing) return 'Se está abriendo otro turno.'
+/**
+ * Why the person cannot act now, or undefined when nothing prevents it. The service applies an action to its active run
+ * and takes no other, so there is one at a time. `own` says that the one without a result is the one that asks.
+ */
+export function blockOf({ run, changedElsewhere, changing, unresolved }: OpenShift, action: 'change' | 'open', own: boolean): string | undefined {
+  if (changing && !own) return 'Se está abriendo otro turno.'
   if (changedElsewhere) return 'El turno activo es otro. Decide si quieres verlo antes de seguir.'
+  if (unresolved && !own) return 'Hay una acción sin resultado conocido. Espera su respuesta o resuélvela antes de seguir.'
   if (action === 'change' && run.queue.mode === 'replay') return 'La reproducción es de solo lectura. Inicia otro turno para operar.'
   return undefined
 }
+
+/** The finding of a check when the action cannot be repeated, because it would reach a run that is not the visible one. */
+export const reachesAnotherRun = 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'
 
 /** The check of an action that opens a run. Another active run may be the one that the lost answer announced. */
 export async function checkRun(shift: Shift): Promise<{ finding: string }> {

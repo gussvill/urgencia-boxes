@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ServiceFailure } from '../api/client'
 import { limits, type Evidence, type ReplaySnapshot } from '../api/contract'
 import { diagnose, review } from '../lib/importFile'
@@ -8,7 +8,7 @@ import { useOpenShift, useShift } from '../state/context'
 import { blockOf, checkRun } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
-import { Facts, Field, Table, usePages } from './parts'
+import { Confirmation, Facts, Field, Table, usePages } from './parts'
 
 const { maxBytes, maxLines } = limits.importFile
 
@@ -18,7 +18,7 @@ export function FileView() {
   return (
     <>
       <ImportForm />
-      {run.queue.mode === 'replay' && <Replay key={run.runId} evidence={run.evidence} />}
+      {run.queue.mode === 'replay' && <Replay evidence={run.evidence} />}
     </>
   )
 }
@@ -35,29 +35,25 @@ function ImportForm() {
   const shift = useShift()
   const open = useOpenShift()
   const blockId = useId()
-  const block = blockOf(open, 'open')
+  const trigger = useRef<HTMLButtonElement>(null)
   const [file, setFile] = useState<File>()
+  const [ready, setReady] = useState<Uint8Array<ArrayBuffer>>()
   const [problems, setProblems] = useState<string[]>([])
   const [failed, setFailed] = useState(false)
-  // A new control forgets the imported file, so a second click does not import it again.
-  const [round, setRound] = useState(0)
 
   const command = useCommand<Uint8Array<ArrayBuffer>, void>({
     send: (bytes, key) => shift.importEvents(bytes, key),
     check: () => checkRun(shift),
-    onDone() {
-      setFile(undefined)
-      setRound((previous) => previous + 1)
-    },
     onRefused(failure, bytes) {
       setFailed(true)
       setProblems(explain(failure, bytes))
     },
-    announce: shift.announce,
   })
+  const block = blockOf(open, 'open', command.busy)
 
   function choose(chosen: File | undefined) {
     setFile(chosen)
+    setReady(undefined)
     setProblems([])
     setFailed(false)
     if (command.step.name === 'refused') command.dismiss()
@@ -68,10 +64,15 @@ function ImportForm() {
     setProblems([])
     setFailed(false)
     const reviewed = file ? await review(file) : { problems: ['Elige un archivo.'] }
-    if ('bytes' in reviewed) return command.run(reviewed.bytes)
+    if ('bytes' in reviewed) return setReady(reviewed.bytes)
     setProblems(reviewed.problems)
     setFailed(true)
     shift.announce('El archivo no se envió. Revisa sus problemas junto al formulario.')
+  }
+
+  function leave() {
+    setReady(undefined)
+    trigger.current?.focus()
   }
 
   return (
@@ -82,13 +83,24 @@ function ImportForm() {
       </p>
       <Field label="Archivo JSONL" hint={`Un evento por línea, en UTF-8. Máximo ${maxBytes} bytes y ${maxLines} líneas.`}>
         {(field) => (
-          <input key={round} {...field} type="file" accept=".jsonl,.ndjson,application/x-ndjson" onChange={(event) => choose(event.target.files?.[0])} />
+          <input {...field} type="file" accept=".jsonl,.ndjson,application/x-ndjson" onChange={(event) => choose(event.target.files?.[0])} />
         )}
       </Field>
       {block && <p id={blockId} className="notice">{block}</p>}
-      <button type="submit" aria-disabled={Boolean(block) || command.busy} aria-describedby={block ? blockId : undefined}>
+      <button ref={trigger} type="submit" aria-disabled={Boolean(block) || command.busy} aria-describedby={block ? blockId : undefined}>
         Importar en un turno nuevo
       </button>
+      {ready && (
+        <Confirmation
+          title="Confirmar importación"
+          accept="Importar y dejar este turno"
+          onAccept={() => {
+            leave()
+            if (!block) void command.run(ready)
+          }}
+          onLeave={leave}
+        />
+      )}
       <CommandStatus command={command} />
       {failed && <p>No se aplicó ninguna línea. El turno visible sigue igual.</p>}
       {problems.length > 0 && (
