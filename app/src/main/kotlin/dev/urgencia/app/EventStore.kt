@@ -19,12 +19,16 @@ interface EventStore {
     fun activeRun(session: String): RunRef?
 
     /**
-     * The state of the run. A run that never had events is at its origin with revision 0, and reading it stores
-     * nothing: a read never writes.
+     * The state of the run. A run that never had events is at its origin with revision 0, confirmed at the instant it
+     * was created, so that reading it again answers the same, and reading it stores nothing: a read never writes.
+     * [now] dates a run the store has no record of having created, which a store that keeps the creation does not use.
      */
     fun run(runId: String, now: Instant): RunState
 
-    /** The state of the run for a writer, which creates it at its origin if it is not there yet. */
+    /**
+     * The state of the run for a writer, which creates it at its origin if it is not there yet. The new state is
+     * confirmed at the creation of the run, as [run] answers it, so creating it changes nothing a reader sees.
+     */
     fun lock(runId: String, now: Instant): RunState
 
     fun save(state: RunState)

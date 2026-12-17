@@ -43,14 +43,23 @@ class JdbcEventStore(
         sql("SELECT run_id, ordinal FROM run WHERE session_digest = ? ORDER BY ordinal DESC LIMIT 1", session)
             .query(RowMapper { row, _ -> RunRef(row.getString(1), row.getInt(2)) }).optional().getOrNull()
 
-    // A read never writes: a run without state is answered at its origin and stored when its first event arrives.
+    // A read never writes: a run without state is answered at its origin, confirmed when the run was created, and its
+    // state is stored when a request first locks it. Only a run that does not exist is dated with the call.
     override fun run(runId: String, now: Instant): RunState =
-        select(runId, "").optional().getOrNull() ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
+        sql(
+            """SELECT r.run_id, r.revision, COALESCE(s.clock, CAST(? AS timestamptz)) AS clock,
+                      COALESCE(s.confirmed_at, r.created_at) AS confirmed_at,
+                      COALESCE(s.receipts, 0) AS receipts, COALESCE(s.sequence, 0) AS sequence
+               FROM run r LEFT JOIN run_state s ON s.run_id = r.run_id WHERE r.run_id = ?""",
+            RunClock.ORIGIN, runId,
+        ).query(runRow).optional().getOrNull() ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
 
+    // The state is born confirmed when its run was created, so that a request that changes nothing leaves no new time.
     override fun lock(runId: String, now: Instant): RunState {
         change(
-            "INSERT INTO run_state (run_id, clock, confirmed_at, receipts, sequence) VALUES (?, ?, ?, 0, 0) ON CONFLICT DO NOTHING",
-            runId, RunClock.ORIGIN, now,
+            "INSERT INTO run_state (run_id, clock, confirmed_at, receipts, sequence) " +
+                "SELECT run_id, CAST(? AS timestamptz), created_at, 0, 0 FROM run WHERE run_id = ? ON CONFLICT DO NOTHING",
+            RunClock.ORIGIN, runId,
         )
         return select(runId, " FOR UPDATE OF s").single()
     }

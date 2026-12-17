@@ -32,6 +32,7 @@ class EventProcessorTest : EventScenariosTest() {
     class MemoryStore(val directory: Directory = Directory()) : EventStore {
         private val guard = ReentrantLock()
         private val states = HashMap<String, RunState>()
+        private val created = HashMap<String, Instant>()
         private val actions = HashMap<Pair<String, String>, StoredReply>()
         private val received = HashMap<String, MutableList<StoredEvent>>()
         private val released = HashSet<Pair<String, Long>>()
@@ -42,8 +43,10 @@ class EventProcessorTest : EventScenariosTest() {
 
         override fun activeRun(session: String): RunRef? = directory.active(session)
 
-        // Reading a run that has no state yet answers its origin and stores nothing; only the lock creates it.
-        override fun run(runId: String, now: Instant): RunState = states[runId] ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
+        // Reading a run that has no state yet answers its origin and stores no state; only the lock creates it. The
+        // directory does not date its runs, so the first time this store sees one stands for its creation.
+        override fun run(runId: String, now: Instant): RunState =
+            states[runId] ?: RunState(runId, 0, RunClock.ORIGIN, created.getOrPut(runId) { now }, 0, 0)
 
         override fun lock(runId: String, now: Instant): RunState = states.getOrPut(runId) { run(runId, now) }
 

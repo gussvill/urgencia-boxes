@@ -144,7 +144,7 @@ class JdbcEventStoreTest {
     }
 
     @Test
-    fun readingARunWithoutStateAnswersItsOriginAndSendsNoWrite() {
+    fun aRunThatIsNotThereIsAnsweredAtItsOriginDatedWithTheCallAndSendsNoWrite() {
         val script = Script()
         val store = store(script)
 
@@ -158,10 +158,28 @@ class JdbcEventStoreTest {
     @Test
     fun readingARunWithStateAnswersItsRevisionFromTheRun() {
         val script = Script()
-        script.answer("FROM run_state s JOIN run r", stateRow)
+        script.answer("FROM run r LEFT JOIN run_state s", stateRow)
 
         assertEquals(RunState("run-1", 4, RunClock.ORIGIN, now, 5, 3), store(script).run("run-1", now.plusSeconds(60)))
         assertTrue(script.sent.single().sql.contains("r.revision"))
+    }
+
+    @Test
+    fun aRunWithoutStateIsAnsweredFromItsRowAtTheOriginConfirmedWhenItWasCreated() {
+        val script = Script()
+        val created = Instant.parse("2026-12-17T11:30:00.5Z")
+        script.answer(
+            "FROM run r LEFT JOIN run_state s",
+            stateRow + mapOf("revision" to 0, "clock" to origin, "confirmed_at" to created.atOffset(ZoneOffset.UTC), "receipts" to 0L, "sequence" to 0L),
+        )
+
+        assertEquals(RunState("run-1", 0, RunClock.ORIGIN, created, 0, 0), store(script).run("run-1", now.plusSeconds(60)))
+
+        val read = script.sent.single()
+        assertTrue(read.sql.contains("COALESCE(s.confirmed_at, r.created_at)"))
+        assertTrue(read.sql.contains("COALESCE(s.clock, CAST(? AS timestamptz))"))
+        assertEquals(false, read.sql.contains("FOR UPDATE"))
+        assertEquals(listOf<Any?>(origin, "run-1"), read.params)
     }
 
     @Test
@@ -174,7 +192,9 @@ class JdbcEventStoreTest {
         assertEquals(RunState("run-1", 4, RunClock.ORIGIN, now, 5, 3), locked)
         val (insert, select) = script.sent
         assertTrue(insert.sql.startsWith("INSERT INTO run_state") && insert.sql.endsWith("ON CONFLICT DO NOTHING"))
-        assertEquals(listOf<Any?>("run-1", origin, later), insert.params)
+        // The state is confirmed at the creation of the run, which the database holds, so no instant is sent for it.
+        assertTrue(insert.sql.contains("created_at") && insert.sql.contains("FROM run WHERE run_id = ?"))
+        assertEquals(listOf<Any?>(origin, "run-1"), insert.params)
         assertTrue(select.sql.endsWith("FOR UPDATE OF s"))
         assertEquals(listOf<Any?>("run-1"), select.params)
         assertThrows(EmptyResultDataAccessException::class.java) { store(Script()).lock("run-1", now) }
