@@ -7,8 +7,10 @@ info:
     de cookie, la forma de las evidencias y las acciones complementarias son propuestas. Revisar identificadores, zona, errores
     y resultado de la jornada contra el paquete en URG-001. Para el desafío usar POST /asignar y GET /estado. Una lista válida
     prueba disponibilidad, pero la ausencia de un paciente no resuelve una solicitud incierta. La consulta por clave con 404
-    y el cierre definitivo son extensiones privadas para pruebas. Si la aplicación no responde, el proxy web contesta 502
-    o 504 con el mismo esquema Error y el código service_unavailable en cualquier operación pública.
+    y el cierre definitivo son extensiones privadas para pruebas. El proxy web añade, con el
+    mismo esquema Error, respuestas que no se repiten en cada operación pública. Son 421 misdirected_request si el nombre
+    del sitio no es uno de los publicados, 404 not_found si la ruta o el método no están publicados y 502 o 504 service_unavailable
+    si la aplicación no responde.
 servers:
 - url: /
 paths:
@@ -6170,8 +6172,8 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Http503:
-      description: 'Servicio temporalmente no disponible. Código storage_unavailable cuando falla la base y not_ready en la
-        comprobación de salud.'
+      description: 'Servicio temporalmente no disponible. Código storage_unavailable cuando falla la base o vence la
+        espera por un candado y not_ready en la comprobación de salud.'
       content:
         application/json:
           schema:
@@ -6213,8 +6215,9 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Http413:
-      description: 'El cuerpo supera el límite de la ruta: 2097152 bytes en importEvents y 16384 bytes en las demás. También
-        se rechaza un cuerpo sin tamaño declarado. Código payload_too_large.'
+      description: 'El cuerpo supera el límite de la ruta: 2097152 bytes en importEvents y 16384 bytes en las demás. La
+        aplicación también rechaza un cuerpo sin tamaño declarado, caso que no se da a través del proxy web, porque este
+        declara el tamaño de lo que reenvía. Código payload_too_large.'
       content:
         application/json:
           schema:

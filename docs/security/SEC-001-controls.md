@@ -18,13 +18,13 @@ SCN-029 (falta el token CSRF o el turno es de otra sesión) corresponde a los ca
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| N1 | Consultar el estado inicial no crea sesión, turno ni cookie; solo entrega un permiso firmado para abrir una sesión, válido 5 minutos y un solo uso | `Sessions`, `SessionTokens` | estado del almacén idéntico antes y después; permiso alterado, vencido, repetido o usado en paralelo da 403. En Compose, una transacción retiene el candado de aperturas hasta que las cinco peticiones compiten por él: el permiso abre una sola sesión, ninguna apertura se pierde del límite y ninguna petición toma antes la fila de su sesión |
+| N1 | Consultar el estado inicial no crea sesión, turno ni cookie; solo entrega un permiso firmado para abrir una sesión, válido 5 minutos y un solo uso | `Sessions`, `SessionTokens` | estado del almacén idéntico antes y después; permiso alterado, vencido, repetido o usado en paralelo da 403. En Compose, una transacción retiene el candado de aperturas hasta que cinco peticiones enviadas a la vez compiten por él: el permiso abre una sola sesión, ninguna apertura se pierde del límite y ninguna petición toma antes la fila de su sesión |
 | N2 | La cookie `URGENCY_SESSION` lleva 256 bits aleatorios con `HttpOnly`, `SameSite=Strict` y `Path=/`; añade `Secure` cuando el origen es HTTPS. La base guarda solo su resumen SHA-256 | `SessionApi`, `V2__sessions_and_runs.sql` | comparación exacta de atributos; búsqueda de la cookie y del token en la base y en los registros |
-| N3 | Toda escritura exige un `Origin` publicado y el token CSRF de esa misma sesión | `PublicApiBoundary` | `Origin` ausente o ajeno y token ausente, ajeno, alterado o anterior dan 403 sin cambiar datos |
+| N3 | Toda escritura exige un `Origin` publicado y el token CSRF de esa misma sesión, que firma el servidor con una clave propia: quien inventa una cookie no puede calcular su token | `PublicApiBoundary`, `SessionTokens` | `Origin` ausente o ajeno y token ausente, ajeno, alterado o anterior dan 403 sin cambiar datos |
 | N4 | La sesión termina tras 60 minutos sin actividad o 4 horas desde su apertura, con el reloj real | `Sessions` | en JVM, un segundo antes y en el instante exacto; en Compose, envejeciendo las filas |
 | N5 | Abrir otra sesión con una vigente revoca la anterior y borra sus turnos | `Sessions` | la cookie y el token anteriores dejan de servir |
 | N6 | Recargar la página o reemplazar el contenedor de `app` conserva la sesión y el token | PostgreSQL | el contenedor se recrea y la sesión responde igual |
-| N7 | Un intento de apertura inválido se rechaza sin consultar la base ni esperar candados | `Sessions` | con el almacén caído, los permisos ausentes, alterados o vencidos siguen dando 403 y no 503 |
+| N7 | Un intento de apertura sin una firma vigente del servidor se rechaza sin consultar la base ni esperar candados. El par auténtico de una sesión ya terminada cuesta una lectura y tampoco espera el candado de aperturas. Quedan fuera dos casos: un permiso ya usado, cuya firma sigue siendo válida hasta que vence, sí espera ese candado; y mientras el proceso no haya leído la clave de firma por primera vez, con la base caída toda apertura da 503, también la de un permiso alterado | `Sessions` | en JVM, con el almacén caído y sin él, los permisos ausentes, alterados o vencidos y los pares de cookie y token inventados dan 403 sin ninguna transacción; el par de una sesión revocada o vencida da 403 sin tomar el candado; los dos casos excluidos tienen su comprobación. En Compose, con el candado retenido, los rechazos llegan antes de que se libere |
 
 ## Propiedad del turno
 
@@ -53,21 +53,26 @@ SCN-029 (falta el token CSRF o el turno es de otra sesión) corresponde a los ca
 | Turnos por sesión | 20 | `urgency.limits.runs-per-session` | 429 `run_quota` |
 | Cuerpo de `POST /api/v1/imports` | 2 MiB con tamaño declarado, el valor del contrato | `urgency.limits.import-body` y `client_max_body_size` de Nginx | 413 `payload_too_large` |
 | Cuerpo de cualquier otra petición | 16 KiB con tamaño declarado | `urgency.limits.body` | 413 `payload_too_large` |
+| Espera por una fila que retiene otra transacción | 2 segundos por candado | `spring.datasource.hikari.connection-init-sql` | 503 `storage_unavailable`; el permiso de apertura no se gasta |
 
 Salvo el de importación, los valores son parámetros de diseño, no requisitos recibidos. Los de la
-aplicación se cambian en `app/src/main/resources/application.properties` o al desplegar; un valor que no
-sea positivo impide el arranque. Agotar el límite de una sesión no afecta a otra. `Retry-After` indica los
+aplicación se cambian en `app/src/main/resources/application.properties` o al desplegar; un valor de
+`urgency.limits` que no sea positivo impide el arranque. Agotar el límite de una sesión no afecta a otra. `Retry-After` indica los
 segundos que faltan para que el límite vuelva a admitir la operación; el de turnos no lo lleva porque no
-depende del tiempo.
+depende del tiempo. Las ventanas de la aplicación son fijas: entre el final de una y el comienzo de la
+siguiente caben hasta 120 escrituras seguidas de una sesión, y otras tantas aperturas en total.
+
+Nginx reúne un cuerpo troceado y declara su tamaño antes de reenviarlo, así que el rechazo por falta de
+tamaño solo alcanza a quien llame a la aplicación sin pasar por el proxy.
 
 Bajo `/api/`, los errores de la aplicación y los del proxy tienen la forma `{"code":"…"}`, con
 `Cache-Control: no-store` y sin ruta, mensaje interno ni eco de la entrada:
 
 | Origen | Estado y código | Cómo se prueba |
 |---|---|---|
-| Aplicación | los que declara el contrato; 503 `storage_unavailable` si falla la base y 503 `not_ready` en la salud | `SessionBoundaryTest` y `ApplicationTest` comprueban la forma, y el primero también que el contrato declare los estados de cada operación que ejercita |
-| Proxy | 404 `not_found` en una ruta o un método no publicados, 413 `payload_too_large`, 429 `session_quota` y 502 o 504 `service_unavailable` si la aplicación no responde | `qa/tests/security.py`: un caso por cada código; el de la aplicación detenida admite 502 o 504 |
-| Proxy, en cualquier ruta | 421 `misdirected_request` si el nombre del sitio no es uno de los publicados | `qa/tests/security.py` |
+| Aplicación | los que el contrato declara en cada operación, entre ellos 503 `storage_unavailable` si falla la base o vence la espera por un candado, y 503 `not_ready` en la salud | `SessionBoundaryTest` y `ApplicationTest` comprueban la forma, y el primero también que el contrato declare los estados de cada operación que ejercita |
+| Proxy | 413 `payload_too_large` y 429 `session_quota`, que el contrato declara en las operaciones que los devuelven; 404 `not_found` en una ruta o un método no publicados y 502 o 504 `service_unavailable` si la aplicación no responde, que describe en su introducción | `qa/tests/security.py`: un caso por cada código; el de la aplicación detenida admite 502 o 504 |
+| Proxy, en cualquier ruta | 421 `misdirected_request` si el nombre del sitio no es uno de los publicados, también en la introducción del contrato | `qa/tests/security.py` |
 
 Excepción: una petición que el proxy o el servidor de la aplicación rechazan antes de elegir una ruta
 recibe la página propia del servidor HTTP o un cuerpo vacío, sin `code`. Se prueban la falta de `Host`
@@ -82,6 +87,9 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
 - El proxy distingue clientes por la dirección de la conexión. Quienes comparten una, como los navegadores
   del mismo equipo en el arranque local o una red detrás de NAT, comparten también el límite. Con otro
   proxy delante hay que declarar de qué cabecera fiable sale la dirección.
+- Las escrituras se limitan por sesión y no por dirección: quien abre varias sesiones suma sus límites.
+- Las lecturas no tienen límite por dirección. Una cookie con forma válida, aunque no corresponda a ninguna
+  sesión, cuesta una transacción en `bootstrap` y en cada ruta que exige sesión.
 - Solo existe el escenario `empty`; los demás dan 422 hasta que se incorpore la carga de eventos.
 - Las pruebas de aislamiento con dos turnos cargados y el mismo paciente ficticio se hacen después de
   integrar los módulos. La cola, las asignaciones y el historial por turno todavía no existen.
