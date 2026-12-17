@@ -34,7 +34,15 @@ if [[ "$nginx_ref" =~ ^nginx:[0-9]+[.][0-9]+[.][0-9]+-alpine@sha256:[0-9a-f]{64}
     fi
 fi
 
+# Compose runs the :local tags. Move them only once every image has been built.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
-for service in app assignments beds web; do
-    docker build --pull=false --network=none --tag "urgency-$service:local" "$service"
+services=(app assignments beds web)
+for service in "${services[@]}"; do
+    docker build --pull=false --network=none --tag "urgency-$service:next" "$service"
+done
+for service in "${services[@]}"; do
+    docker image tag "urgency-$service:next" "urgency-$service:local"
+done
+for service in "${services[@]}"; do
+    docker image rm "urgency-$service:next" >/dev/null
 done
