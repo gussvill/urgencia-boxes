@@ -228,6 +228,7 @@ class DefinitionTest(InfrastructureCase):
             ("plan", "phases|ENT-04|hours", 744, "plan: the worst case of ENT-04 exceeds its limit"),
             ("plan", "phases|ENT-04|limitClp", 40000, "plan: the phases exceed the total limit"),
             ("plan", "phases|ENT-00|budgetUsd", 10, "plan: the budget of ENT-00 exceeds its limit"),
+            ("plan", "contentPlan|tier", "BUSINESS", "plan: only the free plan of the content network bounds the cost of the visits"),
             ("plan", "lateHours", 0, "plan: the worst case must include a day of late retirement"),
             ("plan", f"rates|{rates.index('machine') if rates else 0}", REMOVED, "plan: the estimate leaves out or adds machine"),
             ("plan", "rates|3|units|ENT-04|worst", 1, "plan: the worst case of image-gb must be bounded by something"),
@@ -281,8 +282,16 @@ class DefinitionTest(InfrastructureCase):
                 self.assertEqual(row[1:], [f"{phase['hours']} horas", *map(clp, (*amounts, phase["limitClp"])), f"{phase['budgetUsd']} USD"])
         self.assertEqual(next(cells for cells in rows if cells[0] == "Total")[2:5], [*map(clp, totals), clp(plan["limitClp"])])
         self.assertLessEqual(totals[1], plan["limitClp"])
-        for rate in (*plan["rates"], plan["clpPerUsd"], plan["taxPercent"]):
-            self.assertIs(rate["confirmed"], False, "A price without evidence is an assumption")
+        # An account outside the free plan would pay each visit. The guide shows that case and it stays closed.
+        visits = totals[1] + pesos * sum(rate["usd"] * sum(rate["units"].values()) for rate in plan["withoutContentPlan"]["rates"])
+        self.assertAlmostEqual(sum(self.validator.without_plan_clp(plan, name) for name in plan["phases"]), visits, delta=2)
+        self.assertEqual(next(cells for cells in rows if cells[0].startswith("Total sin el plan gratuito"))[3:5], [clp(visits), clp(plan["limitClp"])])
+        # A price without a consulted page is an assumption.
+        for rate in (*plan["rates"], plan["contentPlan"]):
+            self.assertEqual((rate["confirmed"], bool(re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", rate["consultedOn"]))), (True, True))
+            self.assertTrue(rate["source"].startswith("https://"))
+        for rate in (*plan["withoutContentPlan"]["rates"], plan["clpPerUsd"], plan["taxPercent"]):
+            self.assertIs(rate["confirmed"], False)
             self.assertTrue(rate["source"])
 
 
@@ -349,7 +358,8 @@ class AuthorizationTest(InfrastructureCase):
                  ({"startsAt": usual["startsAt"][:19]}, "approval: startsAt must be a date and time with its offset"),
                  ({"retireAt": "soon"}, "approval: retireAt must be a date and time with its offset"),
                  ({"approvedOn": "today"}, "approval: approvedOn must be a date"),
-                 ({"originLeg": None}, "approval: originLeg must record how the content network reaches the machine: http or private"),
+                 ({"originLeg": None}, "approval: originLeg must record how the content network reaches the machine"),
+                 ({"originLeg": "private"}, "approval: the free plan of the content network does not admit a private origin. originLeg must be http"),
                  ({"usd": [1]}, price), ({"usd": {**usual["usd"], "spare": 1}}, "approval: unknown price spare")]
         # Figures far from the plan are a mistake or a different plan: both need a review, not an approval.
         cases += [({"clpPerUsd": value}, clp_range) for value in (0, 1, 699, 1401, True, "950", float("nan"), None)]
@@ -371,6 +381,10 @@ class AuthorizationTest(InfrastructureCase):
         decided = {**approval, "startsAt": "2026-12-21T20:00:00-03:00", "retireAt": "2026-12-31T20:00:00-03:00", "approvedOn": "2026-12-20"}
         self.assertEqual(self.validator.phase_problems(plan, "ENT-04", decided, now), [])
         self.assertEqual(self.validator.utc(decided["retireAt"]), "2026-12-31T23:00:00")
+        # The price of the access list changes in February, after the decided retirement.
+        firewall, = [rate for rate in plan["rates"] if rate["item"] == "firewall-month"]
+        self.assertEqual(firewall["validUntil"], "2027-01-31")
+        self.assertLess(decided["retireAt"][:10], firewall["validUntil"])
 
     def test_parameters_must_match_the_template_and_the_approval(self):
         refused = "demo: the value of {} is not accepted by the template".format
@@ -850,6 +864,13 @@ class GuideTest(InfrastructureCase):
         return self.repository.git("rev-parse", "HEAD")[:7]
 
     def test_scn_015_guide_can_be_followed_in_order(self):
+        self.follow("now", "plan FREE")
+
+    def test_guide_also_works_if_the_plan_ends_later(self):
+        # The documents of the provider contradict each other about when a cancelled plan ends.
+        self.follow("later", "plan kept")
+
+    def follow(self, cancellation, recovered):
         # The person confirms each change and publishes a second commit before the update.
         script = ['python3() { command python3 "$@" <<< aplicar; }']
         for section, language, text in self.blocks:
@@ -857,18 +878,21 @@ class GuideTest(InfrastructureCase):
                 script.append("git commit -q --allow-empty -m 'fix: second version'")
             script += [text] if language == "sh" else []
         first = self.commit()
-        result = execute(["bash", "-euo", "pipefail", "-c", "\n".join(script)], cwd=self.repository.root, env=self.environment,
-                         input="demo" + "@" + "example.test\n", timeout=240)
+        result = execute(["bash", "-euo", "pipefail", "-c", "\n".join(script)], cwd=self.repository.root,
+                         env={**self.environment, "SIMULATED_CANCELLATION": cancellation}, input="demo" + "@" + "example.test\n", timeout=240)
         self.assertEqual(result.returncode, 0, "\n".join([*self.done()[-3:], result.stderr[-1500:]]))
         second = self.commit()
         self.assertNotEqual(first, second)
         uploads = lambda commit: [f"upload urgency-{name} {commit}" for name in IMAGES]
         self.assertEqual(self.done(), [
-            # ENT-00: alarms and repositories, images, machine, plan and restore check. Only then the address opens.
-            "foundation CREATE 5", *uploads(first), f"demo CREATE on disabled {first}", "plan FREE",
+            # ENT-00: an account that can join the plan, alarms and repositories, images, machine, plan and restore check.
+            # Only then the address opens.
+            "account PAID", "foundation CREATE 5", *uploads(first), f"demo CREATE on disabled {first}", "plan FREE",
             "session sudo /usr/local/sbin/urgency-sync verify", f"demo UPDATE on enabled {first}",
             "visit /", "visit /api/v1/health", "visit /api/v1/sessions", "visit /actuator/health", "direct http://simulated-Machine-PublicIp:8080/",
             "machines", f"demo UPDATE off disabled {first}",
+            # The cancellation is tried with the address closed and the plan has to come back.
+            "plan cancelled", recovered,
             # ENT-04: its own budget, the images that were already uploaded and the address closed until the end.
             "foundation UPDATE 20", f"demo UPDATE on disabled {first}", f"demo UPDATE on enabled {first}", "visit /",
             # Update and way back.
@@ -896,6 +920,9 @@ class GuideTest(InfrastructureCase):
                 self.assertIn(expected, result.stderr.splitlines())
                 self.assertEqual(self.done(), before)
         private = str(self.private)
+        result = publish("eligible", SIMULATED_ACCOUNT="FREE")
+        self.assertEqual((result.returncode, result.stderr), (
+            1, "This account is in the plan FREE of the provider and cannot join the free plan of the content network. Do not go on\n"))
         ready("phase", "ENT-00", private)
         ready("set", private, "foundation", "AlertAddress=demo" + "@" + "example.test")
         refused("Nothing was applied", "change", "ENT-00", private, "foundation", answer="no\n")
@@ -919,11 +946,17 @@ class GuideTest(InfrastructureCase):
         refused(closed, "change", "ENT-00", private, "demo")
         ready("plan", SIMULATED_PLAN="PENDING_APPROVAL")
         refused(closed, "change", "ENT-00", private, "demo")
+        # A plan that is active but already has an end does not cover the visits either. Cancelling twice changes nothing.
+        ready("leave")
+        ready("plan")
+        for _ in range(2):
+            self.assertEqual(publish("leave", SIMULATED_CANCELLATION="later").stdout, "The plan is still ACTIVE until 2027-01-01T00:00:00Z\n")
+        refused(closed, "change", "ENT-00", private, "demo")
         # The approval of the trial does not open the publication.
         (self.private / "ENT-04.json").unlink()
         refused("ENT-04 is not authorized", "change", "ENT-04", private, "demo")
         refused("There are no previous images to go back to", "back", private)
-        self.assertEqual(self.done()[-1], "plan FREE")
+        self.assertEqual(self.done()[-4:], ["plan FREE", "plan cancelled", "plan FREE", "plan cancelled"])
 
     def test_documents_lead_to_the_guide(self):
         example, = [json.loads(text) for _, language, text in self.blocks if language == "json"]

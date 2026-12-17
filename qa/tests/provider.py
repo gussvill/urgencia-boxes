@@ -227,6 +227,8 @@ class Simulation:
         name = self.stack(options)
         if name == "foundation" and "demo" in self.state["stacks"]:
             self.fail("its exports are in use")
+        if name == "demo" and self.state["plan"] and "scheduledChange" not in self.state["plan"]:
+            self.fail("the plan of the distribution must be cancelled first")
         del self.state["stacks"][name]
         self.event(f"{name} DELETE")
 
@@ -277,6 +279,11 @@ class Simulation:
         self.event("machines")
         return self.query(options, "Reservations[].Instances[].InstanceId", "")
 
+    def freetier_get_account_plan_state(self, options):
+        kind = os.environ.get("SIMULATED_ACCOUNT", "PAID")
+        self.event("account " + kind)
+        return {"accountPlanType": kind, "accountPlanStatus": "ACTIVE"}
+
     def pricing_plan_manager_list_subscriptions(self, options):
         return {"subscriptionSummaries": [self.state["plan"]] if self.state["plan"] else []}
 
@@ -291,8 +298,18 @@ class Simulation:
     def pricing_plan_manager_cancel_subscription(self, options):
         if (options["arn"], options["if-match"]) != ("simulated-plan", "1"):
             self.fail("another plan was requested")
-        self.state["plan"]["scheduledChange"] = "CANCEL"
+        # The documents of the provider describe both: the plan ends at once or with the billing period.
+        if os.environ.get("SIMULATED_CANCELLATION") == "later":
+            self.state["plan"]["scheduledChange"] = {"changeType": "CANCELLATION", "effectiveDate": "2027-01-01T00:00:00Z"}
+        else:
+            self.state["plan"] = None
         self.event("plan cancelled")
+
+    def pricing_plan_manager_cancel_subscription_change(self, options):
+        if (options["arn"], options["if-match"]) != ("simulated-plan", "1") or "scheduledChange" not in self.state["plan"]:
+            self.fail("there is nothing to revert")
+        del self.state["plan"]["scheduledChange"]
+        self.event("plan kept")
 
 
 if __name__ == "__main__":
