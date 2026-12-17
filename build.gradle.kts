@@ -86,6 +86,12 @@ tasks.register("bedsContractTest") {
     dependsOn(":beds:test")
 }
 
+tasks.register("postgresTest") {
+    group = "verification"
+    description = "Process events against a real PostgreSQL, also across restarts of the application"
+    dependsOn(":app:postgresTest")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>

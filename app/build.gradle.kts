@@ -12,3 +12,31 @@ tasks.withType<Test>().configureEach {
     systemProperty("ignoredCheckoutDirectories", ignored.joinToString(","))
     systemProperty("publicContracts", root.dir("contracts").asFile.absolutePath)
 }
+
+// Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test.
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("postgres") }
+}
+
+val testSources = extensions.getByType<SourceSetContainer>().named("test")
+tasks.register<Test>("postgresTest") {
+    group = "verification"
+    description = "Process events against a real PostgreSQL, also across restarts of the application"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("postgres") }
+    // The database image is the one the Compose stack runs.
+    systemProperty("composeFile", rootProject.layout.projectDirectory.file("compose.yaml").asFile.absolutePath)
+    // A live database is not a reproducible input, so every run executes.
+    outputs.upToDateWhen { false }
+    shouldRunAfter(tasks.named("test"))
+}
+
+// The tests that need Docker must not become a requirement of check: leave them out of the coverage run.
+extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.add("postgresTest")
+        }
+    }
+}

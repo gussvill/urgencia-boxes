@@ -1,0 +1,38 @@
+package dev.urgencia.app
+
+import java.time.Instant
+
+/**
+ * Storage of the events of a run. Every call except [transaction] runs inside one, and [lock] keeps the run
+ * until it ends, which serializes the writers of a run.
+ */
+interface EventStore {
+    fun <T> transaction(work: () -> T): T
+
+    /** The state of the run. A run that never had events starts at its origin with revision 0. */
+    fun run(runId: String, now: Instant): RunState
+
+    fun lock(runId: String, now: Instant): RunState
+
+    fun save(state: RunState)
+
+    fun action(runId: String, key: String): RecordedAction?
+
+    fun record(runId: String, key: String, action: RecordedAction)
+
+    /** The first event received under this identifier, whatever became of it. */
+    fun original(runId: String, eventId: String): StoredEvent?
+
+    fun lastAccepted(runId: String, patientId: String): StoredEvent?
+
+    /** A visit that has the box in use, holder or not, if any. */
+    fun occupant(runId: String, box: String): String?
+
+    fun add(runId: String, event: StoredEvent)
+
+    /** Frees the box this visit had in use, and only that one, when the visit closes with [receipt]. */
+    fun release(runId: String, visitId: String, receipt: Long)
+
+    /** The events received up to [upTo] inclusive, in reception order. */
+    fun events(runId: String, upTo: Long): List<StoredEvent>
+}

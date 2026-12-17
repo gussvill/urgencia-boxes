@@ -1,0 +1,77 @@
+package dev.urgencia.app
+
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.support.StaticListableBeanFactory
+
+/**
+ * The scenarios of [EventScenariosTest] over an in-memory store, which also stands in for the database in the
+ * tests of the HTTP layer. The store keeps every rule the SQL schema enforces except the unique indexes.
+ */
+class EventProcessorTest : EventScenariosTest() {
+    class MemoryStore : EventStore {
+        private val guard = ReentrantLock()
+        private val states = HashMap<String, RunState>()
+        private val actions = HashMap<Pair<String, String>, RecordedAction>()
+        private val received = HashMap<String, MutableList<StoredEvent>>()
+        private val released = HashSet<Pair<String, Long>>()
+
+        override fun <T> transaction(work: () -> T): T = guard.withLock(work)
+
+        override fun run(runId: String, now: Instant): RunState =
+            states.getOrPut(runId) { RunState(runId, 0, RunClock.ORIGIN, now, 0, 0) }
+
+        override fun lock(runId: String, now: Instant): RunState = run(runId, now)
+
+        override fun save(state: RunState) {
+            states[state.runId] = state
+        }
+
+        override fun action(runId: String, key: String): RecordedAction? = actions[runId to key]
+
+        override fun record(runId: String, key: String, action: RecordedAction) {
+            actions[runId to key] = action
+        }
+
+        override fun original(runId: String, eventId: String): StoredEvent? =
+            rows(runId).firstOrNull { it.original && it.eventId == eventId }
+
+        override fun lastAccepted(runId: String, patientId: String): StoredEvent? =
+            rows(runId).lastOrNull { it.patientId == patientId && it.outcome == Outcome.ACCEPTED }
+
+        override fun occupant(runId: String, box: String): String? =
+            rows(runId).firstOrNull { it.box == box && it.holder != null && (runId to it.receipt) !in released }?.visitId
+
+        override fun add(runId: String, event: StoredEvent) {
+            received.getOrPut(runId) { ArrayList() }.add(event)
+        }
+
+        override fun release(runId: String, visitId: String, receipt: Long) {
+            rows(runId).filter { it.visitId == visitId && it.holder != null }.forEach { released.add(runId to it.receipt) }
+        }
+
+        override fun events(runId: String, upTo: Long): List<StoredEvent> = rows(runId).filter { it.receipt <= upTo }
+
+        private fun rows(runId: String): List<StoredEvent> = received[runId].orEmpty()
+    }
+
+    private val store = MemoryStore()
+
+    override fun open(): EventProcessor = EventProcessor(store, clock)
+
+    @Test
+    fun thePrimaryConstructorTakesTheClockOfTheApplicationOrFallsBackToUtc() {
+        val withoutClock = StaticListableBeanFactory().getBeanProvider(Clock::class.java)
+        val fallback = EventProcessor(store, withoutClock)
+
+        assertEquals("accepted" to null, outcome(fallback.record(run, "key-1", arrival("EV-1", "PAC-1", "10:00"))))
+        val confirmed = Instant.parse(fallback.history(run)["serverTime"] as String)
+        assertTrue(Duration.between(confirmed, Instant.now()).abs() < Duration.ofMinutes(5))
+    }
+}
