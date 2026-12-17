@@ -37,10 +37,19 @@ object AssignmentsDatabase {
     init {
         DriverManager.setLoginTimeout(5)
         admin().use { connection ->
+            val known = connection.prepareStatement("SELECT 1 FROM pg_roles WHERE rolname = ?").use { query ->
+                query.setString(1, USER)
+                query.executeQuery().use { it.next() }
+            }
+            // A statement about a role takes no parameters: the server quotes the name and the password itself.
+            val change = connection.prepareStatement("SELECT format('ALTER ROLE %I PASSWORD %L', ?, ?)").use { query ->
+                query.setString(1, USER)
+                query.setString(2, password)
+                query.executeQuery().use { it.next(); it.getString(1) }
+            }
             connection.createStatement().use { statement ->
-                val known = statement.executeQuery("SELECT 1 FROM pg_roles WHERE rolname = '$USER'").use { it.next() }
-                if (!known) statement.execute("CREATE ROLE $USER LOGIN")
-                statement.execute("ALTER ROLE $USER PASSWORD '$password'")
+                if (!known) statement.execute("CREATE ROLE assignments_app LOGIN")
+                statement.execute(change)
             }
         }
     }
@@ -56,7 +65,7 @@ object AssignmentsDatabase {
         admin().use { connection ->
             connection.createStatement().use {
                 it.execute("DROP SCHEMA IF EXISTS assignments CASCADE")
-                it.execute("CREATE SCHEMA assignments AUTHORIZATION $USER")
+                it.execute("CREATE SCHEMA assignments AUTHORIZATION assignments_app")
             }
         }
         Flyway.configure().dataSource(url, USER, password).schemas("assignments").defaultSchema("assignments")
