@@ -363,6 +363,20 @@ abstract class EventScenariosTest {
     }
 
     @Test
+    fun theCutClosesAtTheFirstRowDatedAfterItWhateverBecameOfThatRowAndLaterEarlierDatesDoNotReopenIt() {
+        send(arrival("EV-1", "PAC-1", "11:00"))
+        // Rejected by the visit flow, but with a valid date: it still counts as received at 13:30.
+        val rejected = send(discharge("EV-2", "PAC-9", "13:30"))
+        assertEquals("rejected" to "invalid_transition", outcome(rejected))
+        send(arrival("EV-3", "PAC-2", "11:30"))
+        send(arrival("EV-4", "PAC-3", "11:45"))
+
+        assertEquals(listOf("EV-1"), processor.cut(run, at("12:00")).map { it.eventId })
+        assertEquals(listOf("EV-1", "EV-2", "EV-3", "EV-4"), processor.cut(run, at("13:30")).map { it.eventId })
+        assertEquals(4, processor.cut(run, at("23:00")).size)
+    }
+
+    @Test
     fun e3_anEventDatedBeforeTheLastOneOfTheSamePatientIsRejectedForGoingBackInTime() {
         send(arrival("EV-1", "PAC-1", "10:30"))
 
@@ -389,6 +403,61 @@ abstract class EventScenariosTest {
         val exactly = send(arrival("EV-3", "PAC-3", "10:00").copy(at = at("10:00").plusSeconds(86_400)))
         assertEquals("accepted" to null, outcome(exactly))
         assertEquals("2026-12-17T10:00:00-03:00", history()["simulatedAt"])
+    }
+
+    @Test
+    fun aRefusalForTheClockIsRepeatedUnderItsKeyEvenAfterTheClockMovedOn() {
+        send(arrival("EV-1", "PAC-1", "10:00"))
+        val beyond = arrival("EV-2", "PAC-2", "10:00").copy(at = at("10:00").plusSeconds(86_401))
+        val refused = send(beyond, "key-far")
+        assertEquals(422, refused.status)
+        // The clock moves on, so that the same event would now be admitted if it were judged again.
+        val onward = send(arrival("EV-3", "PAC-3", "10:00").copy(at = at("10:00").plusSeconds(86_400)))
+        assertEquals("accepted" to null, outcome(onward))
+        val before = history()
+
+        val again = send(beyond, "key-far")
+
+        assertEquals(422, again.status)
+        assertEquals(refused.body, again.body)
+        assertEquals(before, history())
+        restart()
+        val afterRestart = send(beyond, "key-far")
+        assertEquals(422, afterRestart.status)
+        assertEquals(refused.body, afterRestart.body)
+        assertEquals(before, history())
+        // Under a new key the same event is judged afresh and the clock now admits it.
+        assertEquals("accepted" to null, outcome(send(beyond, "key-new")))
+    }
+
+    @Test
+    fun aKeyThatCarriedARefusalForTheClockIsAConflictForAnotherEvent() {
+        send(arrival("EV-1", "PAC-1", "10:00"))
+        val beyond = arrival("EV-2", "PAC-2", "10:00").copy(at = RunClock.ORIGIN.plusSeconds(2 * 86_400 + 1))
+        val refused = send(beyond, "key-far")
+        assertEquals(422, refused.status)
+        assertEquals("""{"code":"clock_horizon_exceeded"}""", refused.body)
+        val before = history()
+
+        val conflict = send(arrival("EV-4", "PAC-4", "10:00"), "key-far")
+
+        assertEquals(409, conflict.status)
+        assertEquals("""{"code":"idempotency_conflict"}""", conflict.body)
+        assertEquals(before, history())
+        assertEquals("accepted" to null, outcome(send(arrival("EV-4", "PAC-4", "10:00"), "key-other")))
+    }
+
+    @Test
+    fun aKeyAlreadyUsedForAnotherEventIsAConflictBeforeTheClockIsJudged() {
+        send(arrival("EV-1", "PAC-1", "10:00"), "key-1")
+        val beyond = arrival("EV-2", "PAC-2", "10:00").copy(at = RunClock.ORIGIN.plusSeconds(2 * 86_400 + 1))
+        val before = history()
+
+        val conflict = send(beyond, "key-1")
+
+        assertEquals(409, conflict.status)
+        assertEquals("""{"code":"idempotency_conflict"}""", conflict.body)
+        assertEquals(before, history())
     }
 
     @Test
@@ -420,6 +489,7 @@ abstract class EventScenariosTest {
     @Test
     fun theNoonCutHoldsTheRowsReceivedUpToTwelveWithTheirOutcomes() {
         val day = noonDay()
+        assertEquals(161, day.size)
         day.forEach { send(it) }
 
         val cut = processor.cut(run, at("12:00"))
@@ -429,10 +499,15 @@ abstract class EventScenariosTest {
         assertEquals(5, cut.count { it.outcome == Outcome.DUPLICATE })
         assertEquals(listOf("SYN-R1", "SYN-R2", "SYN-R3", "SYN-R4"), cut.filter { it.outcome == Outcome.REJECTED }.map { it.eventId })
         assertEquals(at("12:00"), cut.last().at)
-        // The rows after twelve, one of them dated earlier, do not change the closed cut.
-        assertEquals(164, day.size)
-        assertEquals(cut, processor.cut(run, at("12:00")))
         assertEquals(1, cut.count { it.holder == false })
+
+        // The rows received after twelve, one of them dated earlier, leave the cut as it was before them.
+        val late = afterNoon()
+        assertEquals(listOf("12:30", "11:00", "12:45").map { at(it) }, late.map { it.at })
+        late.forEach { send(it) }
+        assertEquals(cut, processor.cut(run, at("12:00")))
+        assertEquals(cut, processor.cut(run, at("23:00")).take(cut.size))
+        assertEquals(164, processor.cut(run, at("23:00")).size)
         val full = history()
         assertEquals(155, rows(full, "transitions").size)
         assertEquals(listOf("rejected", "duplicate", "rejected", "duplicate", "rejected", "duplicate", "duplicate", "rejected", "duplicate", "box_overlap").sorted(), rows(full, "items").map { it["kind"] as String }.sorted())
@@ -465,14 +540,15 @@ abstract class EventScenariosTest {
             100 to listOf(IncomingEvent("SYN-R4", "SYN-P00", EventKind.ARRIVAL, admitted[100].at, null, null)),
             120 to listOf(copy(100)),
         )
-        val day = admitted.flatMapIndexed { index, event -> listOf(event) + extras[index].orEmpty() }
-        val late = listOf(
-            IncomingEvent("SYN-L1", "SYN-Q1", EventKind.ARRIVAL, at("12:30"), null, null),
-            IncomingEvent("SYN-L2", "SYN-Q2", EventKind.ARRIVAL, at("11:00"), null, null),
-            IncomingEvent("SYN-L3", "SYN-Q3", EventKind.ARRIVAL, at("12:45"), null, null),
-        )
-        return day + late
+        return admitted.flatMapIndexed { index, event -> listOf(event) + extras[index].orEmpty() }
     }
+
+    /** Three arrivals received after the day above: the first one closes the noon cut, the second is dated earlier. */
+    private fun afterNoon(): List<IncomingEvent> = listOf(
+        IncomingEvent("SYN-L1", "SYN-Q1", EventKind.ARRIVAL, at("12:30"), null, null),
+        IncomingEvent("SYN-L2", "SYN-Q2", EventKind.ARRIVAL, at("11:00"), null, null),
+        IncomingEvent("SYN-L3", "SYN-Q3", EventKind.ARRIVAL, at("12:45"), null, null),
+    )
 
     @Test
     fun aRunKnowsNothingOfAnotherRun() {
