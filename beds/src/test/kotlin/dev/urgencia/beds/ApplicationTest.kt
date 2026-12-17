@@ -121,6 +121,43 @@ class ApplicationTest {
         }
     }
 
+    private fun assertDenied(scope: String, store: String, scenario: String) {
+        val service = availability(scope, store, scenario, "", "")
+        assertEquals(403, service.status(HttpHeaders()).statusCode.value())
+        assertEquals(403, service.unavailable(HttpHeaders()).statusCode.value())
+    }
+
+    @Test
+    fun isolatedModeRejectsAnotherStore() = assertDenied("isolated", "persistent", "success")
+
+    @Test
+    fun isolatedModeRejectsAnotherScenario() = assertDenied("isolated", "ephemeral", "failure")
+
+    @Test
+    fun unknownScopeIsRejected() = assertDenied("unknown", "ephemeral", "success")
+
+    private fun assertDuplicateCannotAssign(port: Int, name: String) {
+        val headers = mapOf("X-Run-Id" to "ops-startup", "X-Service-Token" to probe)
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/asignar"))
+            .timeout(Duration.ofSeconds(10))
+            .POST(HttpRequest.BodyPublishers.noBody())
+        headers.forEach { (key, value) -> request.header(key, value) }
+        request.header(name, headers.getValue(name))
+        HttpClient.newHttpClient().use { client ->
+            val response = client.send(request.build(), HttpResponse.BodyHandlers.ofString())
+            assertEquals(403, response.statusCode())
+            assertEquals("", response.body())
+        }
+    }
+
+    @Test
+    fun duplicatedRunCannotAssign(@Value("\${local.server.port}") port: Int) =
+        assertDuplicateCannotAssign(port, "X-Run-Id")
+
+    @Test
+    fun duplicatedCredentialCannotAssign(@Value("\${local.server.port}") port: Int) =
+        assertDuplicateCannotAssign(port, "X-Service-Token")
+
     @Test
     fun noImplicitOrAmbiguousSharedContext() {
         val headers = HttpHeaders().apply {
