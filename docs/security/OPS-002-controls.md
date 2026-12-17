@@ -17,9 +17,11 @@ Estado: **D** = comprobado en la definición, con un caso negativo que la altera
 | E3 | Ningún recurso fuera de los revisados | las dos plantillas | lista cerrada de tipos y de propiedades por tipo, y una sola máquina, distribución, programación y grupo de seguridad | D |
 | E4 | La máquina solo admite a CloudFront, en el puerto 8080, sin SSH | `demo.json`, `MachineGroup` | regla exacta; se rechazan otro puerto, una dirección abierta, una clave de acceso u otra interfaz. ENT-00 comprueba que no responde directamente | D, P |
 | E5 | Los contenedores no inician conexiones hacia fuera y la máquina solo por HTTPS | `compose.cloud.yaml`, red `edge`; `MachineGroup` | topología resuelta por Compose, opción de la red creada y salida exacta del grupo | D, L, P |
-| E6 | La web atiende solo el nombre publicado y el local de la sonda | `compose.cloud.yaml`, arranque de web | con la configuración real de Nginx, el nombre público da 200 y otros tres dan 421 | L, P |
+| E6 | La web atiende solo el nombre publicado y el local de la sonda | `compose.cloud.yaml`, arranque de web | con la configuración real de Nginx, el nombre público da 200 y otros tres dan 421; `/healthz` responde a la máquina y da 404 con el nombre público | L, P |
 | E7 | Sin registro de visitas | `demo.json`, `Distribution` y `Firewall` | se rechaza activarlo | D |
 | E8 | Las respuestas de un visitante no llegan a otro | `demo.json`, reglas de caché | solo se guardan los archivos de `/assets/`; se rechaza guardar lo demás o los errores | D, P |
+| E9 | El límite de aperturas de sesión cuenta a cada visitante, aunque envíe una dirección falsa | `nginx.conf`, `compose.cloud.yaml` | con la configuración publicada, una dirección llega al límite aunque cambie el comienzo de `X-Forwarded-For`, y otra no queda afectada. En el arranque local la cabecera no cambia nada, lo comprueba `securityTest` | L, P |
+| E10 | La sesión funciona con el nombre publicado y continúa tras una actualización | `compose.cloud.yaml`, origen de Urgencia | el origen local da 403; el publicado abre la sesión con cookie `Secure`; la misma sesión sigue después de actualizar y termina con el reinicio diario | L, P |
 
 ## Transporte
 
@@ -70,9 +72,15 @@ Estado: **D** = comprobado en la definición, con un caso negativo que la altera
 - Después del retiro, la antigua dirección IP puede pasar a otro cliente. La guía cierra la distribución el mismo día.
 - El certificado por defecto del proveedor admite versiones antiguas de TLS y no se puede cambiar sin dominio propio.
 - Los contenedores de la red `edge` pueden resolver nombres, que es un camino estrecho hacia fuera.
-- La API pública no tiene autorización hasta integrar las sesiones: cualquier visitante puede alterar la demo. El
-  reinicio diario limita cuánto dura. Nginx aún no conoce la dirección real del visitante ni limita por ella, y `/healthz`
-  responde desde fuera.
+- No hay usuarios ni contraseñas: cualquiera que conozca la dirección abre su propia sesión anónima. Los controles de
+  [SEC-001](SEC-001-controls.md) le impiden leer o cambiar el turno de otra sesión, escribir sin el origen publicado y su
+  token, y llegar a las rutas internas. Hoy solo puede crear turnos vacíos. La cola, las asignaciones y el historial aún no
+  existen, y su aislamiento se probará al integrarlos.
+- Una sola dirección no agota el límite común de aperturas, pero dos o más que insistan a la vez sí pueden. Mientras
+  insistan nadie más abre sesiones, y las abiertas siguen funcionando. Las lecturas no tienen límite por dirección.
+- Los visitantes que salen por la misma dirección, como los de una oficina, comparten su límite de aperturas.
+- El límite por visitante confía en que CloudFront añade la dirección al final de `X-Forwarded-For`. No se ha comprobado
+  contra el proveedor: lo hace ENT-00.
 - Todo vive en una máquina, una zona y un disco. Solo hay una copia, la anterior a la última actualización.
 - No hay vuelta automática a la versión anterior: una versión rota se reintenta hasta que alguien aplica otra.
 - PostgreSQL y Docker Compose se descargan de su origen público, fijados por digest y por suma. No pasan por el escaneo.

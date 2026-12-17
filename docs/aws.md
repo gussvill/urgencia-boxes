@@ -23,7 +23,7 @@ Todos los días a las 05:00 de Chile la base vuelve a su estado inicial. Las ses
 
 ### Diferencias con el arranque local
 
-Están todas en `infra/compose.cloud.yaml`: puerto 8080 en todas las interfaces, reinicio automático, registros rotados, límites para la base, nombre público en lugar de `localhost` y contenedores sin salida a Internet. Las imágenes, las credenciales por archivo, los usuarios y los límites de los servicios no cambian. La mensajería queda apagada.
+Están todas en `infra/compose.cloud.yaml`: puerto 8080 en todas las interfaces, reinicio automático, registros rotados, límites para la base, nombre público en lugar de `localhost`, sonda `/healthz` cerrada desde fuera, dirección del visitante tomada de la que añade CloudFront y contenedores sin salida a Internet. Las imágenes, las credenciales por archivo, los usuarios y los límites de los servicios no cambian. La mensajería queda apagada.
 
 ### Tramo interno
 
@@ -233,6 +233,7 @@ curl -sS --max-time 5 "http://$DIRECTA:8080/" || echo "Sin acceso directo"
 | Página y salud de Urgencia | 200 |
 | `POST` sin sesión ni token | Un rechazo en JSON de Urgencia, no una página de error de CloudFront |
 | Ruta interna | 404 |
+| Treinta `POST` seguidos a `/api/v1/sessions` y, enseguida, uno desde otra red, como un teléfono sin wifi | La primera red acaba en 429 y la otra no |
 | Máquina sin pasar por CloudFront | Sin conexión |
 | Memoria de los contenedores con `docker stats` en la consola | Anotarla. Si cabe con margen en 2 GB, la siguiente fase puede usar una máquina menor |
 

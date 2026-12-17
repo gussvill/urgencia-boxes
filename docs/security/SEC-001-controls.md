@@ -86,7 +86,8 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
   siguen funcionando. Evitarlo exige otra defensa delante del proxy.
 - El proxy distingue clientes por la dirección de la conexión. Quienes comparten una, como los navegadores
   del mismo equipo en el arranque local o una red detrás de NAT, comparten también el límite. Con otro
-  proxy delante hay que declarar de qué cabecera fiable sale la dirección.
+  proxy delante hay que declarar de qué cabecera fiable sale la dirección: la publicación en AWS lo hace en
+  E9 de [OPS-002](OPS-002-controls.md).
 - Las escrituras se limitan por sesión y no por dirección: quien abre varias sesiones suma sus límites.
 - Las lecturas no tienen límite por dirección. Una cookie con forma válida, aunque no corresponda a ninguna
   sesión, cuesta una transacción en `bootstrap` y en cada ruta que exige sesión.
@@ -104,4 +105,5 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
   mezclan la cola con las órdenes de box, también entre sesiones, están en `docs/asignaciones.md` (sección
   «Pruebas») y sus controles en `docs/security/URG-005-controls.md`.
 - La autenticación del broker no forma parte de estos controles.
-- Publicar con HTTPS exige declarar el origen en `urgency.allowed-origins`.
+- Publicar con HTTPS exige declarar el origen en `urgency.allowed-origins`. La publicación en AWS lo hace en
+  E10 de [OPS-002](OPS-002-controls.md).
