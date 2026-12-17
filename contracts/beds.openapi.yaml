@@ -273,7 +273,9 @@ paths:
       operationId: bedsRelease
       summary: Liberar exclusivamente la reserva del titular
       description: Comprobar turno, visita, clave y box antes de liberar. Una operación antigua nunca libera el vínculo de
-        otra visita.
+        otra visita. Una reserva hecha por la ruta del paquete oficial (POST /asignar) no lleva visita, así que se libera con
+        su clave y su box; la visita que informa quien libera ya la comprobó Asignaciones, que conserva el vínculo inmutable.
+        Un turno caído responde 503 y no libera nada.
       x-internal: true
       security:
       - ServiceToken: []

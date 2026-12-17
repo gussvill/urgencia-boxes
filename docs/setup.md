@@ -56,15 +56,15 @@ Si las claves originales se perdieron, la única salida es descartar los datos l
 
 - Base, sin broker: es el arranque por defecto. Urgencia sigue disponible aunque falten Asignaciones, Camas o Kafka.
 - `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host.
-- `official-qa`: levanta `beds-official`, la misma imagen de Camas en modo aislado (`BEDS_SCOPE=isolated`), con almacén efímero y escenario de éxito. Solo se conecta a la red `official_qa`, sin puertos al host, sin credenciales, sin base de datos y sin Flyway. Su sonda es `GET /estado`. La suite de arranque lo usa. Para levantarlo a mano después de `./dev up`: `docker compose --profile official-qa up -d --wait beds-official`.
+- `official-qa`: levanta `beds-official`, la misma imagen de Camas en modo aislado (`BEDS_SCOPE=isolated`), con almacén efímero y el escenario de `BEDS_SCENARIO` (`success` si no se define). Solo se conecta a la red `official_qa`, sin puertos al host, sin credenciales, sin base de datos y sin Flyway. Su sonda es `/actuator/health/readiness`, no `/estado`, para que un escenario `offline` siga contando como instancia viva. `BEDS_SEED`, `BEDS_FAST_MODE` y `BEDS_CAPACITY` también llegan a esta instancia y a `beds`. La suite de arranque lo usa con `offline` y con el escenario por defecto. Para levantarlo a mano después de `./dev up`: `docker compose --profile official-qa up -d --wait beds-official`.
 
 ## Límites de Camas
 
 - Camas no es accesible desde el host ni a través de la web. Solo Asignaciones la consume, por la red interna de simulación.
-- En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. Solo se aceptan los turnos que lista `BEDS_TEST_RUN_ID` (nombres separados por comas; la suite de arranque define `ops-startup`). Sin esa variable, Camas rechaza todas las peticiones con 403.
-- Cada turno es un simulador independiente: sus reservas, su modo y su secuencia de fallos no se comparten con otro turno, aunque repitan paciente o clave. El estado de cada turno se guarda en la base (esquema `beds`), así que un reinicio conserva las reservas.
+- En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. Solo se aceptan los turnos que lista `BEDS_TEST_RUN_ID` (nombres separados por comas; la suite de arranque define `ops-startup` y `ops-startup-b`). Sin esa variable, Camas rechaza todas las peticiones con 403.
+- Cada turno es un simulador independiente: sus reservas, su modo y su secuencia de fallos no se comparten con otro turno, aunque repitan paciente o clave. El estado de cada turno se guarda en la base (esquema `beds`), así que un reinicio conserva las reservas: la suite de arranque lo comprueba reiniciando la pila y leyendo `GET /estado` de dos turnos.
 - Con el modo normal, `POST /asignar` espera de 0 a 6 segundos y una llamada de cada cinco responde 503. La misma clave devuelve siempre el mismo box. El detalle, los modos, la semilla y el modo rápido están en `docs/beds-simulator.md`.
-- En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`.
+- En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`, y las rutas `/internal/v1/**` no existen (404 con cualquier método y tipo de contenido).
 - Que la red permita llegar a la sonda de Camas no concede permiso de negocio: la autorización la decide el propio servicio.
 
 ## Comprobación

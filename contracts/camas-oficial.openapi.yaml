@@ -62,12 +62,16 @@ paths:
           description: Contexto privado denegado en el perfil compartido. Sin revelar existencia del turno ni consumir llamadas.
         '409':
           description: Misma clave con otra persona, persona que ya tiene un box, clave ya liberada o ausencia de capacidad.
-            El cuerpo lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear ni divulgar
-            una reserva.
+            La clave queda ligada a la persona de su primera llamada aunque esa llamada terminara en 503 o en ausencia de
+            capacidad. El cuerpo lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear
+            ni divulgar una reserva.
         '400':
           description: Cuerpo que no es un objeto JSON válido. Extensión del simulador, el paquete no la define. No reserva.
+        '415':
+          description: La petición no es application/json (otro tipo o sin tipo). Extensión del simulador, el paquete no la
+            define. Es un error del cliente sin cuerpo, no reserva y no consume ninguna llamada del turno.
         '422':
-          description: Campos distintos de paciente_id y clave, o identificadores fuera de [A-Za-z0-9_-]{1,128}. Extensión del
+          description: Campos distintos de paciente_id y clave, o valores que no son texto de 1 a 256 caracteres. Extensión del
             simulador, el paquete no la define. No reserva.
       security:
       - {}
@@ -132,10 +136,13 @@ components:
         paciente_id:
           type: string
           minLength: 1
+          maxLength: 256
         clave:
           type: string
           minLength: 1
-          description: Clave de idempotencia por persona, estable entre intentos.
+          maxLength: 256
+          description: Clave de idempotencia por persona, estable entre intentos. Cualquier texto, sin más restricción que su
+            longitud (el paquete oficial no define otro formato).
     Asignacion:
       type: object
       additionalProperties: false

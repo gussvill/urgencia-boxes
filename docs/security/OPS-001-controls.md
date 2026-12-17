@@ -89,7 +89,8 @@ Que una sonda de salud responda prueba alcance de red, nunca permiso de negocio.
 
 ## Fuera de alcance
 
-La asignación de box (URG-004, URG-005) y la reentrega (MSG-001) no se acreditan aquí: `POST /asignar`
-devuelve 503 hasta entonces y ningún arranque las da por probadas. La autenticación del broker (R5)
-tampoco se acredita. La autorización por credencial de servicio en las rutas internas se comprueba en
-[SEC-001](SEC-001-controls.md), no en esta suite.
+La reentrega (MSG-001) y la asignación de box de extremo a extremo (URG-005) no se acreditan aquí. La
+asignación de Camas (`POST /asignar`, URG-004) se ejercita en la suite de arranque con reservas reales en
+dos turnos, pero la conciliación y los reintentos de Asignaciones no se dan por probados. La autenticación
+del broker (R5) tampoco se acredita. La autorización por credencial de servicio en las rutas internas se
+comprueba en [SEC-001](SEC-001-controls.md), no en esta suite.
