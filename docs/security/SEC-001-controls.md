@@ -5,9 +5,9 @@ Alcance: la frontera pública de `app` (`/api/v1`), las rutas privadas (`/intern
 
 - **JVM**: `SessionBoundaryTest`, `PublicErrorContractTest`, `ServiceCredentialTest` y
   `ServiceCredentialFilterTest`, dentro de `./gradlew check`. `SessionBoundaryTest` usa un reloj
-  controlado y un almacén en memoria, y comprueba que `contracts/urgencia.openapi.yaml` declare el
-  estado de cada respuesta que recibe de una operación pública. `PublicErrorContractTest` revisa los
-  errores del propio contrato.
+  controlado y un almacén en memoria, y comprueba que `contracts/urgencia.openapi.yaml` declare los
+  estados que recibe de las operaciones públicas ya implementadas. `PublicErrorContractTest` revisa los
+  errores del propio contrato, también los de las operaciones pendientes.
 - **Compose**: `qa/tests/security.py`, tarea Gradle `securityTest`. Levanta un proyecto aleatorio con
   PostgreSQL y el proxy, y solo usa datos sintéticos.
 
