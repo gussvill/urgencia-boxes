@@ -1,7 +1,12 @@
 package dev.urgencia.app
 
+import java.sql.ResultSet
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import kotlin.jvm.optionals.getOrNull
 import org.springframework.context.annotation.Lazy
+import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionOperations
@@ -12,27 +17,100 @@ class JdbcEventStore(
     @Lazy private val jdbc: JdbcClient,
     @Lazy private val transactions: TransactionOperations,
 ) : EventStore {
-    override fun <T> transaction(work: () -> T): T = TODO("storage")
+    private val runRow = RowMapper { row, _ ->
+        RunState(
+            row.getString("run_id"), row.getInt("revision"), row.instant("clock"), row.instant("confirmed_at"),
+            row.getLong("receipts"), row.getLong("sequence"),
+        )
+    }
+    private val eventRow = RowMapper { row, _ ->
+        StoredEvent(
+            row.getLong("receipt"), row.getString("event_id"), row.getBoolean("original"), row.getString("patient_id"),
+            requireNotNull(EventKind.of(row.getString("kind"))), row.instant("occurred_at"),
+            row.optional { getInt("category") }, row.getString("box"),
+            Outcome.entries.first { it.wire == row.getString("outcome") }, row.getString("reason"),
+            row.getString("visit_id"), row.optional { getLong("sequence") }, row.getString("from_state"),
+            row.getString("to_state"), row.optional { getBoolean("holder") },
+        )
+    }
 
-    override fun run(runId: String, now: Instant): RunState = TODO("storage")
+    override fun <T> transaction(work: () -> T): T = transactions.execute { work() }
 
-    override fun lock(runId: String, now: Instant): RunState = TODO("storage")
+    override fun run(runId: String, now: Instant): RunState = load(runId, now, "")
 
-    override fun save(state: RunState): Unit = TODO("storage")
+    override fun lock(runId: String, now: Instant): RunState = load(runId, now, " FOR UPDATE")
 
-    override fun action(runId: String, key: String): RecordedAction? = TODO("storage")
+    private fun load(runId: String, now: Instant, lock: String): RunState {
+        change(
+            "INSERT INTO run_state (run_id, revision, clock, confirmed_at, receipts, sequence) VALUES (?, 0, ?, ?, 0, 0) " +
+                "ON CONFLICT DO NOTHING",
+            runId, RunClock.ORIGIN, now,
+        )
+        return sql(
+            "SELECT run_id, revision, clock, confirmed_at, receipts, sequence FROM run_state WHERE run_id = ?$lock",
+            runId,
+        ).query(runRow).single()
+    }
 
-    override fun record(runId: String, key: String, action: RecordedAction): Unit = TODO("storage")
+    override fun save(state: RunState) = change(
+        "UPDATE run_state SET revision = ?, clock = ?, confirmed_at = ?, receipts = ?, sequence = ? WHERE run_id = ?",
+        state.revision, state.clock, state.confirmedAt, state.receipts, state.sequence, state.runId,
+    )
 
-    override fun original(runId: String, eventId: String): StoredEvent? = TODO("storage")
+    override fun action(runId: String, key: String): RecordedAction? =
+        sql("SELECT request_digest, status, body FROM event_action WHERE run_id = ? AND action_key = ?", runId, key)
+            .query(RowMapper { row, _ -> RecordedAction(row.getString(1), row.getInt(2), row.getString(3)) })
+            .optional().getOrNull()
 
-    override fun lastAccepted(runId: String, patientId: String): StoredEvent? = TODO("storage")
+    override fun record(runId: String, key: String, action: RecordedAction) = change(
+        "INSERT INTO event_action (run_id, action_key, request_digest, status, body) VALUES (?, ?, ?, ?, ?)",
+        runId, key, action.digest, action.status, action.body,
+    )
 
-    override fun occupant(runId: String, box: String): String? = TODO("storage")
+    override fun original(runId: String, eventId: String): StoredEvent? =
+        sql("SELECT * FROM received_event WHERE run_id = ? AND event_id = ? AND original", runId, eventId)
+            .query(eventRow).optional().getOrNull()
 
-    override fun add(runId: String, event: StoredEvent): Unit = TODO("storage")
+    override fun lastAccepted(runId: String, patientId: String): StoredEvent? =
+        sql(
+            "SELECT * FROM received_event WHERE run_id = ? AND patient_id = ? AND outcome = 'accepted' " +
+                "ORDER BY receipt DESC LIMIT 1",
+            runId, patientId,
+        ).query(eventRow).optional().getOrNull()
 
-    override fun release(runId: String, visitId: String, receipt: Long): Unit = TODO("storage")
+    override fun occupant(runId: String, box: String): String? =
+        sql(
+            "SELECT visit_id FROM received_event WHERE run_id = ? AND box = ? AND holder IS NOT NULL AND released_by IS NULL " +
+                "ORDER BY receipt LIMIT 1",
+            runId, box,
+        ).query(String::class.java).optional().getOrNull()
 
-    override fun events(runId: String, upTo: Long): List<StoredEvent> = TODO("storage")
+    override fun add(runId: String, event: StoredEvent) = change(
+        """INSERT INTO received_event (run_id, receipt, event_id, original, patient_id, kind, occurred_at, category, box,
+               outcome, reason, visit_id, sequence, from_state, to_state, holder)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        runId, event.receipt, event.eventId, event.original, event.patientId, event.kind.wire, event.at, event.category,
+        event.box, event.outcome.wire, event.reason, event.visitId, event.sequence, event.fromState, event.toState,
+        event.holder,
+    )
+
+    override fun release(runId: String, visitId: String, receipt: Long) = change(
+        "UPDATE received_event SET released_by = ? WHERE run_id = ? AND visit_id = ? AND holder IS NOT NULL AND released_by IS NULL",
+        receipt, runId, visitId,
+    )
+
+    override fun events(runId: String, upTo: Long): List<StoredEvent> =
+        sql("SELECT * FROM received_event WHERE run_id = ? AND receipt <= ? ORDER BY receipt", runId, upTo)
+            .query(eventRow).list()
+
+    private fun change(statement: String, vararg values: Any?) {
+        sql(statement, *values).update()
+    }
+
+    private fun sql(statement: String, vararg values: Any?): JdbcClient.StatementSpec =
+        jdbc.sql(statement).params(values.map { if (it is Instant) it.atOffset(ZoneOffset.UTC) else it })
+
+    private fun ResultSet.instant(column: String): Instant = getObject(column, OffsetDateTime::class.java).toInstant()
+
+    private fun <T> ResultSet.optional(read: ResultSet.() -> T): T? = read().takeUnless { wasNull() }
 }
