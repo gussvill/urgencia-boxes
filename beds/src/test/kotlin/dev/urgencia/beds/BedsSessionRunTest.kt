@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcOperations
 import org.springframework.mock.web.MockHttpServletRequest
 
@@ -189,7 +190,8 @@ class BedsSessionRunTest {
                 contentType = "application/json"
                 setContent("{\"runId\":\"$run\",\"mode\":\"offline\"}".toByteArray())
             }
-            assertEquals(503, controls.simulate(headers(null, credential), change).statusCode.value(), run)
+            val json = headers(null, credential).apply { contentType = MediaType.APPLICATION_JSON }
+            assertEquals(503, controls.simulate(json, change).statusCode.value(), run)
         }
         assertEquals(403, beds.status(headers(known)).statusCode.value(), "without the credential nothing is listed")
         assertEquals(200, beds.assign(headers("run-a", credential), body).statusCode.value(), "a listed turn needs no list")

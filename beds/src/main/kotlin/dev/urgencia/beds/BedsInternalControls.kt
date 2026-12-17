@@ -77,9 +77,9 @@ class BedsInternalControls(
     ): ResponseEntity<Any> {
         if (!availability.hasCredential(headers)) return forbidden()
         if (runId == null || !IDENTIFIER.matches(runId)) return invalid()
-        if (!availability.authorizes(headers, runId)) return forbidden()
-        if (!IDENTIFIER.matches(operationId)) return invalid()
         return storeGuard {
+            if (!availability.authorizes(headers, runId)) return@storeGuard forbidden()
+            if (!IDENTIFIER.matches(operationId)) return@storeGuard invalid()
             if (simulator.mode(runId) == SimulationMode.OFFLINE) return@storeGuard temporaryFailure()
             val held = simulator.find(runId, operationId)
                 ?: return@storeGuard ResponseEntity.status(404).body(JsonBody.error("reservation_not_found"))
@@ -112,15 +112,16 @@ class BedsInternalControls(
      * learns nothing from the media type, and a content type that cannot even be read is a wrong media type like
      * any other; then the media type, before the body is read (the body is not read before the credential: it is
      * taken from the request here and not resolved by the framework ahead of the method); the turn comes before its
-     * fields. An outage of the store of the turn is a 503 like any other simulated outage.
+     * fields. An outage of the store of the turn, or of the list of its session turns, is a 503 like any other
+     * simulated outage.
      */
     private fun guarded(
         headers: HttpHeaders,
         request: HttpServletRequest,
         action: (String, Map<String, Any?>) -> ResponseEntity<Any>,
-    ): ResponseEntity<Any> {
+    ): ResponseEntity<Any> = storeGuard {
         val gate = gate(headers, request)
-        return gate.denied ?: storeGuard { action(gate.run!!, gate.fields!!) }
+        gate.denied ?: action(gate.run!!, gate.fields!!)
     }
 
     private fun gate(headers: HttpHeaders, request: HttpServletRequest): Gate {

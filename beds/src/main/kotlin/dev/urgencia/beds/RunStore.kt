@@ -11,7 +11,7 @@ interface RunStore {
 
     fun save(run: String, state: String)
 
-    /** The turns with a stored state. A store that cannot tell them makes the shared profile serve no new session turn. */
+    /** The turns with a stored state. While a store cannot tell them, the session turns of the shared profile get a 503. */
     fun runs(): List<String> = throw UnsupportedOperationException("This store cannot list its turns")
 }
 
