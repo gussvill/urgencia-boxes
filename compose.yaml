@@ -1,0 +1,199 @@
+# Run ./dev up to provision isolated schemas before starting the applications.
+name: urgency-demo
+
+x-runtime: &runtime
+  pull_policy: never
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:size=128m,mode=1777
+  mem_limit: 768m
+  cpus: 1.0
+  pids_limit: 256
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-backend: &backend
+  <<: *runtime
+  depends_on:
+    db:
+      condition: service_healthy
+
+x-spring: &spring
+  SPRING_CONFIG_IMPORT: "configtree:/run/secrets/"
+  SPRING_FLYWAY_CREATE_SCHEMAS: "false"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState,db"
+
+x-health: &health
+  interval: 10s
+  timeout: 3s
+  retries: 9
+  start_period: 30s
+
+services:
+  db:
+    image: postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+    environment:
+      POSTGRES_DB: urgency
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+    secrets: [db_admin]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [app_data, assignments_data, beds_data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "urgency"]
+
+  web:
+    <<: *runtime
+    image: urgency-web:local
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [edge, api]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+
+  app:
+    <<: *backend
+    image: urgency-app:local
+    environment:
+      <<: *spring
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/urgency?currentSchema=urgency
+      SPRING_DATASOURCE_USERNAME: urgency_app
+      SPRING_FLYWAY_DEFAULT_SCHEMA: urgency
+      SPRING_FLYWAY_SCHEMAS: urgency
+      ASSIGNMENTS_BASE_URL: http://assignments:8082
+      URGENCY_KAFKA_ENABLED: "${URGENCY_KAFKA_ENABLED:-false}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    secrets:
+      - source: db_app
+        target: spring.datasource.password
+      - source: app_token
+        target: service.app-token
+      - source: assignments_token
+        target: service.assignments-token
+    networks: [api, app_data, dispatch, events]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+
+  assignments:
+    <<: *backend
+    image: urgency-assignments:local
+    environment:
+      <<: *spring
+      SERVER_PORT: "8082"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/urgency?currentSchema=assignments
+      SPRING_DATASOURCE_USERNAME: assignments_app
+      SPRING_FLYWAY_DEFAULT_SCHEMA: assignments
+      SPRING_FLYWAY_SCHEMAS: assignments
+      URGENCY_BASE_URL: http://app:8080
+      BEDS_BASE_URL: http://beds:8081
+      BEDS_SCOPE: shared
+    secrets:
+      - source: db_assignments
+        target: spring.datasource.password
+      - source: app_token
+        target: service.app-token
+      - source: assignments_token
+        target: service.assignments-token
+      - source: beds_token
+        target: service.beds-token
+    networks: [dispatch, assignments_data, simulation]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/actuator/health/readiness"]
+
+  beds:
+    <<: *backend
+    image: urgency-beds:local
+    environment:
+      <<: *spring
+      SERVER_PORT: "8081"
+      BEDS_SCOPE: shared
+      BEDS_TEST_RUN_ID: "${BEDS_TEST_RUN_ID:-}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/urgency?currentSchema=beds
+      SPRING_DATASOURCE_USERNAME: beds_app
+      SPRING_FLYWAY_DEFAULT_SCHEMA: beds
+      SPRING_FLYWAY_SCHEMAS: beds
+    secrets:
+      - source: db_beds
+        target: spring.datasource.password
+      - source: beds_token
+        target: service.beds-token
+    networks: [simulation, beds_data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/actuator/health/readiness"]
+
+  beds-official:
+    <<: *runtime
+    image: urgency-beds:local
+    profiles: [official-qa]
+    environment:
+      SERVER_PORT: "8081"
+      BEDS_SCOPE: isolated
+      SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration
+      BEDS_STORE: ephemeral
+      BEDS_SCENARIO: success
+    networks: [official_qa]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/estado"]
+
+  kafka:
+    image: apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69
+    profiles: [kafka]
+    networks: [events]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      timeout: 10s
+
+networks:
+  edge: {}
+  official_qa: {internal: true}
+  app_data: {internal: true}
+  beds_data: {internal: true}
+  api: {internal: true}
+  dispatch: {internal: true}
+  simulation: {internal: true}
+  assignments_data: {internal: true}
+  events: {internal: true}
+
+volumes:
+  pgdata: {}
+
+secrets:
+  db_admin:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/db-admin
+  db_app:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/db-app
+  db_assignments:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/db-assignments
+  db_beds:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/db-beds
+  app_token:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/app-token
+  assignments_token:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/assignments-token
+  beds_token:
+    file: ${URGENCY_SECRETS_DIR:-${HOME}/.config/urgency-demo}/beds-token

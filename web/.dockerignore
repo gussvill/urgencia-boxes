@@ -1,0 +1,9 @@
+**
+!nginx.conf
+!dist/index.html
+!dist/assets/*.js
+!dist/assets/*.css
+!dist/assets/*.woff2
+!dist/assets/*.svg
+!dist/assets/*.png
+!dist/assets/*.webp

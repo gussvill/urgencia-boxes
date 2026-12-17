@@ -1,0 +1,87 @@
+# Arranque local con Docker Compose
+
+Esta guía describe cómo levantar el entorno local de forma reproducible, cómo comprobar que quedó sano y cómo detenerlo sin perder datos.
+
+## Requisitos
+
+- JDK 21. Gradle compila los tres servicios Kotlin con esa versión.
+- Node.js con npm, para compilar la interfaz web con Vite.
+- Python 3.11 o posterior. Lo usan `./dev` y la suite de arranque.
+- Bash, que ejecuta `scripts/build-images.sh`.
+- Docker Engine con Docker Compose v2 y buildx.
+
+Las imágenes base (Temurin 21, nginx, PostgreSQL 18 y Kafka) se fijan por versión y digest. La construcción de las imágenes propias no usa red (`--pull=false` y `--network=none`), por lo que esas bases deben estar disponibles en la caché local de Docker antes del primer arranque. Compose nunca descarga las imágenes propias.
+
+## Alcance
+
+El arranque deja en marcha:
+
+- `urgency-web:local`: nginx con la interfaz compilada. Es el único servicio que publica un puerto, `127.0.0.1:8080`. Solo reenvía al servicio de Urgencia las rutas y métodos públicos bajo `/api/v1` y deniega Actuator, las rutas internas y Camas.
+- `urgency-app:local` (Urgencia, puerto interno 8080), `urgency-assignments:local` (Asignaciones, 8082) y `urgency-beds:local` (Camas, 8081). Cada servicio tiene su imagen, su sonda de salud y sus migraciones Flyway.
+- PostgreSQL 18 con la base `urgency` y el volumen `pgdata`. Cada servicio usa su propio par esquema y rol: `urgency` con `urgency_app`, `assignments` con `assignments_app` y `beds` con `beds_app`. El administrador de la base solo se usa para aprovisionar.
+- Redes internas separadas para la API, el despacho, la simulación, los eventos, cada esquema de datos y el perfil de QA oficial. La base y el broker no se exponen al host.
+
+Todos los contenedores propios se ejecutan con el usuario 10001, sistema de archivos raíz de solo lectura, temporales en memoria, sin capacidades añadidas y con límites de memoria, CPU y procesos.
+
+Esta etapa no incluye la asignación de box, las reservas de Camas ni la reentrega de mensajes. Que el arranque quede sano no demuestra esas funciones.
+
+## Primer arranque
+
+```sh
+./dev up
+```
+
+En un clon limpio, `./dev up`:
+
+1. Genera siete valores aleatorios distintos en un directorio privado fuera del checkout: el indicado por `URGENCY_SECRETS_DIR` o, si no se define, `$HOME/.config/urgency-demo`. Los archivos son `db-admin`, `db-app`, `db-assignments`, `db-beds`, `app-token`, `assignments-token` y `beds-token`.
+2. Construye las cuatro imágenes locales, salvo que `URGENCY_PREBUILT=true` indique que ya están construidas.
+3. Aprovisiona de forma idempotente los esquemas y los roles, y restringe los privilegios de `PUBLIC`.
+4. Levanta los servicios y espera sus sondas con un plazo acotado.
+
+Cada servicio recibe solo las claves que necesita, como archivos montados que Spring lee con `configtree`. Las claves nunca se pasan por argumentos ni por variables de entorno, no se registran y no se copian a las imágenes. No guarde ese directorio en el repositorio.
+
+## Segundo arranque
+
+Ejecute otra vez `./dev up` en el mismo equipo. El comando reutiliza las claves existentes y el mismo volumen `pgdata`. Flyway valida las migraciones ya aplicadas en lugar de repetirlas, y los datos escritos antes siguen disponibles. Si algo falla, el comando termina con error y conserva el volumen.
+
+## Recuperación de claves faltantes
+
+Si existe el volumen de la base pero faltan archivos de claves, `./dev up` se detiene antes de arrancar los servicios, no modifica el volumen e informa que hay credenciales pendientes de recuperar. Lo mismo ocurre si el conjunto de claves está incompleto.
+
+Para continuar, restaure los siete archivos originales en el mismo directorio, con permisos de lectura solo para su usuario, y vuelva a ejecutar `./dev up`. No genere claves nuevas para un volumen existente: la base conserva las credenciales originales.
+
+Si las claves originales se perdieron, la única salida es descartar los datos locales a propósito. Esa decisión borra todo lo guardado: detenga el entorno con `./dev down`, elimine el volumen `pgdata` del proyecto `urgency-demo` con `docker volume rm urgency-demo_pgdata` y arranque de nuevo.
+
+## Perfiles
+
+- Base, sin broker: es el arranque por defecto. Urgencia sigue disponible aunque falten Asignaciones, Camas o Kafka.
+- `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host.
+- `official-qa`: levanta `beds-official`, la misma imagen de Camas en modo aislado (`BEDS_SCOPE=isolated`), con almacén efímero y escenario de éxito. Solo se conecta a la red `official_qa`, sin puertos al host, sin credenciales, sin base de datos y sin Flyway. Su sonda es `GET /estado`. La suite de arranque lo usa. Para levantarlo a mano después de `./dev up`: `docker compose --profile official-qa up -d --wait beds-official`.
+
+## Límites de Camas
+
+- Camas no es accesible desde el host ni a través de la web. Solo Asignaciones la consume, por la red interna de simulación.
+- En modo compartido (`BEDS_SCOPE=shared`), `GET /estado` y `POST /asignar` exigen las cabeceras internas `X-Run-Id` y `X-Service-Token`, cada una una sola vez. La única ejecución aceptada es la de la suite de arranque, que define `BEDS_TEST_RUN_ID`. Sin esa variable, Camas rechaza todas las peticiones con 403.
+- Mientras no existan reservas, `POST /asignar` responde 503 aunque la petición esté autorizada. No hay asignación simulada como terminada.
+- En modo aislado, Camas rechaza cualquier petición que traiga `X-Run-Id` o `X-Service-Token`.
+- Que la red permita llegar a la sonda de Camas no concede permiso de negocio: la autorización la decide el propio servicio.
+
+## Comprobación
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/api/v1/health
+docker compose ps
+```
+
+`/healthz` mide la web. `/api/v1/health` responde `{"status":"ok"}` cuando Urgencia está lista y 503 sin cuerpo cuando no lo está; no informa detalles de otros servicios ni de la infraestructura. `docker compose ps` debe mostrar los servicios como `healthy` y un único puerto publicado en `127.0.0.1:8080`.
+
+La verificación completa usa Gradle: `./gradlew startupTest` ejecuta dos arranques en un proyecto Compose aislado, escribe y relee un dato centinela sintético, compara el volumen y el historial de migraciones, prueba que cada rol rechaza la lectura y la escritura en esquemas ajenos y comprueba los perfiles `kafka` y `official-qa`.
+
+## Parada sin pérdida de datos
+
+```sh
+./dev down
+```
+
+Detiene y elimina los contenedores de todos los perfiles y conserva el volumen `pgdata` y las claves. El siguiente `./dev up` recupera los mismos datos. No use `docker compose down -v` ni borre el directorio de claves si quiere conservar los datos.
