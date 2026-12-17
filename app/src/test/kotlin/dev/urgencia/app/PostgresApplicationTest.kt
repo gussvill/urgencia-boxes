@@ -173,6 +173,22 @@ class PostgresApplicationTest {
         assertEquals(1, json.readTree(get(port, session, "history")).get("revision").asInt())
     }
 
+    @Test
+    fun theRevisionOfTheRunIsTheSameInTheBootstrapTheEvidenceAndTheHistory() = running { port ->
+        val session = open(port)
+        val arrival = event("EV-1", "PAC-1", "llegada", "10:00")
+        assertEquals(200, post(port, session, "key-1", arrival).statusCode())
+        assertEquals(200, post(port, session, "key-2", arrival).statusCode())
+
+        val revisions = listOf(
+            get(port, session, "history"),
+            get(port, session, "bootstrap"),
+            get(port, session, "runs/${session.run}/evidence"),
+        ).map { json.readTree(it).get("revision").asInt() }
+
+        assertEquals(listOf(2, 2, 2), revisions)
+    }
+
     private companion object {
         const val ORIGIN = "http://127.0.0.1:8080"
     }
