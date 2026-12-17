@@ -113,13 +113,13 @@ class HttpBeds(
         val answer = http.post("/asignar", context(identity.runId), body) ?: return Expired
         return when (answer.status) {
             200 -> box(answer.field("box"))?.takeIf { answer.field("paciente_id") == identity.patientId }?.let(::Assigned) ?: Expired
-            503 -> Failed
+            // A refused credential, or a turn the bed system cannot serve now, reserved nothing and can be repaired.
+            403, 503 -> Failed
             409 -> when (val code = answer.field("code")) {
                 "no_capacity" -> NoCapacity
                 in REASONS -> Rejected(code as String)
                 else -> Rejected("conflict")
             }
-            403 -> Rejected("access_denied")
             400, 415, 422 -> Rejected("invalid_operation")
             else -> Expired
         }
