@@ -40,10 +40,13 @@ class QueueService(
      * answers the same and changes nothing. A request that is not a whole number of seconds leaves its key free.
      */
     fun advance(runId: String, key: String, seconds: Long?): Reply = store.transaction {
+        // A replay answers first, so asking to move it never depends on the number of seconds.
         if (queue.mode(runId) == RunMode.REPLAY) return@transaction failure(409, "replay_read_only")
         if (seconds == null || seconds < 1) return@transaction failure(422, "invalid_seconds")
         val now = now()
         val run = store.lock(runId, now)
+        // The mode is read again under the lock: a file that was being imported into the run has committed by now.
+        if (queue.mode(runId) == RunMode.REPLAY) return@transaction failure(409, "replay_read_only")
         val digest = digest(seconds)
         val earlier = store.action(runId, key)
         if (earlier != null) {

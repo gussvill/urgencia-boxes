@@ -49,8 +49,9 @@ class EventProcessor(
         when {
             earlier == null -> {
                 val active = store.activeRun(session) ?: return@transaction failure(401, "session_required")
-                if (queue.mode(active.runId) == RunMode.REPLAY) return@transaction failure(409, REPLAY_READ_ONLY)
                 val run = store.lock(active.runId, now)
+                // The mode is read under the lock: a file that was being imported into the run has committed by now.
+                if (queue.mode(active.runId) == RunMode.REPLAY) return@transaction failure(409, REPLAY_READ_ONLY)
                 receive(Request(session, key, active), run, digest, event, now, queue.session(run) { store.events(run.runId, run.receipts) })
             }
             earlier.digest == digest -> Reply(earlier.status, earlier.body)
