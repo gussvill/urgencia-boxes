@@ -1,0 +1,8 @@
+kind	contract	method	route	status	reason
+undocumented-body	camas-oficial.openapi.yaml	POST	/asignar	400	Defect of the document: the shared profile answers {"code":"malformed_request"} as application/json and the 400 response declares no content.
+undocumented-body	camas-oficial.openapi.yaml	POST	/asignar	409	Defect of the document: its own description says the body carries a stable code (key_conflict, patient_conflict) but the 409 response declares no content.
+undocumented-body	camas-oficial.openapi.yaml	POST	/asignar	422	Defect of the document: the shared profile answers {"code":"invalid_request"} as application/json and the 422 response declares no content.
+undocumented-route	urgencia.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
+undocumented-route	assignments.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
+undocumented-route	camas-oficial.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
+unobserved	assignments.openapi.yaml	*	*	*	The service in this build serves only its credential filter and readiness; the documented operations arrive with the assignments engine.
