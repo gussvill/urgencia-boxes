@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -27,9 +28,15 @@ class PostgresQueueTest : QueueScenariosTest() {
 
         override val events: EventStore = JdbcEventStore(jdbc, transactions)
         override val records: QueueStore = JdbcQueueStore(jdbc)
-        override val opening: RunOpening = SessionRunOpening(
-            Sessions(sessions, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2))),
-        )
+        override val opening: RunOpening = SessionRunOpening(sessionLayer(ScenarioLoader.NONE))
+
+        /** The session layer over these stores, which starts a scenario of [scenarios] as the application does. */
+        fun sessionLayer(scenarios: ScenarioLoader): Sessions =
+            Sessions(sessions, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2)), scenarios)
+
+        /** How many rows of [table] hold [value] in [column]. */
+        fun count(table: String, column: String, value: String): Long =
+            jdbc.sql("SELECT count(*) FROM $table WHERE $column = ?").param(value).query(Long::class.javaObjectType).single()
 
         override fun enroll(session: String, runId: String) = sessions.transaction {
             sessions.addSession(StoredSession(session, clock.now, clock.now, Budget(clock.now, 0)))
@@ -79,5 +86,48 @@ class PostgresQueueTest : QueueScenariosTest() {
         records.add(run, AlertRecord(AlertKind.SATURATION, at("10:55"), null, null, place))
         records.add(run, AlertRecord(AlertKind.SATURATION, at("11:55"), null, null, place))
         assertEquals(3, records.records(run).alerts.size)
+    }
+
+    @Test
+    fun aScenarioThatFailsHalfWayThroughItsLoadLeavesNoRunNoKeyAndNoEventAndSpendsNoQuota() {
+        val session = sessionOf(run)
+        val database = PostgresStorage(clock)
+        val seeding = EventProcessor(database.events, clock, QueueRecorder(database.records))
+        var failed: String? = null
+        val halfway = object : ScenarioLoader {
+            override fun offers(scenario: String) = scenario == "queue"
+
+            override fun load(runId: String, scenario: String) {
+                failed = runId
+                // The first person is in the run when the storage fails.
+                seeding.seed(
+                    runId,
+                    listOf(
+                        IncomingEvent("visit-1", "PAC-1", EventKind.ARRIVAL, at("10:00"), null, null),
+                        IncomingEvent("triage-1", "PAC-1", EventKind.TRIAGE, at("10:05"), 3, null),
+                    ),
+                    at("10:05"),
+                )
+                throw DataAccessResourceFailureException("the connection was lost after the first person")
+            }
+        }
+        val stored = StoredSession(session, clock.now, clock.now, Budget(clock.now, 0))
+
+        assertThrows<DataAccessResourceFailureException> {
+            database.sessionLayer(halfway).startScenario(stored, "key-halfway", "queue")
+        }
+
+        val abandoned = requireNotNull(failed) { "the load never started" }
+        assertEquals(listOf(run), database.runsOf(session))
+        assertEquals(1, database.events.activeRun(session)?.ordinal)
+        assertEquals(0L, database.count("run", "run_id", abandoned))
+        assertEquals(0L, database.count("received_event", "run_id", abandoned))
+        assertEquals(0L, database.count("session_action", "action_key", "key-halfway"))
+        // The key is free and the quota was not spent: the same request, now loaded, opens the second run.
+        val started = database.sessionLayer(QueueScenarios(seeding)).startScenario(stored, "key-halfway", "queue")
+        assertEquals(2, started.ordinal)
+        assertEquals(9, started.revision)
+        assertEquals(listOf(run, started.runId), database.runsOf(session))
+        assertEquals(8L, database.count("received_event", "run_id", started.runId))
     }
 }
