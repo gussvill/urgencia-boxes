@@ -1,6 +1,7 @@
 package dev.urgencia.app
 
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -10,10 +11,14 @@ object HistoryView {
     private val santiago: ZoneId = ZoneId.of("America/Santiago")
 
     /** An instant as the API writes it: in Santiago time, or in UTC where that offset has seconds. */
-    fun wire(instant: Instant): String {
+    fun wire(instant: Instant): String = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(written(instant))
+
+    /** Whether [wire] writes [instant] with a year from 0001 to 9999, as the contract expects of a date. */
+    fun writable(instant: Instant): Boolean = written(instant).year in 1..9999
+
+    private fun written(instant: Instant): OffsetDateTime {
         val offset = santiago.rules.getOffset(instant)
-        val zone = if (offset.totalSeconds % 60 == 0) offset else ZoneOffset.UTC
-        return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(instant.atOffset(zone))
+        return instant.atOffset(if (offset.totalSeconds % 60 == 0) offset else ZoneOffset.UTC)
     }
 
     fun document(state: RunState, events: List<StoredEvent>): Map<String, Any?> = linkedMapOf(

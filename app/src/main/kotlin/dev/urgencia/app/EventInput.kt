@@ -36,10 +36,13 @@ object EventInput {
         if (fields.keys != common + own) return null
         val eventId = identified(fields["event_id"]) ?: return null
         val patientId = identified(fields["paciente_id"]) ?: return null
-        val at = EventTime.parse(fields["fecha_hora"] as? String ?: return null) ?: return null
+        val written = EventTime.parse(fields["fecha_hora"] as? String ?: return null) ?: return null
+        val at = written.toInstant().truncatedTo(ChronoUnit.MICROS)
+        // The history writes the date back, so one that it could not write with a four digit year is no event.
+        if (!HistoryView.writable(at)) return null
         val category = if (kind == EventKind.TRIAGE) (fields["categoria"] as? Int)?.takeIf { it in 1..5 } ?: return null else null
         val box = if (kind == EventKind.CARE_START) boxName(fields["box"]) ?: return null else null
-        return IncomingEvent(eventId, patientId, kind, at.toInstant().truncatedTo(ChronoUnit.MICROS), category, box)
+        return IncomingEvent(eventId, patientId, kind, at, category, box)
     }
 
     private fun identified(value: Any?): String? = (value as? String)?.takeIf { identifier.matches(it) }
