@@ -59,6 +59,7 @@ class PostgresQueueTest : QueueScenariosTest() {
 
     @Test
     fun theDatabaseRefusesASecondOverdueAlertAndASecondRiseAndASecondCorrectionOfAVisit() {
+        sessionOf(run)
         val (events, records) = storage().let { it.events to it.records }
         events.lock(run, Instant.now())
         val place = Place(1, Place.BEFORE)
