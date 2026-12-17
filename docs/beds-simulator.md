@@ -62,13 +62,13 @@ La secuencia depende de la semilla y del nombre del turno, nunca de las llamadas
 | `BEDS_SCOPE` | vacío | `shared` o `isolated`. Con cualquier otro valor Camas rechaza todo con 403 |
 | `BEDS_STORE` | vacío | `ephemeral` guarda el estado en memoria. Vacío usa la base si existe |
 | `BEDS_SCENARIO` | vacío (`success` en Compose) | Modo inicial del perfil aislado. Con un valor desconocido Camas rechaza todo con 403 |
-| `BEDS_TEST_RUN_ID` | vacío | Turnos aceptados en el perfil compartido, separados por comas |
+| `BEDS_TEST_RUN_ID` | vacío | Turnos aceptados en el perfil compartido, separados por comas, además de los turnos de sesión |
 
 `compose.yaml` pasa `BEDS_SEED`, `BEDS_FAST_MODE` y `BEDS_CAPACITY` a `beds` y a `beds-official` con los valores por defecto de la tabla, y `BEDS_SCENARIO` fija el escenario de `beds-official` (`success` si no se define). Por ejemplo, `BEDS_SCENARIO=offline docker compose --profile official-qa up -d beds-official` levanta una instancia caída. Su sonda de salud es `/actuator/health/readiness` y no `/estado`, para que una instancia `offline` siga viva aunque responda 503.
 
 ## Perfiles
 
-**Compartido** (`BEDS_SCOPE=shared`): `GET /estado` y `POST /asignar` exigen `X-Run-Id` y `X-Service-Token`, cada una una sola vez. El turno debe figurar en `BEDS_TEST_RUN_ID`. Cualquier otra combinación responde 403 sin cuerpo y sin revelar si el turno existe. Cada turno es un simulador independiente: PAC-103 en el turno A y en el turno B no comparte reserva, clave, secuencia ni caída. El estado de cada turno vive en la tabla `beds.run_state` (una fila por turno), por lo que un reinicio conserva reservas, modo y contadores.
+**Compartido** (`BEDS_SCOPE=shared`): `GET /estado` y `POST /asignar` exigen `X-Run-Id` y `X-Service-Token`, cada una una sola vez. El turno debe figurar en `BEDS_TEST_RUN_ID` o tener el nombre que da una sesión a su turno (`run-` seguido de un UUID en minúsculas, como `run-0f8fad5b-d9cb-469f-a165-70867728950e`), que ningún despliegue puede listar de antemano. Las extensiones internas aplican la misma regla a `runId`. Cualquier otra combinación responde 403 sin cuerpo y sin revelar si el turno existe. Cada turno es un simulador independiente: PAC-103 en el turno A y en el turno B no comparte reserva, clave, secuencia ni caída. El estado de cada turno vive en la tabla `beds.run_state` (una fila por turno), por lo que un reinicio conserva reservas, modo y contadores.
 
 **Aislado** (`BEDS_SCOPE=isolated`, `BEDS_STORE=ephemeral`): solo para la red privada del perfil `official-qa`. Una instancia es un escenario, el de `BEDS_SCENARIO`. Rechaza con 403 cualquier petición que traiga `X-Run-Id` o `X-Service-Token`. No tiene credencial de servicio, así que el filtro de credenciales cierra todo `/internal/**` antes de llegar a una ruta: cualquier método y cualquier tipo de contenido responde 403 `{"code":"forbidden"}`, y las rutas internas no llegan a ejecutarse.
 
@@ -114,5 +114,5 @@ La persistencia contra PostgreSQL solo la ejercita la suite de arranque con Dock
 - El bloqueo del simulador es único para todos los turnos y abarca el acceso al almacén. Con la base caída y un plazo de conexión de 2 s, varias llamadas simultáneas se atienden en serie, y la última puede tardar unos 2 s por cada llamada en recibir su 503.
 - `POST /asignar` lee el cuerpo completo antes de comprobar la credencial y Camas no fija un tamaño máximo. El servicio solo es alcanzable desde la red privada del despliegue.
 - Un `BEDS_SCENARIO` desconocido (por ejemplo `ofline`) no impide arrancar: la instancia aislada queda sana pero rechaza todo con 403. Hay que comprobar el valor al desplegar.
-- Los turnos que acepta el perfil compartido son la lista fija `BEDS_TEST_RUN_ID` del despliegue, vacía por defecto. Un turno creado por la aplicación en una sesión real recibe 403 hasta que figure en esa lista.
+- El perfil compartido acepta cualquier turno con nombre de sesión a quien presente la credencial de servicio: Camas no sabe qué sesiones existen y confía en que Asignaciones solo nombre turnos que Urgencia le comunicó. Un turno nuevo guarda su estado con su primera escritura, y no hay un máximo de turnos por instancia.
 - No existe el cierre definitivo por clave (`sealed_absent`): ninguna respuesta del simulador acredita que una clave no llegará a reservar, de modo que una operación incierta no puede resolverse por esa vía.

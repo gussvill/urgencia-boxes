@@ -34,6 +34,12 @@ class BedsAvailability @Autowired constructor(
     /** The turns this instance serves in the shared profile: a comma separated list of well-formed names. */
     private val turns: Set<String> = testRun.split(',').map { it.trim() }.filter { IDENTIFIER.matches(it) }.toSet()
 
+    /**
+     * Whether the shared profile serves [run]: a listed turn, or the turn of a session, which Urgencia names when the
+     * session opens it and no deployment can list. Callers check the service credential before.
+     */
+    private fun served(run: String): Boolean = run in turns || SESSION_RUN.matches(run)
+
     @GetMapping("/estado")
     fun status(@RequestHeader headers: HttpHeaders): ResponseEntity<List<Map<String, String>>> {
         val run = turn(headers) ?: return ResponseEntity.status(403).build()
@@ -97,14 +103,14 @@ class BedsAvailability @Autowired constructor(
 
     /** Whether the credential is valid and [run] is one of the turns served here, as the request headers claim. */
     internal fun authorizes(headers: HttpHeaders, run: String): Boolean {
-        if (!hasCredential(headers) || run !in turns) return false
+        if (!hasCredential(headers) || !served(run)) return false
         val claimed = headers["X-Run-Id"]
         return claimed == null || claimed.singleOrNull() == run
     }
 
     /** The turn a request belongs to, or null when it is not allowed to use the public routes. */
     private fun turn(headers: HttpHeaders): String? = when (scope) {
-        "shared" -> headers["X-Run-Id"]?.singleOrNull()?.takeIf { it in turns && hasCredential(headers) }
+        "shared" -> headers["X-Run-Id"]?.singleOrNull()?.takeIf { served(it) && hasCredential(headers) }
         // The package profile: one scenario per instance, on a private network, with no internal headers.
         "isolated" -> if (store == "ephemeral" && SimulationMode.parse(scenario) != null &&
             token.isEmpty() && testRun.isEmpty() &&
@@ -120,5 +126,8 @@ class BedsAvailability @Autowired constructor(
     private companion object {
         const val DEFAULT_CAPACITY = 10
         val log: Logger = LoggerFactory.getLogger(BedsAvailability::class.java)
+
+        /** The name a session gives to its turn: `run-` and a random UUID in its canonical lowercase form. */
+        val SESSION_RUN = Regex("^run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     }
 }
