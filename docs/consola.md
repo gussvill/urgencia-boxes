@@ -2,7 +2,7 @@
 
 La consola opera el turno activo de la sesión: cola, eventos, reloj, alertas, importación de archivos y actividad. Muestra lo que responde el servicio de Urgencia y no lo recalcula. El orden de la cola, la categoría efectiva, las esperas, los excesos, la siguiente visita elegible, las alertas y los rechazos llegan en las respuestas.
 
-Esta revisión trae la consola completa. El servicio de esta misma revisión todavía no responde a la cola, los eventos, la importación, el reloj, las alertas ni el historial, así que la consola solo puede abrir la sesión contra él. Las pruebas de componente simulan el servicio en la frontera HTTP.
+Las pruebas de componente simulan el servicio en la frontera HTTP. Las de extremo a extremo usan el producto completo.
 
 ## Contrato
 
@@ -68,14 +68,13 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 
 La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un proyecto Compose desechable, igual que `startupTest`, y opera la consola en un navegador real. No simula ninguna respuesta: solo retrasa o corta la red entre la página y Nginx en los casos que lo dicen. El informe JUnit queda en `build/suite-reports/e2eTest.xml`. El README explica qué necesita el equipo.
 
-**Estado en esta revisión.** La suite falla, porque el servicio de Urgencia todavía no responde a la cola, los eventos, el reloj, la importación, las alertas ni el historial, y la consola no puede mostrar un turno sin ellos. Ningún caso se omite ni se da por aprobado.
-
 | Caso | Qué comprueba |
 | --- | --- |
 | SCN-001 y SCN-002 | Los ocho eventos de las cuatro visitas y el reloj a las 11:00:00, 11:00:01 y 11:05:00. Pantalla, `GET /api/v1/queue` y `GET /api/v1/alerts` contra los mismos valores escritos en la prueba |
 | SCN-003 | Evento repetido, identificador reusado con otro contenido, respuesta perdida, reenvío con la misma clave e importación del archivo con un triage repetido |
 | SCN-004 | Alta antes del triage, rechazada sin otro efecto |
 | SCN-007 | Alerta de la quinta visita en C3, su repetición una hora después y la que completa un ascenso |
+| Ejemplos | Escenario `queue`: la cola y las alertas de las 11:05 tal como las carga el servicio, y una atención iniciada desde el detalle. Escenario `saturation`: su alerta de las 10:55 y la siguiente a las 11:55 |
 | SCN-032 | Lectura tardía del turno anterior, y ningún reenvío al turno que abrió otra página |
 | Visita completa | Alta y hospitalización desde las acciones preparadas en la cola |
 | Importación | Archivo inválido sin cambio de turno, corrección y envío, y archivo con exactamente 2 MiB y 5000 líneas |
@@ -85,7 +84,7 @@ La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un pr
 
 Cada caso comprueba además que la página no viole la política de contenido, no falle en un script y no pida nada a otro servidor.
 
-Quedan pendientes los recorridos del ejemplo aislado de las 11:05 y del ejemplo de saturación, porque el servicio responde 422 `scenario_unavailable` a los escenarios `queue` y `saturation`. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
+La consola no ofrece los escenarios `retry` ni `outage`, que dependen de la asignación de boxes. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
 
 ## Límites conocidos
 
