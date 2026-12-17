@@ -1,5 +1,6 @@
 package dev.urgencia.assignments
 
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.SlidingWindowType
 import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -40,6 +41,25 @@ abstract class CircuitBreakerContractTest {
         val opened = open(breaker)
         assertFalse(breaker.permits(breaker.answered(opened)))
         assertEquals(opened, breaker.exhausted(opened), "an order that was in flight does not open it again")
+    }
+
+    @Test
+    fun scn036_aRowCountedBeforeAnOutageOpensItOnce() {
+        val breaker = restored()
+        val once = breaker.exhausted(Circuit("run-1"))
+        assertEquals(listOf(false, 1), listOf(once.open, once.streak))
+        val opened = breaker.exhausted(once.copy(mode = Mode.OFFLINE))
+        assertEquals(listOf(true, 1, 0), listOf(opened.open, opened.revision, opened.streak))
+    }
+
+    @Test
+    fun scn036_theRowOfOneRunDoesNotCountForAnother() {
+        val breaker = restored()
+        val first = breaker.exhausted(Circuit("run-1"))
+        val second = breaker.exhausted(Circuit("run-2"))
+        assertEquals(listOf(1, 1), listOf(first.streak, second.streak))
+        assertTrue(breaker.permits(second))
+        assertFalse(breaker.permits(breaker.exhausted(first)))
     }
 
     @Test
@@ -123,5 +143,19 @@ abstract class CircuitBreakerContractTest {
 
 @Tag("assignment")
 class CircuitBreakerTest : CircuitBreakerContractTest() {
-    override fun restored(): CircuitBreaker = StoredCircuitBreaker(time, time)
+    override fun restored(): CircuitBreaker = Resilience4jCircuitBreaker(time, time)
+
+    @Test
+    fun scn036_theLibraryCountsTheRowOfEachModeAndOneProbe() {
+        for (mode in Mode.entries) {
+            val settings = Resilience4jCircuitBreaker.settings(mode)
+            val threshold = CircuitBreaker.threshold(mode)
+            assertEquals(SlidingWindowType.COUNT_BASED, settings.slidingWindowType, mode.wire)
+            assertEquals(listOf(threshold, threshold), listOf(settings.slidingWindowSize, settings.minimumNumberOfCalls), mode.wire)
+            assertEquals(100f, settings.failureRateThreshold, mode.wire)
+            assertEquals(1, settings.permittedNumberOfCallsInHalfOpenState, mode.wire)
+            // The wait belongs to this service: the library never moves on its own from open to probing.
+            assertFalse(settings.isAutomaticTransitionFromOpenToHalfOpenEnabled, mode.wire)
+        }
+    }
 }
