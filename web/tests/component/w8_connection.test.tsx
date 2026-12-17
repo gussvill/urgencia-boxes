@@ -2,11 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
-import { announced, column, fill, goTo, lastResult, openConsole } from '../support/console'
+import { announced, chooseFile, column, fill, goTo, importChosen, jsonl, lastResult, openConsole, startShift } from '../support/console'
 import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift } from '../support/shift'
 
 const renewed = 'La autorización de esta página venció. La acción no se aplicó: confírmala de nuevo y se enviará con una autorización nueva.'
+const noMoreShifts = 'Se alcanzó el límite de turnos de la sesión. La acción no se aplicó.'
 
 describe('W8 · slow answers and lost connection', () => {
   it('keeps the data, the draft and the focus while the service is away, and says since which revision', async () => {
@@ -145,7 +146,7 @@ describe('W8 · slow answers and lost connection', () => {
 
   it.each([
     ['write_quota', '12', 'Se alcanzó el límite de acciones de la sesión. Vuelve a intentarlo en 12 s.'],
-    ['run_quota', undefined, 'Se alcanzó el límite de turnos de la sesión. La acción no se aplicó.'],
+    ['run_quota', undefined, noMoreShifts],
   ])('explains the limit %s', async (code, seconds, expected) => {
     const { service, user } = await openConsole(shift(0))
     service.on('recordEvent', () => answer(429, { code }, seconds ? { 'Retry-After': seconds } : {}))
@@ -153,6 +154,29 @@ describe('W8 · slow answers and lost connection', () => {
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     expect(await screen.findByText(expected)).toBeTruthy()
+  })
+
+  it('explains the limit of shifts when another shift cannot start, and keeps the visible one', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('startScenario', () => answer(429, { code: 'run_quota' }))
+    await startShift(user, 'Ejemplo de saturación')
+    expect(await screen.findByText(noMoreShifts)).toBeTruthy()
+    expect(screen.getByText('Código run_quota')).toBeTruthy()
+    expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
+    expect(service.requests('startScenario')).toHaveLength(1)
+  })
+
+  it('explains the limit of shifts when a file cannot open one, and keeps the visible shift', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('importEvents', () => answer(429, { code: 'run_quota' }))
+    await goTo(user, 'Archivo')
+    await chooseFile(user, jsonl({ event_id: 'ev-1', paciente_id: 'PAC-901', tipo: 'llegada', fecha_hora: '2026-12-16T10:00' }))
+    await importChosen(user)
+    expect(await screen.findByText(noMoreShifts)).toBeTruthy()
+    expect(screen.getByText('No se aplicó ninguna línea. El turno visible sigue igual.')).toBeTruthy()
+    expect(service.requests('importEvents')).toHaveLength(1)
+    await goTo(user, 'Cola')
+    expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
   })
 
   it('opens the shift when the person confirms again after a refused token, with no need to reload', async () => {

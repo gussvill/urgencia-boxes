@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { limits } from '../../src/api/contract'
-import { announced, changeElsewhere, chooseFile, column, goTo, importButton, importChosen, jsonl, openConsole } from '../support/console'
+import { announced, changeElsewhere, chooseFile, column, goTo, importButton, importChosen, jsonl, openConsole, startShift } from '../support/console'
 import { answer, LostAnswer, refusal, type Service } from '../support/service'
 import { example, imported, shift } from '../support/shift'
 
@@ -115,6 +115,26 @@ describe('W3 · files that cannot be imported', () => {
     await user.click(screen.getByRole('button', { name: 'Ver el turno activo' }))
     await waitFor(() => expect(screen.queryByText(nothingApplied)).toBeNull())
     expect(screen.queryByRole('list', { name: 'Problemas del archivo' })).toBeNull()
+    expect(screen.queryByText('El servicio rechazó los datos. El turno no cambió.')).toBeNull()
+  })
+
+  it('forgets the refusal of a file when the person starts another shift', async () => {
+    const { service, user } = await openImport()
+    service.on('importEvents', () => refusal(422, 'invalid_event'))
+    await chooseFile(user, jsonl({ ...triage, categoria: 6 }))
+    await importChosen(user)
+    await screen.findByText(nothingApplied)
+    expect(findings()).toHaveLength(1)
+    expect(screen.getByText('El servicio rechazó los datos. El turno no cambió.')).toBeTruthy()
+
+    service.on('startScenario', () => {
+      service.shift = shift(0, { runId: 'run-2' })
+      return answer(201, { runId: 'run-2', revision: 0 })
+    })
+    await startShift(user, 'Turno vacío')
+    await screen.findByText('La cola está vacía.')
+    expect(screen.queryByText(nothingApplied)).toBeNull()
+    expect(screen.queryByLabelText('Problemas del archivo')).toBeNull()
     expect(screen.queryByText('El servicio rechazó los datos. El turno no cambió.')).toBeNull()
   })
 

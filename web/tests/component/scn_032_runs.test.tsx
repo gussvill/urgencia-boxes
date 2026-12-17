@@ -186,6 +186,28 @@ describe('SCN-032 · only the active run changes the view', () => {
     expect(kindOfShift()).toBe('No informado por el servicio')
   })
 
+  it('stops the clock and the import while another shift is being opened', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    openEmptyRun(service)
+    const release = service.hold('startScenario')
+    await startShift(user, 'Turno vacío')
+    await waitFor(() => expect(service.requests('startScenario')).toHaveLength(1))
+    await goTo(user, 'Reloj y alertas')
+    const advance = screen.getByRole('button', { name: 'Avanzar 1 segundo' })
+    expect(advance.getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(advance)).toBe('Se está abriendo otro turno.')
+    await user.click(advance)
+    await goTo(user, 'Archivo')
+    expect(importButton().getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(importButton())).toBe('Se está abriendo otro turno.')
+    expect(service.requests('advanceClock')).toHaveLength(0)
+
+    release()
+    await screen.findByText('La cola está vacía.')
+    await goTo(user, 'Reloj y alertas')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Avanzar 1 segundo' }).getAttribute('aria-disabled')).toBe('false'))
+  })
+
   it('tells the isolated example from the live shift, also after a reload', async () => {
     const { service, user } = await openConsole(shift(0, { runId: 'run-0' }))
     expect(kindOfShift()).toBe('No informado por el servicio')
@@ -248,6 +270,22 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
     release()
     await waitFor(() => expect(start.getAttribute('aria-disabled')).toBe('false'))
     expect(importButton().getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it.each(names)('stops another form while %s has no known result', async (name) => {
+    const opened = await openConsole(example.atTheLimit)
+    const { service, user } = opened
+    const other = name === 'recordEvent' ? 'advanceClock' : 'recordEvent'
+    service.on(name, () => { throw new LostAnswer() })
+    await actions[name].prepare(opened)
+    await user.click(screen.getByRole('button', { name: actions[name].button }))
+    await screen.findByText('No sabemos si el servicio aplicó esta acción.')
+    await actions[other].prepare(opened)
+    const stopped = screen.getByRole('button', { name: actions[other].button })
+    expect(stopped.getAttribute('aria-disabled')).toBe('true')
+    expect(explanationOf(stopped)).toBe(unresolved)
+    await user.click(stopped)
+    expect(service.requests(other)).toHaveLength(0)
   })
 
   it.each([
