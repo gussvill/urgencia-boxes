@@ -32,8 +32,10 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
 
     /** Applies [event] to the active run of [session]. Without a session there is no run, so nothing is applied. */
     fun record(session: String, key: String, event: IncomingEvent): Reply = store.transaction {
-        val now = now()
         if (!store.lockSession(session)) return@transaction failure(401, "session_required")
+        // Read under the lock: the request may have waited for it, and the revision it writes must not be dated
+        // before the one of the request that held it.
+        val now = now()
         val digest = digest(event)
         // The key is looked up before the run is: a retry is answered from the record whichever run is active now.
         val earlier = store.action(session, key)
