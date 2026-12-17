@@ -79,6 +79,13 @@ tasks.register("inputContractTest") {
     dependsOn(":app:test")
 }
 
+// The simulator contract cases (SCN-020, SCN-021) run in the Camas unit suite, so that they count for coverage.
+tasks.register("bedsContractTest") {
+    group = "verification"
+    description = "Run the contract cases of the Camas simulator (SCN-020, SCN-021)"
+    dependsOn(":beds:test")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>

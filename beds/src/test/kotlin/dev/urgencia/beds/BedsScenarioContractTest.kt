@@ -1,0 +1,125 @@
+package dev.urgencia.beds
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.http.HttpHeaders
+import org.springframework.http.ResponseEntity
+
+/**
+ * URG-004 scenarios and restarts at the controller boundary, without a network: every isolated instance owns one
+ * scenario, and a restarted shared instance keeps the turns apart and keeps checking the internal headers.
+ */
+class BedsScenarioContractTest {
+    private val credential = "synthetic-credential"
+    private val waits = mutableListOf<Long>()
+    private val body = """{"paciente_id":"PAC-103","clave":"op-21"}"""
+
+    private fun isolated(scenario: String) = BedsAvailability(
+        "isolated", "ephemeral", scenario, "", "",
+        BedSimulator(MemoryRunStore(), Pause { waits.add(it) }, 7, true, 10, SimulationMode.parse(scenario)!!),
+    )
+
+    private fun shared(store: RunStore, runs: String = "run-a,run-b") = BedsAvailability(
+        "shared", "", "", runs, credential,
+        BedSimulator(store, Pause { waits.add(it) }, 7, true, 10, SimulationMode.SUCCESS),
+    )
+
+    private fun headers(run: String? = null, token: String? = null) = HttpHeaders().apply {
+        run?.let { add("X-Run-Id", it) }
+        token?.let { add("X-Service-Token", it) }
+    }
+
+    private fun answer(response: ResponseEntity<*>): Pair<Int, Any?> = response.statusCode.value() to response.body
+
+    private fun count(response: ResponseEntity<*>) = (response.body as Collection<*>).size
+
+    @Test
+    @Tag("SCN-021")
+    fun scn_021_each_isolated_scenario_fails_on_its_own_and_leaves_the_others_untouched() {
+        val success = isolated("success")
+        val lost = isolated("lost_reply")
+        val noCapacity = isolated("no_capacity")
+        val offline = isolated("offline")
+        val twice = isolated("fail_twice")
+        val none = HttpHeaders()
+
+        assertEquals(200, lost.assign(none, body).statusCode.value())
+        assertEquals(listOf(6000L / 10), waits) // the reply of the reservation is withheld, the effect stands
+        assertEquals(1, count(lost.status(none)))
+        assertEquals(200, lost.assign(none, body).statusCode.value())
+        assertEquals(1, count(lost.status(none)))
+
+        assertEquals(409 to mapOf("code" to "no_capacity"), answer(noCapacity.assign(none, body)))
+        assertEquals(0, count(noCapacity.status(none)))
+
+        assertEquals(503, offline.assign(none, body).statusCode.value())
+        assertEquals(503, offline.status(none).statusCode.value())
+
+        assertEquals(listOf(503, 503, 200), (1..3).map { twice.assign(none, body).statusCode.value() })
+
+        assertEquals(0, count(success.status(none)))
+        assertEquals(200, success.assign(none, body).statusCode.value())
+        assertEquals(1, count(success.status(none)))
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_an_unknown_scenario_is_not_served_by_the_isolated_profile() {
+        for (scenario in listOf("", "chaos", "SUCCESS", "sealed_absent")) {
+            val unknown = BedsAvailability("isolated", "ephemeral", scenario, "", "")
+            assertEquals(403, unknown.status(HttpHeaders()).statusCode.value(), scenario)
+            assertEquals(403, unknown.assign(HttpHeaders(), body).statusCode.value(), scenario)
+        }
+        for (scenario in listOf("success", "normal", "fail_twice", "offline", "lost_reply", "no_capacity")) {
+            val expected = if (scenario == "offline") 503 else 200
+            val service = BedsAvailability("isolated", "ephemeral", scenario, "", "")
+            assertEquals(expected, service.status(HttpHeaders()).statusCode.value(), scenario)
+        }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_a_restarted_shared_instance_keeps_the_turns_apart_and_keeps_verifying_the_headers() {
+        val store = MemoryRunStore()
+        val before = shared(store)
+        val valid = headers("run-a", credential)
+        val first = before.assign(valid, body)
+        assertEquals(200, first.statusCode.value())
+        assertEquals(200, before.assign(headers("run-b", credential), body).statusCode.value())
+
+        val after = shared(store) // a new process over the same durable store
+        assertEquals(first.body, after.assign(valid, body).body)
+        assertEquals(1, count(after.status(valid)))
+        assertEquals(1, count(after.status(headers("run-b", credential))))
+        assertEquals(0, count(shared(store, "run-a,run-b,run-c").status(headers("run-c", credential))))
+
+        for (denied in listOf(
+            HttpHeaders(),
+            headers("run-a"),
+            headers(token = credential),
+            headers("run-a", "other"),
+            headers("run-c", credential),
+            HttpHeaders().apply { addAll(valid); add("X-Run-Id", "run-a") },
+            HttpHeaders().apply { addAll(valid); add("X-Service-Token", credential) },
+        )) {
+            assertEquals(403, after.status(denied).statusCode.value())
+            assertEquals(403, after.assign(denied, body).statusCode.value())
+            assertEquals(null, after.status(denied).body)
+            assertEquals(null, after.assign(denied, body).body)
+        }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun scn_020_a_run_list_accepts_only_well_formed_turn_names() {
+        val service = shared(MemoryRunStore(), "run-a, run-b ,bad run,,x")
+        assertEquals(200, service.status(headers("run-a", credential)).statusCode.value())
+        assertEquals(200, service.status(headers("run-b", credential)).statusCode.value())
+        assertEquals(200, service.status(headers("x", credential)).statusCode.value())
+        assertEquals(403, service.status(headers("bad run", credential)).statusCode.value())
+        assertEquals(403, service.status(headers("", credential)).statusCode.value())
+        assertTrue(waits.isEmpty())
+    }
+}
