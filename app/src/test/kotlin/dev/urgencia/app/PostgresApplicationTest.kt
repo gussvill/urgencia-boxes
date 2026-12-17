@@ -75,11 +75,11 @@ class PostgresApplicationTest {
         HttpResponse.BodyHandlers.ofString(),
     ).also { assertEquals(200, it.statusCode()) }.body()
 
-    private fun scenario(port: Int, session: Session, key: String): HttpResponse<String> = http.send(
+    private fun scenario(port: Int, session: Session, key: String, name: String = "empty"): HttpResponse<String> = http.send(
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/scenarios")).timeout(Duration.ofSeconds(20))
             .header("Cookie", session.cookie).header("X-CSRF-Token", session.csrf).header("Origin", ORIGIN)
             .header("Idempotency-Key", key).header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString("""{"scenario":"empty"}""")).build(),
+            .POST(HttpRequest.BodyPublishers.ofString("""{"scenario":"$name"}""")).build(),
         HttpResponse.BodyHandlers.ofString(),
     )
 
@@ -207,12 +207,88 @@ class PostgresApplicationTest {
 
         // The application migrated an empty schema when it started: the sessions come first and the events hang from them.
         assertEquals(
-            listOf("1:protect urgency schema", "2:sessions and runs", "3:process events"),
+            listOf("1:protect urgency schema", "2:sessions and runs", "3:process events", "4:queue and alerts"),
             column("SELECT version || ':' || description FROM flyway_schema_history WHERE success ORDER BY installed_rank"),
         )
         assertEquals(listOf("run"), parents("run_state"))
         assertEquals(listOf("session_action"), parents("event_reply"))
         assertEquals(listOf("run_state"), parents("received_event"))
+        // What the queue and the replay keep hangs from the state of the run too, so it goes with the run.
+        for (table in listOf("run_profile", "queue_alert", "queue_escalation", "queue_correction", "replay_snapshot")) {
+            assertEquals(listOf("run_state"), parents(table), table)
+        }
+    }
+
+    private fun import(port: Int, session: Session, key: String, body: ByteArray): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/imports")).timeout(Duration.ofSeconds(20))
+            .header("Cookie", session.cookie).header("X-CSRF-Token", session.csrf).header("Origin", ORIGIN)
+            .header("Idempotency-Key", key).header("Content-Type", "application/x-ndjson")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
+    private fun fetch(port: Int, session: Session, path: String): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/$path")).timeout(Duration.ofSeconds(20))
+            .header("Cookie", session.cookie).GET().build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
+    private fun count(query: String): Int = DriverManager.getConnection(
+        PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
+    ).use { connection ->
+        connection.createStatement().use { statement -> statement.executeQuery(query).use { it.next(); it.getInt(1) } }
+    }
+
+    @Test
+    fun anImportOfASessionIsIdempotentAndEveryRunOfTheSessionKeepsItsEvidenceAcrossARestart() {
+        PostgresEventProcessorTest.Database.reset()
+        val file = ReplayScenariosTest.syntheticDay()
+        val first = launch()
+        val session: Session
+        val other: Session
+        val imported: String
+        val evidence: String
+        try {
+            val port = port(first)
+            session = open(port)
+            other = open(port)
+            assertEquals(200, post(port, session, "key-event", event("EV-1", "PAC-1", "llegada", "10:00")).statusCode())
+
+            val answer = import(port, session, "import-key", file)
+            assertEquals(202, answer.statusCode())
+            imported = json.readTree(answer.body()).get("runId").asString()
+            // The same file under the same key is the same answer and opens no other run.
+            assertEquals(answer.body(), import(port, session, "import-key", file).body())
+            // Another file, or a key that an event used, is a conflict that opens nothing.
+            assertEquals("""{"code":"idempotency_conflict"}""", import(port, session, "import-key", ReplayScenariosTest.busyDay()).body())
+            assertEquals(409, import(port, session, "key-event", file).statusCode())
+            // The same key in another session is another action.
+            assertEquals(202, import(port, other, "import-key", file).statusCode())
+            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest <> (SELECT session_digest FROM run WHERE run_id = '$imported')"))
+            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$imported')"))
+
+            evidence = get(port, session, "runs/$imported/evidence")
+            assertEquals("replay", json.readTree(evidence).get("mode").asString())
+            // A previous run of the session is readable, and the run of another session is not.
+            assertEquals("live", json.readTree(get(port, session, "runs/${session.run}/evidence")).get("mode").asString())
+            assertEquals(404, fetch(port, other, "runs/$imported/evidence").statusCode())
+            assertEquals(404, fetch(port, other, "runs/${session.run}/evidence").statusCode())
+        } finally {
+            first.close()
+        }
+
+        val second = launch()
+        try {
+            val port = port(second)
+            assertEquals(evidence, get(port, session, "runs/$imported/evidence"))
+            assertEquals(202, import(port, session, "import-key", file).statusCode())
+            assertEquals(imported, json.readTree(import(port, session, "import-key", file).body()).get("runId").asString())
+            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$imported')"))
+            assertEquals("replay", json.readTree(get(port, session, "queue")).get("mode").asString())
+            assertEquals(409, post(port, session, "key-after", event("EV-2", "PAC-2", "llegada", "10:01")).statusCode())
+        } finally {
+            second.close()
+        }
     }
 
     private companion object {
