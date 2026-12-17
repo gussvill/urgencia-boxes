@@ -72,8 +72,47 @@ TRUST = {"Version": "2012-10-17", "Statement": [{
 UNTAGGED = {"ApiGatewayV2::Integration", "ApiGatewayV2::Route", "EC2::SecurityGroupEgress", "EC2::SecurityGroupIngress",
             "EC2::SubnetRouteTableAssociation", "EC2::VPCEndpoint", "ElasticLoadBalancingV2::Listener"}
 NAMES = {"Name", "BudgetName", "ClusterName", "Family", "LogGroupName", "RepositoryName", "ServiceName"}
-ACTIONS = {"ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
-           "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"}
+SECTIONS = {"AWSTemplateFormatVersion", "Description", "Parameters", "Rules", "Conditions", "Resources", "Outputs"}
+FIELDS = {"Type", "Properties", "Condition", "DependsOn", "DeletionPolicy", "UpdateReplacePolicy"}
+FUNCTIONS = {"Fn::Equals", "Fn::GetAtt", "Fn::If", "Fn::ImportValue", "Fn::Join", "Fn::Not", "Fn::Sub"}
+# Only the databases leave something behind when their stack is deleted.
+KEPT = {("services", "Database"), ("restore", "RestoredDatabase")}
+ENDPOINTS = [("Gateway", "s3"), *(("Interface", service) for service in ("ecr.api", "ecr.dkr", "logs", "secretsmanager"))]
+PLATFORM = {"CpuArchitecture": "X86_64", "OperatingSystemFamily": "LINUX"}
+# Repository of each task.
+OWNERS = {"Web": "Web", "App": "App", "Assignments": "Assignments", "Beds": "Beds", "Provision": "Postgres", "Probe": "Web"}
+AUTHORITY = 'printf %s "$DATABASE_CA" | base64 -d > /tmp/database-ca.pem'
+DATABASE_HOST = {"Fn::If": ["RestoredDatabase", {"Ref": "RestoredDatabaseHost"}, {"Fn::GetAtt": ["Database", "Endpoint.Address"]}]}
+PUBLIC_NAME = {"Fn::ImportValue": "urgency-demo-PublicHost"}
+# Every variable that a task may receive in clear, with the values reviewed for it: a pattern or the exact expressions.
+CLEAR = {
+    "APP_HOST": "app[.]urgency[.]internal",
+    "ASSIGNMENTS_BASE_URL": "http://assignments[.]urgency[.]internal:8082",
+    "BEDS_BASE_URL": "http://beds[.]urgency[.]internal:8081",
+    "BEDS_SCOPE": "shared",
+    "DATABASE_CA": [{"Ref": "DatabaseCaCertificate"}],
+    "MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE": "readinessState,db",
+    "MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED": "true",
+    "PGDATABASE": "urgency",
+    "PGHOST": [DATABASE_HOST],
+    "PGSSLMODE": "verify-full",
+    "PGSSLROOTCERT": "/tmp/database-ca[.]pem",
+    "PGUSER": "urgency_admin",
+    "PUBLIC_HOST": [{"Fn::If": ["ObservedHost", {"Ref": "PublicHost"}, PUBLIC_NAME]}],
+    "SERVER_PORT": "808[0-2]",
+    "SPRING_DATASOURCE_URL": [{"Fn::Sub": [f"jdbc:postgresql://${{DatabaseHost}}:5432/urgency?currentSchema={schema}&sslmode=verify-full"
+                                           "&sslrootcert=/tmp/database-ca.pem", {"DatabaseHost": DATABASE_HOST}]}
+                              for schema in ("urgency", "assignments", "beds")],
+    "SPRING_DATASOURCE_USERNAME": "(urgency|assignments|beds)_app",
+    "SPRING_FLYWAY_CREATE_SCHEMAS": "false",
+    "SPRING_FLYWAY_DEFAULT_SCHEMA": "urgency|assignments|beds",
+    "SPRING_FLYWAY_SCHEMAS": "urgency|assignments|beds",
+    "URGENCY_ALLOWED_ORIGINS": [{"Fn::Sub": ["https://${PublicHost}", {"PublicHost": PUBLIC_NAME}]}],
+    "URGENCY_BASE_URL": "http://app[.]urgency[.]internal:8080",
+    "URGENCY_KAFKA_ENABLED": "false",
+}
+SPRING_TLS, CLIENT_TLS = {"DATABASE_CA", "SPRING_DATASOURCE_URL"}, {"DATABASE_CA", "PGSSLMODE", "PGSSLROOTCERT"}
+VERIFIED = {"App": SPRING_TLS, "Assignments": SPRING_TLS, "Beds": SPRING_TLS, "Provision": CLIENT_TLS}
 RATES = {"fargate-vcpu", "fargate-gb", "load-balancer", "load-balancer-capacity", "interface-endpoint", "interface-endpoint-gb",
          "database-instance", "database-storage-gb", "secret", "snapshot-gb-month", "restored-database-hour", "one-off-task-hour",
          "private-dns-zone", "certificate-dns-zone", "vpc-link", "api-million-requests", "log-gb", "image-gb", "outbound-gb"}
@@ -89,8 +128,13 @@ def strict(pairs):
     return document
 
 
-def load(folder=ROOT / "infra"):
-    return {name: json.loads((folder / f"{name}.json").read_text(), object_pairs_hook=strict) for name in (*TEMPLATES, "plan")}
+def load(root=ROOT):
+    folder = root / "infra"
+    bundle = {name: json.loads((folder / f"{name}.json").read_text(), object_pairs_hook=strict) for name in (*TEMPLATES, "plan")}
+    bundle["sizes"] = {name: (folder / f"{name}.json").stat().st_size for name in TEMPLATES}
+    bundle["recipes"] = {name: (root / item["context"] / "Dockerfile").read_text()
+                         for name, item in bundle["plan"]["images"].items() if item["context"]}
+    return bundle
 
 
 def walk(node):
@@ -188,6 +232,33 @@ def structure_problems(bundle):
                 yield f"plan: {phase} creates {name} before the stacks it needs"
 
 
+def closure_problems(bundle):
+    """Reject what could change or add resources out of sight of the other checks."""
+    for name in TEMPLATES:
+        template = bundle[name]
+        for section in sorted(template.keys() - SECTIONS):
+            yield f"{name}: the section {section} is not allowed"
+        for node in walk(template):
+            for function in sorted(key for key in node if key.startswith("Fn::") and key not in FUNCTIONS) if isinstance(node, dict) else ():
+                yield f"{name}: the function {function} is not allowed"
+            if isinstance(node, str) and "{{resolve:" in node:
+                yield f"{name}: a dynamic reference hides its value from this review"
+        for key, item in template["Resources"].items():
+            for field in sorted(item.keys() - FIELDS):
+                yield f"{name}: the section {field} of {key} is not allowed"
+            if item.keys() & {"DeletionPolicy", "UpdateReplacePolicy"} and (name, key) not in KEPT:
+                yield f"{name}: {key} would be left behind when the stack is deleted"
+            for other in items(item.get("DependsOn")):
+                if other not in template["Resources"]:
+                    yield f"{name}: unknown reference {other}"
+        if bundle["sizes"][name] > 51200:
+            yield f"{name}: the template is too large to be sent without an intermediate bucket"
+    services = sorted((item.get("VpcEndpointType"), json.dumps(item.get("ServiceName"))) for name in TEMPLATES
+                      for item in typed(bundle[name], "EC2::VPCEndpoint").values())
+    if services != sorted((kind, json.dumps({"Fn::Sub": "com.amazonaws.${AWS::Region}." + service})) for kind, service in ENDPOINTS):
+        yield "network: the private endpoints differ from the reviewed list"
+
+
 def exposure_problems(bundle):
     network = bundle["network"]
     apis = [(name, key, item) for name in TEMPLATES for key, item in typed(bundle[name], "ApiGatewayV2::Api").items()]
@@ -241,9 +312,10 @@ def exposure_problems(bundle):
                 or item.get("Certificates") != certificates
                 or not str(get(item, "SslPolicy", "Fn::If", 1)).startswith("ELBSecurityPolicy-TLS13-1-2-")):
             yield "network: the private listener must present its certificate with a current policy"
-    layers = {"Fn::Sub": "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*"}
-    if [(entry.get("Action"), entry.get("Resource")) for item in typed(network, "EC2::VPCEndpoint").values()
-            for entry in items(get(item, "PolicyDocument", "Statement"))] != [("s3:GetObject", layers)]:
+    layers = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
+        "Resource": {"Fn::Sub": "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*"}}]}
+    if [item["PolicyDocument"] for item in typed(network, "EC2::VPCEndpoint").values() if "PolicyDocument" in item] != [layers]:
         yield "network: the storage endpoint must only read image layers"
     yield from flow_problems(bundle)
     yield from attachment_problems(bundle)
@@ -353,17 +425,15 @@ def workload_problems(bundle):
                 item.get("DesiredCount") != {"Ref": "DesiredCount"} for item in typed(template, "ECS::Service").values())):
             yield "services: the services must be stopped by default"
         for key, item in typed(template, "ECS::TaskDefinition").items():
-            yield from (f"{name}: {key} {text}" for text in task_problems(template, item))
+            yield from (f"{name}: {key} {text}" for text in task_problems(template, key.removesuffix("TaskDefinition"), item))
         for key, item in typed(template, "Logs::LogGroup").items():
             if not 0 < (item.get("RetentionInDays") or 0) <= 14:
                 yield f"{name}: {key} has no short log retention"
         for key, item in typed(template, "IAM::Role").items():
             if item.get("AssumeRolePolicyDocument") != TRUST:
                 yield f"{name}: {key} can be assumed by something other than the tasks"
-            for statement in (entry for policy in items(item.get("Policies")) for entry in policy["PolicyDocument"]["Statement"]):
-                actions = set(items(statement.get("Action")))
-                if actions - ACTIONS or statement.get("Resource") == "*" and actions != {"ecr:GetAuthorizationToken"}:
-                    yield f"{name}: {key} breaks least privilege"
+            if not least_privilege(template, key.removesuffix("ExecutionRole"), item.get("Policies")):
+                yield f"{name}: {key} breaks least privilege"
         for key, item in typed(template, "SecretsManager::Secret").items():
             if "SecretString" in item or get(item, "GenerateSecretString", "PasswordLength") is None:
                 yield f"{name}: {key} must be generated by the provider"
@@ -375,16 +445,46 @@ def workload_problems(bundle):
                 yield f"{name}: {key} must have immutable tags"
 
 
-def task_problems(template, task):
+def least_privilege(template, own, policies):
+    """Compare the whole policy, so that no other way of writing a permission can pass."""
+    statements = [
+        {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+        {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+         "Resource": {"Fn::ImportValue": f"urgency-demo-{OWNERS.get(own)}RepositoryArn"}},
+        {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Resource": {"Fn::GetAtt": [own + "Logs", "Arn"]}}]
+    secrets = get(policies, 0, "PolicyDocument", "Statement", 3, "Resource")
+    if secrets is not None:
+        allowed = [{"Ref": name} for name in typed(template, "SecretsManager::Secret")]
+        if own == "Provision":
+            allowed.append({"Fn::Sub": "${Database.MasterUserSecret.SecretArn}"})
+        if not isinstance(secrets, list) or not secrets or any(secret not in allowed for secret in secrets):
+            return False
+        statements.append({"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secrets})
+    return policies == [{"PolicyName": "start-task", "PolicyDocument": {"Version": "2012-10-17", "Statement": statements}}]
+
+
+def reviewed(name, value):
+    known = CLEAR[name]
+    return value in known if isinstance(known, list) else isinstance(value, str) and re.fullmatch(known, value) is not None
+
+
+def task_problems(template, own, task):
     if "TaskRoleArn" in task:
         yield "grants cloud permissions to the process"
+    if task.get("RuntimePlatform") != PLATFORM:
+        yield "needs the platform of the published images"
     containers = items(task.get("ContainerDefinitions"))
+    digest = get(template, "Parameters", own + "ImageDigest") or {}
+    image = {"Fn::Sub": [f"${{Repository}}@${{{own}ImageDigest}}",
+                         {"Repository": {"Fn::ImportValue": f"urgency-demo-{OWNERS.get(own)}Repository"}}]}
+    main = containers[-1]
+    clear = {variable["Name"]: variable["Value"] for variable in items(main.get("Environment"))}
+    if not all(name in clear and reviewed(name, clear[name]) for name in VERIFIED.get(own, ())) or \
+            own in VERIFIED and get(main, "Command", 0, "Fn::Join", 1, 0) != AUTHORITY:
+        yield "does not verify the server in the database TLS"
     for item in containers:
-        image = get(item, "Image", "Fn::Sub", 0) or ""
-        parameter = re.fullmatch(r"\$\{Repository\}@\$\{([A-Za-z]+ImageDigest)\}", image)
-        if not parameter or get(template, "Parameters", parameter[1], "AllowedPattern") != f"^{DIGEST}$" or \
-                "Default" in template["Parameters"][parameter[1]]:
-            yield "does not select its image by digest"
+        if item.get("Image") != image or digest.get("AllowedPattern") != f"^{DIGEST}$" or "Default" in digest:
+            yield "does not select its image by digest from its own repository"
         prepare = item.get("Name") == "prepare" and item.get("Essential") is False and \
             (item.get("EntryPoint"), item.get("Command")) == (["chmod"], ["1777", "/tmp"])
         if item.get("User") != ("0:0" if prepare else "10001:10001") or item.get("Privileged"):
@@ -393,9 +493,14 @@ def task_problems(template, task):
             yield "must have a read-only root"
         if get(item, "LinuxParameters", "Capabilities") != {"Drop": ["ALL"]}:
             yield "must drop all capabilities"
+        names = [variable["Name"] for variable in items(item.get("Environment"))]
+        if len(names) != len(set(names)):
+            yield "repeats a variable"
         for variable in items(item.get("Environment")):
-            if re.search("PASSWORD|TOKEN|SECRET|CREDENTIAL", variable["Name"]):
-                yield f"passes the credential {variable['Name']} in clear"
+            if variable["Name"] not in CLEAR:
+                yield f"passes {variable['Name']} in clear and it may be a credential"
+            elif not reviewed(variable["Name"], variable["Value"]):
+                yield f"gives {variable['Name']} a value that was not reviewed"
     wanted = {json.dumps(item["ValueFrom"]).replace(":password::", "") for entry in containers for item in items(entry.get("Secrets"))}
     owner = get(task, "ExecutionRoleArn", "Fn::GetAtt", 0)
     granted = {json.dumps(resource) for policy in items(get(template, "Resources", owner, "Properties", "Policies"))
@@ -408,6 +513,8 @@ def task_problems(template, task):
 def database_problems(name, template):
     for key, database in typed(template, "RDS::DBInstance").items():
         restored = "DBSnapshotIdentifier" in database
+        if restored != (name == "restore"):
+            yield f"{name}: only the restore drill starts from a snapshot, not {key}"
         if database.get("PubliclyAccessible") is not False:
             yield f"{name}: {key} must be a private database"
         if (database.get("DBInstanceClass"), database.get("MultiAZ")) != ("db.t4g.micro", False):
@@ -476,7 +583,7 @@ def traffic_units(plan, phase):
         metered += number * max(1, *(math.ceil(route[field] / 512) for field in ("requestKb", "responseKb")))
         sent += number * route["responseKb"] / 1e6
         received += number * route["requestKb"] / 1e6
-    usual = next(rate["units"][phase] for rate in plan["rates"] if rate["item"] == "log-gb")
+    usual = {rate["item"]: rate["units"][phase] for rate in plan["rates"]}["log-gb"]
     return {"api-million-requests": metered / 1e6, "outbound-gb": sent, "log-gb": usual + calls * plan["traffic"]["logKb"] / 1e6,
             "load-balancer-capacity": max(1, (sent + received) / hours)}
 
@@ -536,26 +643,32 @@ def image_problems(bundle):
         if item["digest"] is not None:
             yield f"plan: {name} declares a published digest. Keep it in the release record"
         if item["context"]:
-            recipe = (ROOT / item["context"] / "Dockerfile").read_text()
+            recipe = bundle["recipes"][name]
             if re.findall(r"^FROM (\S+)", recipe, re.M) != item["base"]:
                 yield f"plan: the base image of {name} differs from its Dockerfile"
             if f"EXPOSE {item['port']}\n" not in recipe:
                 yield f"plan: the port of {name} differs from its Dockerfile"
-            start = re.search(r'^ENTRYPOINT (\["java".*\])$', recipe, re.M)
-            task = get(bundle["services"], "Resources", name.capitalize() + "TaskDefinition", "Properties")
-            command = json.dumps(get(task, "ContainerDefinitions", 1, "Command"))
-            if start and json.dumps("exec " + " ".join(json.loads(start[1])))[1:-1] not in command:
+            task = get(bundle["services"], "Resources", name.capitalize() + "TaskDefinition", "Properties", "ContainerDefinitions", 1) or {}
+            lines = items(get(task, "Command", 0, "Fn::Join", 1))
+            start = re.findall(r"^ENTRYPOINT (.*)$", recipe, re.M)
+            if name == "web":
+                same = start == ['["nginx", "-g", "daemon off;"]'] and lines[-1:] == ['exec nginx -c /tmp/nginx.conf -g "daemon off;"']
+            else:
+                words = json.loads(start[0]) if len(start) == 1 and re.fullmatch(r'\["java", .*\]', start[0]) else None
+                same = words is not None and lines == [AUTHORITY, "exec " + " ".join(words)]
+            if not same or task.get("EntryPoint") != ["sh", "-ec"]:
                 yield f"services: {name} does not start with the command of its image"
 
 
-def size_problems(folder=ROOT / "infra"):
-    """A larger document cannot be sent without an intermediate bucket."""
-    return [f"{name}: the template is too large" for name in TEMPLATES if (folder / f"{name}.json").stat().st_size > 51200]
-
-
 def problems(bundle):
-    checks = (structure_problems, exposure_problems, host_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
-    return [line for check in checks for line in check(bundle)]
+    checks = (structure_problems, closure_problems, exposure_problems, host_problems, zone_problems, workload_problems, label_problems, cost_problems, image_problems)
+    found = []
+    for check in checks:
+        try:
+            found += check(bundle)
+        except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as error:
+            found.append(f"{check.__name__.removesuffix('_problems')}: malformed definition, the check stopped with {type(error).__name__}")
+    return found
 
 
 def phase_problems(bundle, phase, approval):
@@ -652,7 +765,7 @@ def main():
     parser.add_argument("--terms", type=Path, help="private list, one term per line, kept outside the repository")
     options = parser.parse_args()
     bundle = load()
-    found = problems(bundle) + size_problems()
+    found = problems(bundle)
     if options.phase:
         found += phase_problems(bundle, options.phase, json.loads(options.approval.read_text()) if options.approval else None)
     if options.release:
