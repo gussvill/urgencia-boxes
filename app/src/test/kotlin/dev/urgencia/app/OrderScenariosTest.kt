@@ -114,7 +114,7 @@ abstract class OrderScenariosTest {
 
     private fun visit(patient: String) = "visit-$patient"
 
-    private fun waiting(patient: String, time: String, category: Int) {
+    protected fun waiting(patient: String, time: String, category: Int) {
         event(visit(patient), patient, EventKind.ARRIVAL, time)
         event("triage-$patient", patient, EventKind.TRIAGE, time, category)
     }
@@ -125,35 +125,40 @@ abstract class OrderScenariosTest {
 
     private fun advance(seconds: Long) = assertEquals(200, queue.advance(session, "advance-${++keys}", seconds).status)
 
-    private fun body(reply: Reply): Map<*, *> = json.readValue(reply.body, Map::class.java)
+    protected fun body(reply: Reply): Map<*, *> = json.readValue(reply.body, Map::class.java)
 
-    private fun dispatch(key: String = "dispatch-${++keys}", runId: String = run, revision: Number = revision()): Reply =
+    protected fun dispatch(key: String = "dispatch-${++keys}", runId: String = run, revision: Number = revision()): Reply =
         orders.dispatch(session, key, runId, revision.toLong())
 
     /** Dispatches the next visit and returns the operation, told to Asignaciones. */
-    private fun ordered(told: Boolean = true): String {
+    protected fun ordered(told: Boolean = true): String {
         val reply = dispatch()
         assertEquals(202, reply.status, reply.body)
         return (body(reply)["operationId"] as String).also { if (told) assertTrue(orders.tell(run, it)) }
     }
 
-    private fun result(operation: String, state: Map<String, Any?>, visit: String = order(operation).visitId): Reply =
+    protected fun result(operation: String, state: Map<String, Any?>, visit: String = order(operation).visitId): Reply =
         orders.result(operation, linkedMapOf<String, Any?>("runId" to run, "visitId" to visit) + state)
 
     private fun accepted(operation: String, state: Map<String, Any?>) = result(operation, state).let { assertEquals(204, it.status, it.body) }
 
     private fun assertCode(status: Int, code: String, reply: Reply) = assertEquals(status to mapOf("code" to code), reply.status to body(reply))
 
-    private fun control(action: String, operation: String? = null, closure: String? = null, key: String = "control-${++keys}"): Reply =
+    protected fun control(action: String, operation: String? = null, closure: String? = null, key: String = "control-${++keys}"): Reply =
         orders.control(session, key, action, operation, closure)
 
     // What the tests read. Every document is checked against the public contract on the way.
 
-    private fun order(operation: String): Order = stores.events.transaction { requireNotNull(stores.orders.order(run, operation)) }
+    protected fun order(operation: String): Order = stores.events.transaction { requireNotNull(stores.orders.order(run, operation)) }
+
+    protected fun stored(): List<Order> = stores.events.transaction { stores.orders.orders(run) }
+
+    /** What Asignaciones still has to hear about this run. The storage answers for all of them. */
+    private fun untold() = stores.events.transaction { stores.orders.untold(1_000) }.filter { it.first == run }
 
     private fun queue(): Map<String, Any?> = requireNotNull(queue.queue(session)).also { assertNull(ContractSchema.fault("Queue", it)) }
 
-    private fun revision(): Int = queue()["revision"] as Int
+    protected fun revision(): Int = queue()["revision"] as Int
 
     @Suppress("UNCHECKED_CAST")
     private fun rows(document: Map<String, Any?>, name: String) = document[name] as List<Map<String, Any?>>
@@ -168,13 +173,13 @@ abstract class OrderScenariosTest {
         return rows(document, "items").filter { it["type"] == type }
     }
 
-    private fun steps(operation: String): List<String> = rows(history(), "transitions")
+    protected fun steps(operation: String): List<String> = rows(history(), "transitions")
         .filter { it["operationId"] == operation }.map { "${it["fromState"]}>${it["toState"]}" }
 
     private fun activity(operation: String): List<String> = rows(history(), "items").filter { it["operationId"] == operation }
         .map { listOfNotNull(it["kind"], it["attempt"], it["reason"]).joinToString(" ") }
 
-    private fun metrics(): List<Any?> = (history()["metrics"] as Map<*, *>).let { listOf(it["attempts"], it["retries"]) }
+    protected fun metrics(): List<Any?> = (history()["metrics"] as Map<*, *>).let { listOf(it["attempts"], it["retries"]) }
 
     private fun shown(operation: String): Map<*, *> {
         val reply = orders.order(session, operation)
@@ -188,13 +193,13 @@ abstract class OrderScenariosTest {
         return body(reply)
     }
 
-    private fun assertPermission(operation: String, eligible: Boolean, blocked: String? = null) {
+    protected fun assertPermission(operation: String, eligible: Boolean, blocked: String? = null) {
         val answer = permission(operation)
         assertEquals(listOf(eligible, blocked), listOf(answer["eligible"], answer["blockedReason"]))
         assertEquals(blocked != null, "blockedReason" in answer)
     }
 
-    private fun uncertain(operation: String, version: Int = 5) = accepted(operation, state("pending", "uncertain", 3, version))
+    protected fun uncertain(operation: String, version: Int = 5) = accepted(operation, state("pending", "uncertain", 3, version))
 
     // The order of a box
 
@@ -274,7 +279,7 @@ abstract class OrderScenariosTest {
             }
             uncertain(operation, ++version)
             assertEquals(row[4].toInt(), shown(operation)["attempts"], row[0])
-            assertEquals(row[5].toBoolean(), stores.events.transaction { stores.orders.orders(run) }.count { it.patientId == patient } == 1, row[0])
+            assertEquals(row[5].toBoolean(), stored().count { it.patientId == patient } == 1, row[0])
             assertEquals(row[6].toInt(), rows(queue(), "pendingOperations").count { it["patientId"] == patient && it["status"] == "pending" }, row[0])
             assertEquals(row[7].toInt(), alerts("pending_box").count { it["patientId"] == patient }, row[0])
         }
@@ -294,7 +299,7 @@ abstract class OrderScenariosTest {
         assertCode(409, "stale_dispatch", dispatch("tab-2", revision = seen))
         assertCode(409, "stale_dispatch", dispatch("tab-3", runId = "run-other"))
         assertCode(409, "stale_dispatch", dispatch("tab-4", revision = revision() + 1))
-        assertEquals(1, stores.events.transaction { stores.orders.orders(run) }.size)
+        assertEquals(1, stored().size)
 
         val again = dispatch("tab-1", revision = seen)
         assertEquals(first.status to first.body, again.status to again.body, "the same request gets its answer back")
@@ -343,13 +348,13 @@ abstract class OrderScenariosTest {
         assertFalse(orders.tell(run, operation))
         assertFalse(orders.tell(run, operation))
         start()
-        assertEquals(listOf(run to operation), stores.events.transaction { stores.orders.untold(10) })
+        assertEquals(listOf(run to operation), untold())
         assertEquals("transport_pending", shown(operation)["status"])
         assignments.reachable = true
         assertTrue(orders.tell(run, operation))
         assertTrue(orders.tell(run, operation), "there is nothing left to say")
         assertEquals(listOf(operation, operation, operation), assignments.requests.map { it.operationId })
-        assertEquals(emptyList<Any>(), stores.events.transaction { stores.orders.untold(10) })
+        assertEquals(emptyList<Any>(), untold())
         assertEquals(listOf("none>processing"), steps(operation))
     }
 
@@ -590,7 +595,7 @@ abstract class OrderScenariosTest {
         assertEquals(emptyList<Any>(), alerts("box_conflict"))
         assertEquals(listOf("reservation_attempt 1"), activity(operation))
         finish("PAC-103", "02:00")
-        assertEquals(listOf(run to operation), stores.events.transaction { stores.orders.untold(10) })
+        assertEquals(listOf(run to operation), untold())
     }
 
     // The outage
@@ -662,7 +667,7 @@ abstract class OrderScenariosTest {
         assertCode(409, "no_eligible_visit", dispatch())
         assertEquals(listOf("uncertain"), rows(queue(), "pendingOperations").map { it["resolution"] })
         assertEquals(1, alerts("pending_box").size)
-        assertEquals(1, stores.events.transaction { stores.orders.orders(run) }.size)
+        assertEquals(1, stored().size)
         assertEquals(listOf("none>processing", "processing>pending"), steps(operation))
     }
 
@@ -761,7 +766,7 @@ abstract class OrderScenariosTest {
         assertEquals(first.body, dispatch("tab-1", revision = seen).body, "a retry is answered from the record of the session")
         assertCode(409, "idempotency_conflict", orders.control(session, "tab-1", "pause", null, null))
         assertCode(409, "stale_dispatch", dispatch("tab-2", revision = seen))
-        assertEquals(1, stores.events.transaction { stores.orders.orders(run) }.size)
+        assertEquals(1, stored().size)
         assertEquals(emptyList<Order>(), stores.events.transaction { stores.orders.orders("$run-next") })
     }
 
@@ -770,7 +775,7 @@ abstract class OrderScenariosTest {
         waiting("PAC-103", "01:00", 2)
         assertCode(409, "idempotency_conflict", dispatch("event-visit-PAC-103"))
         assertCode(409, "idempotency_conflict", control("pause", key = "event-triage-PAC-103"))
-        assertEquals(emptyList<Order>(), stores.events.transaction { stores.orders.orders(run) })
+        assertEquals(emptyList<Order>(), stored())
         assertFalse(stores.events.transaction { stores.orders.control(run) }.paused)
     }
 
