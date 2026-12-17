@@ -82,7 +82,7 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 
 - El contrato no define la forma de la corrección de espera de T4. Se expone como elemento `wait_correction` del historial (hora, visita, paciente, evento y motivo `late_care_start: wait N s`, con la espera que dejó el inicio) y la misma espera está en `waitSeconds` y `excessSeconds` de la visita en atención. La espera del momento de la detección se guarda en el registro del ascenso y no se publica.
 - La evidencia de una corrida que no es una importación es solo su identidad, sin resultado: `status` vale `processing`.
-- No se producen alertas `box_conflict` ni `pending_box`: dependen de la asignación de boxes. La ruta `/cases/{caseId}` del contrato no forma parte de esta tarea, y los escenarios `retry` y `outage` los cargan las camas.
+- Las alertas `box_conflict` y `pending_box` las produce la asignación de boxes, descrita en `docs/asignaciones.md`. La ruta `/cases/{caseId}` del contrato no forma parte de esta tarea, y los escenarios `retry` y `outage` los cargan las camas.
 - Los escenarios `queue` y `saturation` reproducen los casos CA1, CA2, S1 y S2, que acepta esta tarea.
 - Las pruebas de la cola usan un `RunScope` y un `RunOpening` sencillos cuando no arrancan la aplicación; `QueueHttpTest` y `PostgresApplicationTest` usan los de la capa de sesiones.
 - Un archivo con fechas anteriores al origen del turno (16-12-2026 a las 00:00 de Santiago) se admite, pero el reloj queda en el origen y las esperas se miden desde ahí.

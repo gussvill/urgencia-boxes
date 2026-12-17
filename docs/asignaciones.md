@@ -1,0 +1,102 @@
+# Asignaciones: órdenes, reintentos y conciliación
+
+Este documento describe cómo Urgencia despacha la primera visita elegible, cómo Asignaciones lleva cada orden hasta un box del sistema de camas con un presupuesto de tres envíos, qué ocurre cuando no hay respuesta, cómo se protege un turno cuando camas cae y qué puede hacer una persona con una duda. Las reglas de la cola están en `docs/cola.md` y las del simulador en `docs/beds-simulator.md`.
+
+## Reglas
+
+- Una orden es una operación con clave propia (`operationId`), creada por Urgencia para la primera visita elegible de la cola. El paciente sale de la visita guardada en el servidor; el navegador solo dice qué turno y qué revisión vio.
+- Cada orden tiene como máximo tres envíos a camas, siempre con la misma clave y el mismo paciente, y cada uno espera la respuesta completa 3 segundos. El consumo de un envío se guarda antes de enviarlo: un proceso que se detiene puede perder presupuesto, nunca repetirlo. No existe un cuarto envío.
+- Sin respuesta dentro del plazo, el resultado es una duda: puede que camas haya reservado un box. Antes de gastar otro envío, Asignaciones lee una vez lo que camas tiene. Solo un titular inequívoco de esa clave termina la duda. Una lista vacía, un 404 o una falta de capacidad posterior no la terminan.
+- Agotados los tres envíos sin titular, la orden queda `pending` con resolución `uncertain`, la visita sigue en la cola pero bloqueada para otra orden y se emite una alerta `pending_box`. La alerta se cierra con la confirmación del box o con el inicio manual de la atención.
+- Una falta de capacidad sin duda previa no es una duda: la orden queda `pending` con `no_capacity`, sin alerta, y la visita puede pedir otra orden. Un error definitivo (`permanent_error`) bloquea la visita hasta que una persona registre el inicio de la atención.
+- Un box tiene un solo titular vivo. La base de datos lo impide en los dos servicios y Urgencia rechaza un resultado que daría el box a una segunda orden. Si una atención empieza en el box de otra visita, se emite una alerta `box_conflict`.
+- Si la visita empieza su atención mientras la orden sigue viva, Asignaciones deja de enviar. Un box confirmado después de que la atención empezara en otro se devuelve a camas una sola vez.
+- Una confirmación tardía inequívoca del mismo turno, visita, paciente y operación se reconoce una sola vez, también dos horas después.
+
+## Cierre definitivo
+
+El contrato admite un cierre definitivo por clave (`sealed_absent`) solo si el sistema de camas puede garantizar que esa clave nunca obtendrá un box (`plan/contratos/beds.openapi.yaml`, líneas 24 a 27, y `plan/02-CONTRATOS-SEGURIDAD.md`, línea 37). El simulador no da esa garantía y no la va a dar, así que en esta entrega:
+
+- `POST /api/v1/simulation` con `sealed_absent` responde 409 `closure_unavailable` sin llamar a Asignaciones, y Asignaciones responde igual en su propia ruta sin llamar a camas.
+- `POST /api/v1/control` con `reauthorize` responde 409 `closure_not_proven`. No hay código de reautorización que se pueda activar con configuración.
+- Un resultado con resolución `sealed_absent` se rechaza con 409 `result_conflict`.
+
+La rama positiva (cierre probado, permiso de un solo uso y orden nueva con otra clave) queda declarada como no ejercitable. Una duda termina con un titular o con el inicio manual de la atención; nunca con una orden nueva para la misma visita.
+
+## Protección del turno
+
+Cada turno tiene su propio circuito, guardado en la base de Asignaciones con una revisión que solo crece:
+
+- En modo normal se abre con dos órdenes seguidas agotadas por fallos de transporte o errores recuperables. Con la caída simulada (`offline` o `outage`) basta una. Un fallo aislado dentro de una orden, la falta de capacidad y la pausa no cuentan.
+- Abierto el circuito no se envía nada y no se admiten despachos (409 `circuit_open`). La primera sonda se admite 30 segundos reales después de la apertura. El plazo se mide con el reloj monotónico y su vencimiento se guarda, así que un reinicio lo recupera y cambiar la hora del equipo no lo acorta.
+- Hay una sola sonda por turno entre réplicas, de 3 segundos como máximo y sin reservar nada. Antes del plazo, `reconcile` responde 409 `probe_not_due` con `retryAfterSeconds` redondeado hacia arriba. Una sonda que falla responde 503 `probe_failed` y vuelve a esperar 30 segundos. Solo una lectura válida de camas cierra el circuito; cambiar de modo o restaurar la red no lo cierra.
+- Asignaciones comunica cada cambio del circuito a Urgencia junto con el resultado de una orden del turno. Un aviso atrasado no revierte uno más reciente y una misma revisión con valores distintos es conflicto.
+
+## Pausa, reanudación y controles
+
+- `pause` detiene los despachos nuevos. Una orden ya admitida que se detiene antes del próximo envío queda `processing` con su motivo (`manual_pause`) y no envía hasta un `resume` posterior a la retención.
+- `resume` levanta la pausa. Con el circuito abierto no devuelve el permiso a las órdenes retenidas, y un circuito que vuelve a abrirse retira los permisos dados antes.
+- `outage` y `restore` cambian el simulador del turno a través de Asignaciones. `restore` no cierra el circuito ni reanuda.
+- `reconcile` consulta las dudas por turnos, primero la menos consultada, o hace la sonda si el circuito está abierto. No envía nada ni reanuda a nadie.
+- Repetir una acción con la misma `Idempotency-Key` devuelve su primera respuesta; otro contenido con la misma clave da 409 `idempotency_conflict`. En una reproducción toda acción nueva da 409 `replay_read_only`.
+
+## Rutas
+
+| Ruta | Servicio | Respuesta |
+| --- | --- | --- |
+| `POST /api/v1/dispatches` | Urgencia | 202 con `operationId`; 409 `stale_dispatch`, `run_paused`, `circuit_open` o `no_eligible_visit` sin efectos |
+| `GET /api/v1/dispatches/{operationId}` | Urgencia | La orden del turno de la sesión (`Dispatch`); 404 para una orden ajena o desconocida |
+| `POST /api/v1/control` | Urgencia | `pause`, `resume`, `outage`, `restore`, `reconcile` y `reauthorize` |
+| `POST /api/v1/simulation` | Urgencia | Cambia el simulador del turno a través de Asignaciones |
+| `GET /internal/v1/operations/{operationId}/eligibility?runId=` | Urgencia, privada | Si Asignaciones puede enviar esa orden ahora |
+| `POST /internal/v1/operations/{operationId}/results` | Urgencia, privada | 204 al aplicar o repetir un resultado; 409 si no encaja |
+| `POST /internal/v1/assignments` | Asignaciones, privada | Admite una orden con la misma clave como `Idempotency-Key` |
+| `GET /internal/v1/assignments/{operationId}` | Asignaciones, privada | El estado de una orden |
+| `POST /internal/v1/assignments/{operationId}/reconcile` | Asignaciones, privada | Lee camas para una orden o hace la sonda del circuito |
+| `POST /internal/v1/assignments/{operationId}/release` | Asignaciones, privada | Devuelve el box de su titular |
+| `POST /internal/v1/simulation` | Asignaciones, privada | Cambia el simulador de un turno |
+
+Las escrituras públicas comprueban, en este orden, sesión (401 `session_required`), tipo de contenido (415), clave de idempotencia (400), tamaño (413 sobre 16 KiB), forma del JSON (400 `malformed_body`) y campos del contrato (422 `invalid_request`). Las rutas privadas exigen la credencial del servicio antes de resolver la ruta (403). Un fallo de la base responde 503 `storage_unavailable` sin detalle, y el registro guarda solo el tipo de la excepción.
+
+## Entrega entre servicios
+
+Urgencia guarda la orden y su clave antes de enviarla. Un ciclo propio (`OrderRelay`) envía cada orden que Asignaciones aún no conoce y cada devolución pendiente hasta recibir respuesta, siempre con la misma clave, esperando 1, 2 y luego 5 segundos entre silencios. Asignaciones, a su vez, guarda cada resultado antes de comunicarlo y lo reintenta hasta que Urgencia confirma la recepción. Un resultado repetido o más antiguo no cambia nada; uno con el mismo número y otro contenido da 409.
+
+La dirección de Asignaciones sale de `ASSIGNMENTS_BASE_URL` y su credencial del secreto `service.assignments-token`. Sin dirección no sale nada: las órdenes esperan en `transport_pending` y los controles que necesitan a Asignaciones responden 503 `assignments_unavailable`. Una dirección mal formada impide el arranque.
+
+## Almacenamiento
+
+En Urgencia, `V5__orders_of_a_run.sql` crea `run_control` (pausa, modo y circuito del turno), `bed_order`, `order_transition`, `order_activity` y `box_conflict`. Los índices únicos impiden una segunda orden viva por visita y un segundo titular por box. En Asignaciones, `V2__operations_and_protection.sql` crea `bed_circuit`, `bed_operation`, `bed_attempt` y `bed_notice`; impide un cuarto intento y un segundo titular. En los dos servicios cada decisión lee bajo el candado de la fila del turno todo lo que permite o detiene un envío, y ninguna llamada a otro servicio ocurre dentro de una transacción.
+
+## Pruebas
+
+```sh
+./gradlew assignmentTest recoveryTest
+```
+
+`assignmentTest` ejecuta las clases con la etiqueta `assignment` de `app` y `assignments` con almacenes en memoria y servidores HTTP locales. `recoveryTest` ejecuta las clases con la etiqueta `recovery` sobre PostgreSQL: repite los escenarios, prueba carreras reales y reinicia los servicios sobre las filas guardadas. Ninguna de las dos forma parte de `test`; `assignmentTest` cuenta para la cobertura y `recoveryTest`, que necesita Docker, no.
+
+Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del método:
+
+- SCN-005 (CA5): `scn005_*` en `AssignmentScenariosTest`, `OrderScenariosTest`, `PostgresServiceTest` y `PostgresOrdersTest` (dos fallos y un éxito, una reserva, métricas e historial una vez).
+- SCN-006 (CA6): `scn006_*` en `OrderScenariosTest` (orden agotada, visita en la cola y una alerta).
+- SCN-009: `scn009_*` en `RecoveryScenariosTest` (un resultado no entregado sobrevive al reinicio).
+- SCN-011 (X2b): `scn011_*` en `OrderScenariosTest` (dos horas de caída mueven el reloj y conservan la duda y su alerta).
+- SCN-022 (B3): `scn022_*` en `AssignmentScenariosTest`, `HttpGatewaysTest` y `OrderScenariosTest` (respuesta tardía, límite de 3 segundos incluido, la duda termina solo con un titular).
+- SCN-023 (B4): `scn023_*` en `AssignmentScenariosTest`, `OrdersApiTest`, `OrderScenariosTest`, `PostgresAssignmentsTest` y `PostgresOrdersTest` (un titular por box, pestañas desactualizadas y simultáneas).
+- SCN-024 (B5): `scn024_*` en `AssignmentScenariosTest`, `OrderScenariosTest` y `OrdersApiTest` (atención iniciada, sin más envíos, box devuelto una vez).
+- SCN-025 (B6): `scn025_*` en `RecoveryScenariosTest`, `PostgresAssignmentsTest` y `PostgresOrdersTest` (parada en el primer y en el tercer intento, sin cuarto envío).
+- SCN-026 (B7): `scn026_*` en `AssignmentScenariosTest`, `OrderScenariosTest` y `PostgresServiceTest` (las ocho secuencias de tres fallos de `b7-triples.csv`).
+- SCN-027 (D1): `scn027_*` en `RecoveryScenariosTest`, `AssignmentScenariosTest`, `AssignmentsApiTest`, `HttpGatewaysTest` y `OrderScenariosTest` (dos horas después, sin cierre definitivo nunca hay otra orden).
+- SCN-028 (D2): `scn028_*` en `AssignmentScenariosTest` y `OrderScenariosTest` (falta de capacidad tras un envío vencido conserva la duda).
+- SCN-035: `scn035_*` en `PostgresOrdersTest` (pausa y despacho simultáneos).
+- SCN-036 (CB1): `scn036_*` en `CircuitBreakerTest`, `RecoveryScenariosTest`, `AssignmentsApiTest`, `HttpGatewaysTest` y `OrderScenariosTest` (aperturas, plazo de 30 segundos reales, sonda única, reinicio).
+
+## Límites conocidos
+
+- La rama positiva del cierre definitivo no se puede ejercitar (ver «Cierre definitivo»).
+- La protección del turno usa un puerto propio (`CircuitBreaker`) con el estado guardado en PostgreSQL. El adaptador sobre Resilience4j y su dependencia quedan pendientes hasta que la imagen de construcción la incluya.
+- Con el perfil oficial, Asignaciones solo puede leer la lista completa de camas: una lista vacía no acredita ausencia y una lista ambigua no confirma a nadie. La lectura por clave solo existe en la extensión privada y tampoco termina una duda sin titular.
+- El ciclo de entrega lee hasta 256 órdenes pendientes por vuelta, las más antiguas primero. Más de 256 órdenes que Asignaciones rechace de forma permanente retrasarían a las siguientes.
+- El nombre del box de una alerta `box_conflict` se publica saneado: los caracteres fuera de `A-Z`, `a-z`, `0-9`, `_` y `-` se cambian por `_` y se corta en 128.
+- Las pruebas de sistema con sesiones reales y con el turno de camas abierto por sesión se hacen después de integrar la capa de sesiones; las pruebas de esta tarea usan un `RunScope` de prueba.
