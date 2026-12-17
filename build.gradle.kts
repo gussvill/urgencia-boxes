@@ -143,12 +143,6 @@ tasks.register<Exec>("startupTest") {
     description = "Exercise two starts and the isolated service profiles with Docker Compose"
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, "inputContractTest")
     environment("URGENCY_PREBUILT", "true")
-    val requireReservations = moduleEvidence.flatMap { evidence ->
-        evidence.taskName.zip(evidence.suiteMap) { name, suites ->
-            "bedsContractTest" in suites.getValue(name)
-        }
-    }
-    doFirst { environment("URGENCY_EXPECT_RESERVATIONS", requireReservations.getOrElse(false).toString()) }
     commandLine("python3", "-B", "qa/tests/startup.py")
     // Live containers and persisted rows are not reproducible task outputs.
     doNotTrackState("A live Compose startup must run every time")

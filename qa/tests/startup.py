@@ -32,6 +32,8 @@ FILES = {"db-admin", "db-app", "db-assignments", "db-beds",
 BASE = {"web", "db", "app", "assignments", "beds"}
 IMAGES = ("web", "app", "assignments", "beds")
 RUN = "ops-startup"
+OTHER_RUN = "ops-startup-b"
+BEDS_DEFAULTS = {"BEDS_SEED=20261216", "BEDS_FAST_MODE=false", "BEDS_CAPACITY=10"}
 
 
 class StartupTest(unittest.TestCase):
@@ -98,17 +100,17 @@ class StartupTest(unittest.TestCase):
                         "Missing service topology")
         self.assertNotEqual(os.geteuid(), 0)
         self.project = "ops" + secrets.token_hex(10)
-        self.expect_reservations = os.environ.get("URGENCY_EXPECT_RESERVATIONS") == "true"
         with tempfile.TemporaryDirectory(prefix="ops-", dir="/tmp") as private:
             self.directory = Path(private) / "keys"
             self.env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
-            self.env.update(URGENCY_SECRETS_DIR=str(self.directory), BEDS_TEST_RUN_ID=RUN,
+            self.env.update(URGENCY_SECRETS_DIR=str(self.directory), BEDS_TEST_RUN_ID=",".join((RUN, OTHER_RUN)),
                             URGENCY_KAFKA_ENABLED="false", BUILDX_NO_DEFAULT_ATTESTATIONS="1")
             self.keys = {}
             try:
                 self.up()
                 self.check_keys()
                 first = self.inventory(BASE)
+                self.assertTrue(BEDS_DEFAULTS.issubset(first["beds"]["Config"]["Env"]), "Simulator settings not propagated")
                 self.connectivity()
                 self.published_hosts()
                 self.isolation(first)
@@ -125,6 +127,11 @@ class StartupTest(unittest.TestCase):
                 self.connectivity()
                 self.missing_key(first)
                 self.stop_and_resume(first, versions)
+                # The reservations live in the database: both turns still hold them after a real restart.
+                for turn, reserved in self.reserved.items():
+                    headers = f"X-Run-Id: {turn}\nX-Service-Token: {self.keys['beds-token']}\n"
+                    state = json.loads(self.http("assignments", "http://beds:8081/estado", headers=headers))
+                    self.assertEqual(state, [reserved], f"Reservation lost by the restart in {turn}")
                 self.official()
                 self.env["URGENCY_KAFKA_ENABLED"] = "true"
                 self.up()
@@ -411,39 +418,50 @@ class StartupTest(unittest.TestCase):
             for path, method in (("/estado", "GET"), ("/asignar", "POST")):
                 body = self.http("assignments", origin + path, 403, method, headers)
                 self.assertFalse("PAC-103" in body or RUN in body, "Unauthorized disclosure")
-        self.reservation("assignments", origin, run + service_header)
+        # Every turn starts empty although another one already holds the same patient.
+        self.reserved = {}
+        for turn in (RUN, OTHER_RUN):
+            self.reserved[turn] = self.reservation("assignments", origin, f"X-Run-Id: {turn}\n" + service_header)
+        for turn, reserved in self.reserved.items():
+            headers = f"X-Run-Id: {turn}\n" + service_header
+            self.assertEqual(json.loads(self.http("assignments", origin + "/estado", headers=headers)), [reserved])
 
     def reservation(self, source, origin, headers=""):
         def state():
             return json.loads(self.http(source, origin + "/estado", headers=headers))
 
         self.assertEqual(state(), [])
-        if not self.expect_reservations:
-            # OPS-001 cannot declare a successful assignment before the simulator contract.
-            self.http(source, origin + "/asignar", 503, "POST", headers)
-            self.assertEqual(state(), [])
-            return
         result = json.loads(self.http(source, origin + "/asignar", 200, "POST", headers))
         self.assertEqual(set(result), {"paciente_id", "box"})
         self.assertEqual(result["paciente_id"], "PAC-103")
         self.assertTrue(isinstance(result["box"], str) and result["box"].strip())
         self.assertEqual(json.loads(self.http(source, origin + "/asignar", 200, "POST", headers)), result)
         self.assertEqual(state(), [result])
+        return result
 
     def official(self):
         project = self.project + "qa"
         try:
-            for _ in range(2):
+            # The scenario is chosen at deployment and defaults to success; an offline instance is still healthy.
+            for scenario in ("offline", None, None):
+                if scenario:
+                    self.env["BEDS_SCENARIO"] = scenario
+                else:
+                    self.env.pop("BEDS_SCENARIO", None)
                 self.command("docker", "compose", "--profile", "official-qa", "up", "-d", "--no-deps",
                              "--force-recreate", "--wait", "--wait-timeout", "120", "beds-official",
                              project=project, timeout=150)
                 container = self.inventory({"beds-official"}, project)["beds-official"]
                 env = container["Config"]["Env"]
                 self.assertTrue({"BEDS_SCOPE=isolated", "BEDS_STORE=ephemeral",
-                                 "BEDS_SCENARIO=success"}.issubset(env))
+                                 "BEDS_SCENARIO=" + (scenario or "success")}.issubset(env))
+                self.assertTrue(BEDS_DEFAULTS.issubset(env), "Simulator settings not propagated")
                 self.assertFalse(any(item.startswith(("SPRING_DATASOURCE_URL=", "BEDS_TEST_RUN_ID="))
                                      for item in env))
-                self.reservation("official", "http://beds-official:8081")
+                if scenario == "offline":
+                    self.http("official", "http://beds-official:8081/estado", 503)
+                else:
+                    self.reservation("official", "http://beds-official:8081")
         finally:
             self.down(project)
 
