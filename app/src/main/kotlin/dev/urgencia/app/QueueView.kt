@@ -140,6 +140,8 @@ object QueueView {
     )
 
     fun history(state: RunState, events: List<StoredEvent>, records: QueueRecords): Map<String, Any?> {
+        val visits = follow(events)
+        val byVisit = visits.associateBy { it.visitId }
         val transitions = HistoryView.transitions(state.runId, events) + records.escalations.map {
             linkedMapOf(
                 "runId" to state.runId,
@@ -150,7 +152,8 @@ object QueueView {
                 "fromState" to "C${it.from}",
                 "toState" to "C${it.to}",
                 "reason" to QueueRules.ESCALATION_CODE,
-                "correlationId" to "timer-${it.visitId}",
+                // The visit id may already be as long as the identifiers of the contract, so the sequence names the rise.
+                "correlationId" to "timer-${it.sequence}",
             )
         }
         val placed = events.flatMap { event ->
@@ -163,10 +166,10 @@ object QueueView {
         } + records.corrections.map {
             it.place to linkedMapOf(
                 "at" to HistoryView.wire(it.notedAt), "kind" to "wait_correction", "patientId" to it.patientId,
-                "visitId" to it.visitId, "eventId" to it.eventId, "reason" to "late_care_start",
+                "visitId" to it.visitId, "eventId" to it.eventId, "reason" to correction(byVisit[it.visitId]),
             )
         }
-        val active = positions(follow(events), state.clock)
+        val active = positions(visits, state.clock)
         return linkedMapOf(
             "runId" to state.runId,
             "revision" to state.revision,
@@ -182,6 +185,15 @@ object QueueView {
             ),
         )
     }
+
+    /** Why the wait was corrected, with the wait the start left: the alert and the rise stay as they were detected. */
+    private fun correction(visit: Followed?): String {
+        val triage = visit?.triageAt ?: return CORRECTION
+        val started = visit.startedAt ?: return CORRECTION
+        return "$CORRECTION: wait ${QueueRules.waited(triage, started)} s"
+    }
+
+    private const val CORRECTION = "late_care_start"
 
     /**
      * The cut of a replay at [at]: the counts of the rows it holds, the identifiers of the rejected ones in order, the
