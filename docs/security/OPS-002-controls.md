@@ -25,7 +25,7 @@ Estado: **D** = comprobado en la definición, con un caso negativo que la altera
 
 | ID | Qué | Dónde | Cómo se prueba | Estado |
 |---|---|---|---|---|
-| T1 | El tramo entre CloudFront y la máquina es una decisión registrada | `OriginLeg` y `originLeg` de la autorización | sin valor por defecto; se rechazan un parámetro distinto de lo aprobado y otro destino. En modo `http` va sin cifrar, ver limitaciones | D, P |
+| T1 | El tramo entre CloudFront y la máquina es una decisión registrada | `OriginLeg` y `originLeg` de la autorización | sin valor por defecto; se rechazan un parámetro distinto de lo aprobado, otro destino y el modo `private`, que el plan gratuito no admite. En modo `http` va sin cifrar, ver limitaciones | D, P |
 
 ## Identidad y secretos
 
@@ -56,14 +56,15 @@ Estado: **D** = comprobado en la definición, con un caso negativo que la altera
 |---|---|---|---|---|
 | G1 | Límite de gasto en CLP por fase, con alarmas | `foundation.json`, `plan.json` | se rechazan un límite mayor, un valor por defecto, una alarma ausente, una fila sin control o una estimación sobre el límite | D, P |
 | G2 | ENT-00 y ENT-04 se autorizan por separado | `validate.py --phase` | sin aprobación ambas fallan y una no abre la otra; se rechazan precios y cambios fuera de rango, aprobaciones vencidas y parámetros distintos | D |
-| G3 | La dirección no se abre sin el plan gratuito activo | `publish.py change` | con el proveedor simulado, sin plan o con el plan pendiente sigue cerrada | L, P |
+| G3 | La dirección no se abre sin el plan gratuito activo. Condición previa: una cuenta fuera del nivel gratuito de AWS | `publish.py eligible`, `publish.py change` | con el proveedor simulado, una cuenta del nivel gratuito detiene la guía en su primer paso; sin plan, con el plan pendiente o con su cancelación programada sigue cerrada. Se rechaza planificar con otro plan | D, L, P |
 | G4 | La máquina se elimina en la fecha aprobada sin nadie | `Retirement` y `urgency-sync` | fecha sin valor por defecto; se rechazan detenerla en vez de eliminarla, desactivar la programación u otra fecha. La máquina se apaga también si no puede leer su configuración | D, L, P |
 | G5 | Un procesador ocupado no cobra más | `Machine`, créditos `standard` | se rechaza `unlimited` | D |
 
 ## Limitaciones conocidas
 
 - En modo `http` el tramo entre CloudFront y la máquina va sin cifrar, con la cookie de sesión incluida. Es una decisión
-  registrada para una demo con datos ficticios. El modo `private` cierra la máquina a Internet, pero también usa HTTP.
+  registrada para una demo con datos ficticios. El modo `private` cerraría la máquina a Internet, aunque también usa HTTP,
+  pero exige el plan Business, de pago, y por eso la validación lo rechaza.
 - La lista de direcciones de CloudFront es común a todos sus clientes. Otra distribución podría apuntar a la máquina, y
   entonces Nginx responde 421 porque el nombre no es el publicado.
 - Después del retiro, la antigua dirección IP puede pasar a otro cliente. La guía cierra la distribución el mismo día.
@@ -76,7 +77,13 @@ Estado: **D** = comprobado en la definición, con un caso negativo que la altera
 - No hay vuelta automática a la versión anterior: una versión rota se reintenta hasta que alguien aplica otra.
 - PostgreSQL y Docker Compose se descargan de su origen público, fijados por digest y por suma. No pasan por el escaneo.
 - Las alarmas de gasto llegan con retraso y no cortan nada.
+- El plan gratuito cubre 1 millón de solicitudes y 100 GB al mes. El exceso no se cobra, pero si se mantiene el proveedor
+  puede empeorar la entrega. Un tercero podría provocarlo.
+- `publish.py eligible` descarta las cuentas que no pueden pedir el plan. Que se conceda solo lo demuestra contratarlo.
+- Los documentos del proveedor se contradicen sobre cuándo termina un plan cancelado. ENT-00 lo prueba y la guía sirve en
+  los dos casos.
 - Las plantillas no se han contrastado con el esquema del proveedor. Los precios, las condiciones del plan gratuito y los
-  identificadores de las políticas administradas figuran en la guía como «Por comprobar».
+  identificadores de las políticas se consultaron el 17 de diciembre de 2026. La guía separa lo confirmado, con su fuente,
+  de los ocho puntos por comprobar.
 - `--identity` encuentra patrones y los términos que reciba. Un nombre propio que no esté en la lista no se detecta. Una
   muestra inventada en una versión anterior de las pruebas figura como revisada en `validate.py`.
