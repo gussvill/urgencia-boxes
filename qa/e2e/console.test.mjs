@@ -369,11 +369,13 @@ describe('Console over the running product', () => {
     assert.equal(imports.length, 1)
   })
 
-  journey('SCN-032 drops a late reading of the previous shift and acts on no shift that is not visible', async (context) => {
+  journey('SCN-032 drops a reading of the previous shift that arrives when the new one is visible', async (context) => {
     const page = await openShift(context)
     await record(page, { type: 'Llegada', patient: 'PAC-905', time: '09:00:00' })
     await goTo(page, 'Cola')
+    await seen(text(page, 'PAC-905'))
 
+    // The next reading leaves while this shift is the active one, and its answer reaches the page much later.
     let release
     const held = new Promise((resolve) => { release = resolve })
     let late
@@ -390,17 +392,35 @@ describe('Console over the running product', () => {
     await startShift(other, 'Turno vacío')
     await seen(text(other, 'Operación en vivo'))
     const active = await currentRun(context)
-    assert.notEqual((await late).runId, active)
-    release()
+    const previous = await late
+    assert.notEqual(previous.runId, active)
+    assert.deepEqual(previous.waitingTriage.map((person) => person.patientId), ['PAC-905'])
 
+    // Another reading finds the new shift, and the page acts on none until the person decides to see it.
+    await button(page, 'Actualizar').click()
     await seen(text(page, 'El turno activo cambió fuera de esta página.'))
-    await seen(text(page, 'PAC-905'))
     await goTo(page, 'Eventos')
     assert.equal(await button(page, 'Confirmar llegada').getAttribute('aria-disabled'), 'true')
     await button(page, 'Ver el turno activo').click()
     await goTo(page, 'Cola')
     await seen(text(page, 'Nadie espera triage.'))
-    assert.equal(await currentRun(context), active)
+    await page.evaluate(() => {
+      const shown = () => [...document.querySelectorAll('main > header, main > section')].some((part) => part.textContent.includes('PAC-905'))
+      window.previousShiftShown = shown()
+      new MutationObserver(() => { if (shown()) window.previousShiftShown = true })
+        .observe(document.body, { subtree: true, childList: true, characterData: true })
+    })
+
+    // The late reading is newer than the visible revision, so the page reads its alerts and its history before it drops it.
+    const lateParts = Promise.all([page.waitForResponse('**/api/v1/alerts'), page.waitForResponse('**/api/v1/history')])
+    release()
+    await lateParts
+    for (let reading = 0; reading < 2; reading += 1) await page.waitForResponse('**/api/v1/queue')
+    assert.equal(await page.evaluate(() => window.previousShiftShown), false)
+    await seen(text(page, 'Nadie espera triage.'))
+    assert.equal(await text(page, 'El turno activo cambió fuera de esta página.').count(), 0)
+    const queue = await read(context, 'queue')
+    assert.deepEqual([queue.runId, queue.revision, queue.waitingTriage], [active, 0, []])
   })
 
   journey('SCN-032 does not resend an event to the shift that another page started', async (context) => {

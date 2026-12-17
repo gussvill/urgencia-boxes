@@ -75,7 +75,7 @@ La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un pr
 | SCN-004 | Alta antes del triage, rechazada sin otro efecto |
 | SCN-007 | Alerta de la quinta visita en C3, su repetición una hora después y la que completa un ascenso |
 | Ejemplos | Escenario `queue`: la cola y las alertas de las 11:05 tal como las carga el servicio, y una atención iniciada desde el detalle. Escenario `saturation`: su alerta de las 10:55 y la siguiente a las 11:55 |
-| SCN-032 | Lectura tardía del turno anterior, y ningún reenvío al turno que abrió otra página |
+| SCN-032 | Otra página abre un turno: la consola lo avisa, detiene las acciones y lo muestra cuando la persona lo pide. Una lectura del turno anterior que llega después no cambia el turno visible. Un evento sin respuesta no se reenvía al turno que abrió la otra página |
 | Visita completa | Alta y hospitalización desde las acciones preparadas en la cola |
 | Importación | Archivo inválido sin cambio de turno, corrección y envío, y archivo con exactamente 2 MiB y 5000 líneas |
 | Reproducción | Misma evidencia después de recargar, y rechazo de un evento que llega a una reproducción abierta en otra página |
