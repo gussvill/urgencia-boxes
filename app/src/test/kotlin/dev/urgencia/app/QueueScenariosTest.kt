@@ -23,12 +23,42 @@ import tools.jackson.databind.json.JsonMapper
 @Tag("queue")
 abstract class QueueScenariosTest {
     /** Everything the queue decided, kept in memory. */
-    class MemoryQueueStore : QueueStore {
+    class MemoryQueueStore : QueueStore, EventProcessorTest.MemoryStore.Restorable {
+        companion object {
+            /** An event store and a queue store that roll back together, as the tables of one database do. */
+            fun pair(): Pair<EventStore, QueueStore> {
+                val events = EventProcessorTest.MemoryStore()
+                val records = MemoryQueueStore()
+                events.enlist(records)
+                return events to records
+            }
+        }
+
         private val profiles = HashMap<String, RunProfile>()
         private val alerts = HashMap<String, MutableList<AlertRecord>>()
         private val escalations = HashMap<String, MutableList<EscalationRecord>>()
         private val corrections = HashMap<String, MutableList<CorrectionRecord>>()
         private val snapshots = HashMap<String, MutableMap<String, String>>()
+
+        override fun checkpoint(): () -> Unit {
+            val profiles = HashMap(profiles)
+            val alerts = HashMap(alerts.mapValues { ArrayList(it.value) })
+            val escalations = HashMap(escalations.mapValues { ArrayList(it.value) })
+            val corrections = HashMap(corrections.mapValues { ArrayList(it.value) })
+            val snapshots = HashMap(snapshots.mapValues { LinkedHashMap(it.value) })
+            return {
+                this.profiles.clear()
+                this.profiles.putAll(profiles)
+                this.alerts.clear()
+                this.alerts.putAll(alerts)
+                this.escalations.clear()
+                this.escalations.putAll(escalations)
+                this.corrections.clear()
+                this.corrections.putAll(corrections)
+                this.snapshots.clear()
+                this.snapshots.putAll(snapshots)
+            }
+        }
 
         override fun profile(runId: String): RunProfile? = profiles[runId]
 
@@ -328,7 +358,7 @@ abstract class QueueScenariosTest {
         assertEquals(
             mapOf(
                 "runId" to run, "visitId" to "visit-104", "sequence" to 9L, "at" to wire("11:00:01"), "subject" to "visit",
-                "fromState" to "C4", "toState" to "C3", "reason" to "wait_above_double_target", "correlationId" to "timer-visit-104",
+                "fromState" to "C4", "toState" to "C3", "reason" to "wait_above_double_target", "correlationId" to "timer-9",
             ),
             transitions.last().mapValues { (_, value) -> if (value is Int) value.toLong() else value },
         )
@@ -536,7 +566,7 @@ abstract class QueueScenariosTest {
             listOf(
                 mapOf(
                     "at" to wire("10:15"), "kind" to "wait_correction", "patientId" to "PAC-A", "visitId" to "visit-A",
-                    "eventId" to "start-A", "reason" to "late_care_start",
+                    "eventId" to "start-A", "reason" to "late_care_start: wait 540 s",
                 ),
             ),
             corrections,
@@ -862,5 +892,67 @@ abstract class QueueScenariosTest {
         assertEquals(listOf("PAC-104"), patients(queue(other)))
         assertEquals(wire("07:00"), queue(other)["simulatedAt"])
         assertTrue(escalationsOf().isNotEmpty())
+    }
+
+    // A write that commits between the reads of a request must not show in its answer.
+
+    /** A queue store that runs [during] once, just before the first read of the records of the run. */
+    private fun spyingOnRecords(records: QueueStore, during: () -> Unit): QueueStore {
+        var pending: (() -> Unit)? = during
+        return object : QueueStore by records {
+            override fun records(runId: String): QueueRecords {
+                pending?.let {
+                    pending = null
+                    it()
+                }
+                return records.records(runId)
+            }
+        }
+    }
+
+    @Test
+    fun scn034_theAlertsAreThoseOfTheRevisionAnsweredWhenAnAdvanceCommitsBetweenTheReads() {
+        isolatedCase()
+        advanceTo("10:59")
+        val (events, records) = stores()
+        val reader = QueueService(events, QueueRecorder(spyingOnRecords(records) { service.advance(run, "late-advance", 360) }), clock)
+
+        val document = reader.alerts(run)
+
+        val revision = number(document, "revision")
+        assertTrue(revision == 9L || revision == 10L, "revision $revision")
+        assertEquals(if (revision == 9L) 2 else 3, rows(document, "items").size)
+        assertEquals(wire(if (revision == 9L) "10:59" else "11:05"), document["simulatedAt"])
+    }
+
+    @Test
+    fun scn034_theHistoryIsThatOfTheRevisionAnsweredWhenAnAdvanceCommitsBetweenTheReads() {
+        isolatedCase()
+        advanceTo("10:59")
+        val (events, records) = stores()
+        val recorder = QueueRecorder(spyingOnRecords(records) { service.advance(run, "late-advance", 360) })
+
+        val document = EventProcessor(events, clock, recorder).history(run)
+
+        val revision = number(document, "revision")
+        assertTrue(revision == 9L || revision == 10L, "revision $revision")
+        assertEquals(if (revision == 9L) 8 else 9, rows(document, "transitions").size)
+        assertEquals(if (revision == 9L) 0 else 1, rows(document, "items").count { it["kind"] == "escalation" })
+    }
+
+    // The correlation of a rise is one identifier of the contract, which holds at most 128 characters.
+
+    @Test
+    fun theCorrelationOfARiseFitsTheContractEvenForTheLongestVisitId() {
+        val longest = "v".repeat(128)
+        send(IncomingEvent(longest, "PAC-L", EventKind.ARRIVAL, at("06:55"), null, null))
+        send(IncomingEvent("triage-long", "PAC-L", EventKind.TRIAGE, at("07:00"), 4, null))
+
+        advanceTo("11:00:01")
+
+        val rise = escalationsOf().single()
+        assertEquals(longest, rise["visitId"])
+        assertEquals("timer-${rise["sequence"]}", rise["correlationId"])
+        assertTrue((rise["correlationId"] as String).length <= 128)
     }
 }

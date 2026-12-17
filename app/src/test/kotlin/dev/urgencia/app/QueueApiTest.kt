@@ -23,8 +23,9 @@ import tools.jackson.databind.json.JsonMapper
 @Tag("queue")
 class QueueApiTest {
     private val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
-    private val events = EventProcessorTest.MemoryStore()
-    private val recorder = QueueRecorder(QueueScenariosTest.MemoryQueueStore())
+    private val stores = QueueScenariosTest.MemoryQueueStore.pair()
+    private val events = stores.first
+    private val recorder = QueueRecorder(stores.second)
     private val processor = EventProcessor(events, clock, recorder)
     private val service = QueueService(events, recorder, clock)
     private val replay = ReplayService(processor, events, recorder, clock)
@@ -211,7 +212,7 @@ class QueueApiTest {
 
     @Test
     fun anAcceptedImportAnswers202WithTheNewRunAndTheEvidenceIsReadFromThatRun() {
-        val file = ReplayImportTest.syntheticDay()
+        val file = ReplayScenariosTest.syntheticDay()
         var active = "run-api"
         val api = importApi({ active }, { "run-imported" })
 
@@ -232,18 +233,18 @@ class QueueApiTest {
 
     @Test
     fun anImportWithoutASessionToOpenARunAnswersUnauthorizedBeforeAnyRunChanges() {
-        val answer = importApi(opening = RunOpening { null }).import(upload(ReplayImportTest.syntheticDay()))
+        val answer = importApi(opening = RunOpening { null }).import(upload(ReplayScenariosTest.syntheticDay()))
 
         assertFailure(401, "session_required", answer)
         assertEquals(0, service.queue("run-imported")["revision"])
-        assertFailure(401, "session_required", importApi(opening = null).import(upload(ReplayImportTest.syntheticDay())))
+        assertFailure(401, "session_required", importApi(opening = null).import(upload(ReplayScenariosTest.syntheticDay())))
     }
 
     @Test
     fun anImportOverARunThatAlreadyHasEventsAnswers409() {
         processor.record("run-imported", "k1", arrival)
 
-        assertFailure(409, "run_not_empty", importApi().import(upload(ReplayImportTest.syntheticDay())))
+        assertFailure(409, "run_not_empty", importApi().import(upload(ReplayScenariosTest.syntheticDay())))
     }
 
     @Test

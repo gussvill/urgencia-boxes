@@ -36,8 +36,55 @@ class EventProcessorTest : EventScenariosTest() {
         private val actions = HashMap<Pair<String, String>, StoredReply>()
         private val received = HashMap<String, MutableList<StoredEvent>>()
         private val released = HashSet<Pair<String, Long>>()
+        private val participants = ArrayList<Restorable>()
+        private var depth = 0
 
-        override fun <T> transaction(work: () -> T): T = guard.withLock(work)
+        /** Something stored next to the events that a failed transaction must leave as it was, as a database would. */
+        fun interface Restorable {
+            /** Remembers the state now and returns what puts it back. */
+            fun checkpoint(): () -> Unit
+        }
+
+        fun enlist(participant: Restorable) {
+            participants.add(participant)
+        }
+
+        /** Whether the run has a row of its own, which only a lock creates. */
+        fun has(runId: String): Boolean = runId in states
+
+        // The outermost transaction is the one that rolls back, as with a database where the inner ones join it.
+        override fun <T> transaction(work: () -> T): T = guard.withLock {
+            if (depth > 0) return@withLock work()
+            val before = checkpoint()
+            depth++
+            try {
+                work()
+            } catch (failure: Throwable) {
+                before()
+                throw failure
+            } finally {
+                depth--
+            }
+        }
+
+        private fun checkpoint(): () -> Unit {
+            val states = HashMap(states)
+            val actions = HashMap(actions)
+            val received = HashMap(received.mapValues { ArrayList(it.value) })
+            val released = HashSet(released)
+            val others = participants.map { it.checkpoint() }
+            return {
+                this.states.clear()
+                this.states.putAll(states)
+                this.actions.clear()
+                this.actions.putAll(actions)
+                this.received.clear()
+                this.received.putAll(received)
+                this.released.clear()
+                this.released.addAll(released)
+                others.forEach { it() }
+            }
+        }
 
         override fun lockSession(session: String): Boolean = directory.active(session) != null
 
