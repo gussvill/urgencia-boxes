@@ -189,6 +189,29 @@ class PostgresApplicationTest {
         assertEquals(listOf(2, 2, 2), revisions)
     }
 
+    @Test
+    fun theMigrationsApplyInOrderToAnEmptyDatabaseAndTheEventsHangFromTheRunsOfTheSessions() = running {
+        fun column(query: String): List<String> = DriverManager.getConnection(
+            PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
+        ).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(query).use { rows -> generateSequence { if (rows.next()) rows.getString(1) else null }.toList() }
+            }
+        }
+        fun parents(table: String) = column(
+            "SELECT confrelid::regclass::text FROM pg_constraint WHERE conrelid = '$table'::regclass AND contype = 'f' ORDER BY 1",
+        )
+
+        // The application migrated an empty schema when it started: the sessions come first and the events hang from them.
+        assertEquals(
+            listOf("1:protect urgency schema", "2:sessions and runs", "3:process events"),
+            column("SELECT version || ':' || description FROM flyway_schema_history WHERE success ORDER BY installed_rank"),
+        )
+        assertEquals(listOf("run"), parents("run_state"))
+        assertEquals(listOf("session_action"), parents("event_reply"))
+        assertEquals(listOf("run_state"), parents("received_event"))
+    }
+
     private companion object {
         const val ORIGIN = "http://127.0.0.1:8080"
     }
