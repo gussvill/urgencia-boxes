@@ -90,8 +90,12 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
 - Las escrituras se limitan por sesión y no por dirección: quien abre varias sesiones suma sus límites.
 - Las lecturas no tienen límite por dirección. Una cookie con forma válida, aunque no corresponda a ninguna
   sesión, cuesta una transacción en `bootstrap` y en cada ruta que exige sesión.
-- Solo existe el escenario `empty`; los demás dan 422 hasta que se incorpore la carga de eventos.
-- Las pruebas de aislamiento con dos turnos cargados y el mismo paciente ficticio se hacen después de
-  integrar los módulos. La cola, las asignaciones y el historial por turno todavía no existen.
+- Solo existe el escenario `empty`; los demás dan 422 mientras ningún escenario cargue eventos al iniciar
+  el turno. El procesador de eventos y el historial por turno ya existen (`docs/eventos.md`).
+- El aislamiento entre sesiones ya se prueba con turnos que reciben eventos por `POST /api/v1/events`: dos
+  sesiones con el mismo paciente y el mismo `event_id` no comparten turno ni clave
+  (`aSessionKnowsNothingOfAnotherSession` en `EventScenariosTest`, que también corre sobre PostgreSQL). Las
+  pruebas con turnos cargados por un escenario o con la cola y las asignaciones se hacen después de
+  integrar los módulos, porque todavía no existen.
 - La autenticación del broker no forma parte de estos controles.
 - Publicar con HTTPS exige declarar el origen en `urgency.allowed-origins`.
