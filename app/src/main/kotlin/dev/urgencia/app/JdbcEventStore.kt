@@ -36,6 +36,13 @@ class JdbcEventStore(
 
     override fun <T> transaction(work: () -> T): T = transactions.execute { work() }
 
+    override fun lockSession(session: String): Boolean =
+        sql("SELECT 1 FROM web_session WHERE digest = ? FOR UPDATE", session).query(Int::class.javaObjectType).optional().isPresent
+
+    override fun activeRun(session: String): RunRef? =
+        sql("SELECT run_id, ordinal FROM run WHERE session_digest = ? ORDER BY ordinal DESC LIMIT 1", session)
+            .query(RowMapper { row, _ -> RunRef(row.getString(1), row.getInt(2)) }).optional().getOrNull()
+
     // A read never writes: a run without state is answered at its origin and stored when its first event arrives.
     override fun run(runId: String, now: Instant): RunState =
         select(runId, "").optional().getOrNull() ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)

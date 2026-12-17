@@ -31,6 +31,7 @@ abstract class EventScenariosTest {
     }
 
     protected val clock = Ticking(Instant.parse("2026-12-17T12:00:00Z"))
+    protected val session = newSession()
     protected val run = "run-" + UUID.randomUUID().toString().take(8)
     protected lateinit var processor: EventProcessor
     private val json = JsonMapper()
@@ -39,11 +40,21 @@ abstract class EventScenariosTest {
     /** A processor over the storage under test. Calling it again must find what the earlier ones stored. */
     protected abstract fun open(): EventProcessor
 
+    /** Makes [session] exist in the storage under test, with [runId] as its only run. */
+    protected abstract fun enroll(session: String, runId: String)
+
+    /** Gives [session] another run, which becomes its active one, as starting another scenario does. */
+    protected abstract fun startRun(session: String, runId: String)
+
+    /** A session digest: 64 hexadecimal characters, as the session layer stores it. */
+    protected fun newSession(): String = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
+
     protected open fun close() {}
 
     @BeforeEach
     fun start() {
         processor = open()
+        enroll(session, run)
     }
 
     @AfterEach
@@ -71,9 +82,9 @@ abstract class EventScenariosTest {
     protected fun hospitalization(id: String, patient: String, time: String) =
         IncomingEvent(id, patient, EventKind.HOSPITALIZATION, at(time), null, null)
 
-    protected fun send(event: IncomingEvent, key: String = "key-${++keys}"): Reply = processor.record(run, key, event)
+    protected fun send(event: IncomingEvent, key: String = "key-${++keys}"): Reply = processor.record(session, key, event)
 
-    protected fun history(): Map<String, Any?> = processor.history(run)
+    protected fun history(): Map<String, Any?> = requireNotNull(processor.history(session)) { "the session has no run" }
 
     @Suppress("UNCHECKED_CAST")
     protected fun rows(history: Map<String, Any?>, name: String): List<Map<String, Any?>> =
@@ -551,14 +562,27 @@ abstract class EventScenariosTest {
     )
 
     @Test
-    fun aRunKnowsNothingOfAnotherRun() {
+    fun aSessionKnowsNothingOfAnotherSession() {
         send(arrival("EV-1", "PAC-1", "10:00"))
 
-        val other = "$run-other"
+        val other = newSession()
+        enroll(other, "$run-other")
         val reply = processor.record(other, "key-1", arrival("EV-1", "PAC-1", "10:00"))
 
         assertEquals("accepted" to null, outcome(reply))
-        assertEquals(1, rows(processor.history(other), "transitions").size)
+        assertEquals(1, rows(requireNotNull(processor.history(other)), "transitions").size)
         assertEquals(1, rows(history(), "transitions").size)
+    }
+
+    @Test
+    fun withoutASessionNothingIsAppliedAndThereIsNoHistory() {
+        val stranger = newSession()
+
+        val reply = processor.record(stranger, "key-1", arrival("EV-1", "PAC-1", "10:00"))
+
+        assertEquals(401, reply.status)
+        assertEquals("""{"code":"session_required"}""", reply.body)
+        assertEquals(null, processor.history(stranger))
+        assertEquals(0, history()["revision"])
     }
 }

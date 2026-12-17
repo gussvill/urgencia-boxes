@@ -15,7 +15,21 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory
  * tests of the HTTP layer. The store keeps every rule the SQL schema enforces except the unique indexes.
  */
 class EventProcessorTest : EventScenariosTest() {
-    class MemoryStore : EventStore {
+    /** The runs of one session, the last one being the active one. */
+    open class Directory {
+        private val runs = HashMap<String, MutableList<RunRef>>()
+
+        open fun active(session: String): RunRef? = runs[session]?.lastOrNull()
+
+        /** Gives the session a new active run, which is its first one if it had none. */
+        fun add(session: String, runId: String) {
+            val owned = runs.getOrPut(session) { ArrayList() }
+            owned.add(RunRef(runId, owned.size + 1))
+        }
+    }
+
+    /** [directory] says which sessions exist and which run each one acts on. */
+    class MemoryStore(val directory: Directory = Directory()) : EventStore {
         private val guard = ReentrantLock()
         private val states = HashMap<String, RunState>()
         private val actions = HashMap<Pair<String, String>, StoredReply>()
@@ -23,6 +37,10 @@ class EventProcessorTest : EventScenariosTest() {
         private val released = HashSet<Pair<String, Long>>()
 
         override fun <T> transaction(work: () -> T): T = guard.withLock(work)
+
+        override fun lockSession(session: String): Boolean = directory.active(session) != null
+
+        override fun activeRun(session: String): RunRef? = directory.active(session)
 
         // Reading a run that has no state yet answers its origin and stores nothing; only the lock creates it.
         override fun run(runId: String, now: Instant): RunState = states[runId] ?: RunState(runId, 0, RunClock.ORIGIN, now, 0, 0)
@@ -65,13 +83,17 @@ class EventProcessorTest : EventScenariosTest() {
 
     override fun open(): EventProcessor = EventProcessor(store, clock)
 
+    override fun enroll(session: String, runId: String) = store.directory.add(session, runId)
+
+    override fun startRun(session: String, runId: String) = store.directory.add(session, runId)
+
     @Test
     fun thePrimaryConstructorTakesTheClockOfTheApplicationOrFallsBackToUtc() {
         val withoutClock = StaticListableBeanFactory().getBeanProvider(Clock::class.java)
         val fallback = EventProcessor(store, withoutClock)
 
-        assertEquals("accepted" to null, outcome(fallback.record(run, "key-1", arrival("EV-1", "PAC-1", "10:00"))))
-        val confirmed = Instant.parse(fallback.history(run)["serverTime"] as String)
+        assertEquals("accepted" to null, outcome(fallback.record(session, "key-1", arrival("EV-1", "PAC-1", "10:00"))))
+        val confirmed = Instant.parse(requireNotNull(fallback.history(session))["serverTime"] as String)
         assertTrue(Duration.between(confirmed, Instant.now()).abs() < Duration.ofMinutes(5))
     }
 }

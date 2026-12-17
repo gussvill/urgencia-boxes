@@ -119,6 +119,24 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         return EventProcessor(JdbcEventStore(JdbcClient.create(source), TransactionTemplate(DataSourceTransactionManager(source))), clock)
     }
 
+    private fun sessions(): JdbcSessionStore {
+        val source = Database.dataSource()
+        return JdbcSessionStore(JdbcClient.create(source), TransactionTemplate(DataSourceTransactionManager(source)))
+    }
+
+    override fun enroll(session: String, runId: String) {
+        val sessions = sessions()
+        sessions.transaction {
+            sessions.addSession(StoredSession(session, clock.now, clock.now, Budget(clock.now, 0)))
+            sessions.addRun(session, Run(runId, 1, 0))
+        }
+    }
+
+    override fun startRun(session: String, runId: String) {
+        val sessions = sessions()
+        sessions.transaction { sessions.addRun(session, Run(runId, sessions.activeRun(session).ordinal + 1, 0)) }
+    }
+
     private fun stored(receipt: Long, id: String, visit: String, kind: EventKind, box: String?, to: String, original: Boolean = true) = StoredEvent(
         receipt, id, original, "PAC-$visit", kind, Instant.parse("2026-12-16T13:00:00Z"), null, box, Outcome.ACCEPTED, null,
         visit, receipt, "from", to, if (kind == EventKind.CARE_START) true else null,
@@ -239,13 +257,13 @@ class PostgresEventProcessorTest : EventScenariosTest() {
         val broken = EventProcessor(failing, clock)
         val arrival = arrival("EV-1", "PAC-1", "10:00")
 
-        assertThrows(IllegalStateException::class.java) { broken.record(run, "key-1", arrival) }
+        assertThrows(IllegalStateException::class.java) { broken.record(session, "key-1", arrival) }
 
         assertEquals(0L, countIn("run_state"))
         assertEquals(0L, countIn("received_event"))
         assertEquals(0L, countIn("event_action"))
-        assertEquals("accepted" to null, outcome(broken.record(run, "key-1", arrival)))
-        assertEquals("accepted" to null, outcome(broken.record(run, "key-1", arrival)))
+        assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
+        assertEquals("accepted" to null, outcome(broken.record(session, "key-1", arrival)))
         val history = history()
         assertEquals(1, history["revision"])
         assertEquals(1, rows(history, "transitions").size)

@@ -30,11 +30,14 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
 
     private val json = JsonMapper()
 
-    fun record(runId: String, key: String, event: IncomingEvent): Reply = store.transaction {
-        val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
-        val run = store.lock(runId, now)
+    /** Applies [event] to the active run of [session]. Without a session there is no run, so nothing is applied. */
+    fun record(session: String, key: String, event: IncomingEvent): Reply = store.transaction {
+        val now = now()
+        val active = (if (store.lockSession(session)) store.activeRun(session) else null)
+            ?: return@transaction failure(401, "session_required")
+        val run = store.lock(active.runId, now)
         val digest = digest(event)
-        val earlier = store.action(runId, key)
+        val earlier = store.action(run.runId, key)
         when {
             earlier == null -> receive(run, key, digest, event, now)
             earlier.digest == digest -> Reply(earlier.status, earlier.body)
@@ -42,15 +45,20 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         }
     }
 
+    /** The history of the active run of [session], or null when the session has none. A read never writes. */
+    fun history(session: String): Map<String, Any?>? = store.transaction {
+        store.activeRun(session)?.let { historyOfRun(it.runId) }
+    }
+
     /** The coherent view of the run: its last revision with every event received up to it. */
-    fun history(runId: String): Map<String, Any?> = store.transaction {
-        val state = store.run(runId, clock.instant().truncatedTo(ChronoUnit.MICROS))
+    fun historyOfRun(runId: String): Map<String, Any?> = store.transaction {
+        val state = store.run(runId, now())
         HistoryView.document(state, store.events(runId, state.receipts))
     }
 
     /** The closed prefix of the events received up to [cutoff]. See [HistoryView.cut]. */
     fun cut(runId: String, cutoff: Instant): List<StoredEvent> = store.transaction {
-        val state = store.run(runId, clock.instant().truncatedTo(ChronoUnit.MICROS))
+        val state = store.run(runId, now())
         HistoryView.cut(store.events(runId, state.receipts), cutoff)
     }
 
@@ -99,6 +107,8 @@ class EventProcessor(private val store: EventStore, private val clock: Clock) {
         store.record(runId, key, StoredReply(digest, reply.status, reply.body))
         return reply
     }
+
+    private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 
     private fun limit(run: RunState, at: Instant): String? = when {
         at > RunClock.ORIGIN + RunClock.HORIZON -> "clock_horizon_exceeded"

@@ -15,10 +15,12 @@ import tools.jackson.databind.json.JsonMapper
  * cut and of the whole day are compared with the figures of the package and with a count taken from the raw lines.
  */
 class OfficialPackageContrastTest {
+    private val session = "a".repeat(64)
+    private val run = "run-official"
     private val eventsPath = System.getenv("URGENCY_OFFICIAL_EVENTS")?.takeIf { it.isNotBlank() }
     private val examplesPath = System.getenv("URGENCY_OFFICIAL_EXAMPLES")?.takeIf { it.isNotBlank() }
-    private val processor = EventProcessor(EventProcessorTest.MemoryStore(), EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z")))
-    private val run = "run-official"
+    private val store = EventProcessorTest.MemoryStore().also { it.directory.add(session, run) }
+    private val processor = EventProcessor(store, EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z")))
 
     private class Day(val lines: List<String>, val example: Map<*, *>)
 
@@ -33,7 +35,7 @@ class OfficialPackageContrastTest {
         lines.forEachIndexed { index, line ->
             val fields = requireNotNull(JsonlEventAdapter.normalizeLine(line)) { "line ${index + 1} is not an event" }
             val event = requireNotNull(EventInput.event(fields)) { "line ${index + 1} is outside the schema" }
-            assertEquals(200, processor.record(run, "line-$index", event).status, "line ${index + 1}")
+            assertEquals(200, processor.record(session, "line-$index", event).status, "line ${index + 1}")
         }
     }
 

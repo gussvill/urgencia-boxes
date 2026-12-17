@@ -2,12 +2,21 @@ package dev.urgencia.app
 
 import java.time.Instant
 
+/** The run that an action applies to: the active run of a session is the one with the highest ordinal. */
+data class RunRef(val runId: String, val ordinal: Int)
+
 /**
  * Storage of the events of a run. Every call except [transaction] runs inside one, and [lock] keeps the run
  * until it ends, which serializes the writers of a run.
  */
 interface EventStore {
     fun <T> transaction(work: () -> T): T
+
+    /** Keeps the session until the transaction ends. False when the session no longer exists. */
+    fun lockSession(session: String): Boolean
+
+    /** The active run of the session, or null when the session has none. */
+    fun activeRun(session: String): RunRef?
 
     /**
      * The state of the run. A run that never had events is at its origin with revision 0, and reading it stores

@@ -33,14 +33,13 @@ Por ejemplo, tras una llegada a las 11:00, un alta rechazada fechada a las 13:30
 
 ## HTTP
 
-`POST /api/v1/events` recibe un evento del contrato y la cabecera `Idempotency-Key`. Las comprobaciones siguen este orden, y cada respuesta de error es `{"code": ...}`:
+`POST /api/v1/events` recibe un evento del contrato y la cabecera `Idempotency-Key`. Antes de la ruta actúan los guardianes de la frontera pública (origen publicado, tamaño del cuerpo, sesión, token CSRF y cuotas), que son los mismos de todas las rutas de `/api/v1`: responden 403 `origin_rejected`, 413 `payload_too_large` (el cuerpo supera 16 KiB o no declara su tamaño), 401 `session_required`, 403 `csrf_rejected` y 429. El contrato declara esos estados, y el 503, una sola vez para toda la API; la ruta no repite ninguno. Después, la ruta comprueba en este orden, y cada respuesta de error es `{"code": ...}`:
 
 | Estado | Código | Causa |
 | --- | --- | --- |
-| 401 | `session_required` | No hay un turno activo para la petición |
+| 401 | `session_required` | La sesión ya no tiene un turno activo |
 | 415 | `unsupported_media_type` | El cuerpo no es `application/json` |
 | 400 | `idempotency_key_required` | Falta la clave, está repetida o mide más de 256 caracteres |
-| 413 | `payload_too_large` | El cuerpo supera 16 KiB |
 | 400 | `malformed_body` | UTF-8 inválido, JSON truncado, varios objetos o claves repetidas |
 | 422 | `invalid_event` | El objeto no cumple el esquema (categoría fuera de 1 a 5, inicio sin box, campos de más) |
 | 409 | `idempotency_conflict` | La misma clave llegó antes con otro contenido |
@@ -53,7 +52,7 @@ Con éxito responde 200 y `{"outcome": "accepted" | "duplicate" | "rejected", "r
 
 ## Turno de la petición
 
-El turno nunca sale de la petición. Las rutas lo piden a un bean `RunScope`, que debe resolver el turno activo desde la sesión autenticada. Sin ese bean, o si devuelve `null`, ambas rutas responden 401. La capa de sesiones aporta esa implementación al integrarse; las pruebas usan un `RunScope` que lee un encabezado.
+El turno nunca sale de la petición: es el turno activo de la sesión que el guardián de sesión autenticó con la cookie. Las rutas lo piden a `RunScope`, que es la única costura y devuelve la sesión de la petición; el procesador resuelve desde ella el turno activo, el mayor `ordinal` de la sesión. Sin sesión, o si la sesión ya no existe, ambas rutas responden 401. Ningún encabezado ni parámetro de la petición elige el turno. Si la sesión empieza otro escenario, las rutas pasan a operar sobre el turno nuevo desde la petición siguiente.
 
 ## Almacenamiento
 
@@ -79,8 +78,10 @@ Si la imagen no está descargada, `postgresTest` falla enseguida sin descargarla
 
 Una prueba opcional, `OfficialPackageContrastTest`, contrasta el motor con el día oficial. Lee las rutas de los dos archivos de las variables `URGENCY_OFFICIAL_EVENTS` (el JSONL de eventos) y `URGENCY_OFFICIAL_EXAMPLES` (los ejemplos de aceptación), pasa cada línea por el adaptador y el procesador, y compara recuentos e identificadores (161 registros, 152 aceptados, 5 duplicados y 4 rechazados a las 12:00; 311, 298, 9 y 4 en la jornada). Sin las dos variables se omite, y el repositorio no guarda nada del paquete.
 
+Las pruebas HTTP (`EventsHttpTest` con almacenes en memoria y `PostgresApplicationTest` sobre PostgreSQL) pasan por la sesión real: piden el token a `bootstrap`, abren la sesión con `Origin`, y envían cookie, `X-CSRF-Token` y `Origin` en cada escritura. No hay ninguna cabecera de prueba que elija el turno.
+
 Límites conocidos:
 
-- El reinicio que se prueba es el de la aplicación sobre los mismos datos, no el de los contenedores del stack. La suite del stack completo con sesiones se añade cuando la capa de sesiones esté integrada.
+- El reinicio que se prueba es el de la aplicación sobre los mismos datos, no el de los contenedores del stack.
 - Las métricas `overdueVisits` y `excessSeconds` del historial valen siempre 0, igual que `attempts` y `retries`: este procesador no modela esperas vencidas ni exceso sobre el objetivo. Se calculan cuando la cola y los tiempos objetivo lo permitan.
 - La importación del JSONL no está conectada al procesador: el adaptador normaliza cada línea y quien quiera aplicarla debe enviarla a `POST /api/v1/events`.
