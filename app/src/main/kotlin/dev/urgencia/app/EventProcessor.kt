@@ -108,6 +108,30 @@ class EventProcessor(
 
     private class Refused(val code: String) : RuntimeException(code)
 
+    /**
+     * Applies the [events] of a scenario, in order, to the live run [runId] that was just opened, and moves its clock
+     * to [until]. The events are the scenario's own, so none of them may be refused. Nothing is recorded under a key,
+     * because no request asked for them one by one.
+     */
+    fun seed(runId: String, events: List<IncomingEvent>, until: Instant) {
+        store.transaction {
+            val now = now()
+            val tracker = queue.session(store.lock(runId, now)) { emptyList() }
+            events.forEach { event ->
+                val reply = receive(null, store.lock(runId, now), digest(event), event, now, tracker)
+                check(reply.status == 200 && json.readTree(reply.body).get("outcome").asString() == Outcome.ACCEPTED.wire) {
+                    "The scenario event ${event.eventId} was not admitted"
+                }
+            }
+            val run = store.lock(runId, now)
+            if (until > run.clock) {
+                tracker.before(until, run.receipts, Place.CLOCK)
+                tracker.after()
+                store.save(RunState(runId, run.revision + 1, until, now, run.receipts, tracker.last))
+            }
+        }
+    }
+
     /** Stores the cut of the replay at [at]: the rows received so far and the queue read at that instant. */
     private fun snapshot(runId: String, name: String, at: Instant) {
         val state = store.run(runId, at)

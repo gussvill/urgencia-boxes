@@ -143,6 +143,9 @@ class QueueHttpTest(
     private fun import(session: Session?, bytes: ByteArray, status: Int = 202, key: String? = "key-${++keys}") =
         write(session, "imports", "POST /api/v1/imports", bytes, "application/x-ndjson", status, key)
 
+    private fun scenario(session: Session, name: String, status: Int = 201, key: String = "key-${++keys}") =
+        write(session, "scenarios", "POST /api/v1/scenarios", """{"scenario":"$name"}""".toByteArray(), "application/json", status, key)
+
     private fun evidence(session: Session?, runId: String, status: Int = 200) =
         read(session, "runs/$runId/evidence", "GET /api/v1/runs/{runId}/evidence", status)
 
@@ -260,6 +263,38 @@ class QueueHttpTest(
         assertEquals(runs.last(), read(session, "history", "GET /api/v1/history").text("runId"))
         runs.forEach { assertEquals("replay", evidence(session, it).text("mode")) }
         assertEquals("live", evidence(session, session.run).text("mode"))
+    }
+
+    @Test
+    fun theQueueScenarioStartsAtElevenFiveAndTheSaturationOneAtTenFiftyFive() {
+        val session = open()
+
+        val started = scenario(session, "queue", key = "scenario-key")
+        val queue = read(session, "queue", "GET /api/v1/queue").document()
+
+        assertNotEquals(session.run, started.text("runId"))
+        assertEquals(started.text("runId"), queue["runId"])
+        assertEquals("2026-12-16T11:05:00-03:00", queue["simulatedAt"])
+        assertEquals("live", queue["mode"])
+        assertEquals(listOf("PAC-103", "PAC-104", "PAC-101", "PAC-102"), (queue["items"] as List<*>).map { (it as Map<*, *>)["patientId"] })
+        assertEquals(started.body(), scenario(session, "queue", key = "scenario-key").body())
+        assertEquals("""{"code":"idempotency_conflict"}""", scenario(session, "saturation", 409, "scenario-key").body())
+
+        val saturated = scenario(session, "saturation")
+        val alerts = read(session, "alerts", "GET /api/v1/alerts").document()
+
+        assertNotEquals(started.text("runId"), saturated.text("runId"))
+        assertEquals(saturated.text("runId"), read(session, "history", "GET /api/v1/history").text("runId"))
+        assertEquals(
+            listOf("2026-12-16T10:55:00-03:00"),
+            (alerts["items"] as List<*>).map { it as Map<*, *> }.filter { it["type"] == "saturation" }.map { it["at"] },
+        )
+        // The shift goes on from the scenario: the next event and the clock act on its run.
+        assertEquals("""{"outcome":"accepted","reason":null}""", event(session).body())
+        assertEquals("live", evidence(session, started.text("runId")).text("mode"))
+        // The scenarios of the other services are not started by this one.
+        assertEquals("""{"code":"scenario_unavailable"}""", scenario(session, "retry", 422).body())
+        assertEquals("""{"code":"scenario_unavailable"}""", scenario(session, "outage", 422).body())
     }
 
     @Test

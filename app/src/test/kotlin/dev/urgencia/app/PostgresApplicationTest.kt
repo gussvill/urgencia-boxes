@@ -191,6 +191,33 @@ class PostgresApplicationTest {
     }
 
     @Test
+    fun aScenarioOfTheQueueIsLoadedInTheTransactionThatOpensItsRunAndItsRevisionIsTheOneEveryReadReports() = running { port ->
+        val session = open(port)
+
+        val started = scenario(port, session, "key-queue", "queue")
+        assertEquals(201, started.statusCode())
+        val run = json.readTree(started.body()).get("runId").asString()
+        val revision = json.readTree(started.body()).get("revision").asInt()
+
+        // Eight events and the advance of the clock to 11:05: nine revisions, the same in every place that reports one.
+        assertEquals(9, revision)
+        val reads = listOf("history", "queue", "alerts", "bootstrap", "runs/$run/evidence").map { json.readTree(get(port, session, it)) }
+        assertEquals(List(5) { revision }, reads.map { it.get("revision").asInt() })
+        assertEquals(List(5) { run }, listOf(reads[0], reads[1], reads[2], reads[3], reads[4]).map { it.get("runId").asString() })
+        assertEquals(
+            listOf("PAC-103", "PAC-104", "PAC-101", "PAC-102"),
+            reads[1].get("items").map { it.get("patientId").asString() },
+        )
+        assertEquals(started.body(), scenario(port, session, "key-queue", "queue").body())
+        assertEquals(8, count("SELECT count(*) FROM received_event WHERE run_id = '$run'"))
+        assertEquals(1, count("SELECT count(*) FROM queue_escalation WHERE run_id = '$run'"))
+        assertEquals(3, count("SELECT count(*) FROM queue_alert WHERE run_id = '$run'"))
+        assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$run')"))
+        assertEquals(422, scenario(port, session, "key-retry", "retry").statusCode())
+        assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$run')"))
+    }
+
+    @Test
     fun theMigrationsApplyInOrderToAnEmptyDatabaseAndTheEventsHangFromTheRunsOfTheSessions() = running {
         fun column(query: String, vararg values: String): List<String> = DriverManager.getConnection(
             PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -118,6 +119,7 @@ abstract class QueueScenariosTest {
     protected val run = "run-" + UUID.randomUUID().toString().take(8)
     protected lateinit var processor: EventProcessor
     protected lateinit var service: QueueService
+    protected lateinit var scenarios: QueueScenarios
     private val json = JsonMapper()
     private var keys = 0
 
@@ -145,6 +147,7 @@ abstract class QueueScenariosTest {
         val recorder = QueueRecorder(storage.records)
         processor = EventProcessor(storage.events, clock, recorder)
         service = QueueService(storage.events, recorder, clock)
+        scenarios = QueueScenarios(processor)
     }
 
     /** The session that owns [runId], which a first write makes exist with that run as its active one. */
@@ -985,5 +988,74 @@ abstract class QueueScenariosTest {
         assertEquals(longest, rise["visitId"])
         assertEquals("timer-${rise["sequence"]}", rise["correlationId"])
         assertTrue((rise["correlationId"] as String).length <= 128)
+    }
+
+    // The scenarios a session can start besides the empty one: what the new run holds when it begins.
+
+    /** A document of [runId] with the id of the run replaced, so two runs that did the same give the same text. */
+    private fun anonymous(document: Map<String, Any?>, runId: String): String = json.writeValueAsString(document).replace(runId, "RUN")
+
+    @Test
+    fun scn001_theQueueScenarioStartsAtElevenFiveWithTheFourPeopleOfTheIsolatedCase() {
+        val started = "$run-queue"
+        sessionOf(started)
+        isolatedCase()
+        advanceTo("11:05")
+
+        scenarios.load(started, "queue")
+
+        assertEquals(wire("11:05"), queue(started)["simulatedAt"])
+        assertEquals(listOf("PAC-103", "PAC-104", "PAC-101", "PAC-102"), patients(queue(started)))
+        assertEquals(listOf(2700L, 14_700L, 3900L, 3600L), rows(queue(started), "items").map { number(it, "waitSeconds") })
+        assertEquals(listOf(2100L, 7500L, 300L, 0L), rows(queue(started), "items").map { number(it, "excessSeconds") })
+        assertEquals("live", queue(started)["mode"])
+        assertEquals(anonymous(queue(), run), anonymous(queue(started), started))
+        assertEquals(anonymous(alerts(), run), anonymous(alerts(started), started))
+        assertEquals(anonymous(history(), run), anonymous(history(started), started))
+        assertEquals(1, escalationsOf(started).size)
+        assertEquals(
+            "escalada de C4 a C3: espera 245 min > 2 x 120 min",
+            item(queue(started), "PAC-104")["reason"],
+        )
+    }
+
+    @Test
+    fun scn007_theSaturationScenarioStartsAtTenFiftyFiveWithFiveC3AndTheAlertOfTheFifth() {
+        val started = "$run-saturation"
+        sessionOf(started)
+        for ((patient, time) in listOf("PAC-201" to "10:30", "PAC-202" to "10:35", "PAC-203" to "10:40", "PAC-204" to "10:45", "PAC-205" to "10:55")) {
+            waiting(patient, time, 3)
+        }
+
+        scenarios.load(started, "saturation")
+
+        assertEquals(wire("10:55"), queue(started)["simulatedAt"])
+        assertEquals(5, patients(queue(started)).size)
+        assertEquals(listOf(wire("10:55")), saturations(started))
+        assertEquals(anonymous(queue(), run), anonymous(queue(started), started))
+        assertEquals(anonymous(alerts(), run), anonymous(alerts(started), started))
+        assertEquals(anonymous(history(), run), anonymous(history(started), started))
+        // The hour between alerts counts from the first one: the next is due at 11:55.
+        advanceTo("11:54:59", started)
+        assertEquals(listOf(wire("10:55")), saturations(started))
+        advanceTo("11:55", started)
+        assertEquals(listOf(wire("10:55"), wire("11:55")), saturations(started))
+    }
+
+    @Test
+    fun theScenariosOfTheQueueAreTheOnlyOnesTheLoaderOffers() {
+        assertEquals(listOf(true, true), listOf("queue", "saturation").map(scenarios::offers))
+        assertEquals(listOf(false, false, false, false), listOf("empty", "retry", "outage", "unknown").map(scenarios::offers))
+    }
+
+    @Test
+    fun aScenarioThatCannotBeLoadedLeavesNoEventInTheRun() {
+        val started = "$run-failed"
+        sessionOf(started)
+
+        val failure = assertThrows<IllegalArgumentException> { scenarios.load(started, "retry") }
+
+        assertEquals("unknown scenario", failure.message)
+        assertEquals(0, number(queue(started), "revision"))
     }
 }

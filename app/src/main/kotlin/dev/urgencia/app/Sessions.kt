@@ -4,6 +4,8 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 
 /** A rejection that is safe to show: the code never carries input, identifiers or infrastructure details. */
@@ -15,9 +17,21 @@ class Access(val csrfToken: String, val run: Run?)
 
 class OpenedSession(val cookie: String, val access: Access)
 
-/** Anonymous sessions on the real clock. The simulated clock of a run never extends or expires them. */
+/**
+ * Anonymous sessions on the real clock. The simulated clock of a run never extends or expires them. A scenario other
+ * than the empty one is loaded into its new run by [scenarios], in the transaction that opens the run.
+ */
 @Service
-class Sessions(private val store: SessionStore, private val clock: Clock, private val limits: SessionLimits) {
+class Sessions(
+    private val store: SessionStore,
+    private val clock: Clock,
+    private val limits: SessionLimits,
+    private val scenarios: ScenarioLoader = ScenarioLoader.NONE,
+) {
+    @Autowired
+    constructor(store: SessionStore, clock: Clock, limits: SessionLimits, scenarios: ObjectProvider<ScenarioLoader>) :
+        this(store, clock, limits, scenarios.getIfAvailable { ScenarioLoader.NONE })
+
     // Read once and kept. Concurrent first requests may repeat the query, but none of them waits for another.
     private val signingKey by lazy(LazyThreadSafetyMode.PUBLICATION) { store.transaction { store.signingKey() } }
 
@@ -109,8 +123,12 @@ class Sessions(private val store: SessionStore, private val clock: Clock, privat
     }
 
     private fun startRun(digest: String, scenario: String): Run {
-        if (scenario != "empty") throw ApiFailure(422, "scenario_unavailable")
-        return nextRun(digest)
+        if (scenario != "empty" && !scenarios.offers(scenario)) throw ApiFailure(422, "scenario_unavailable")
+        val run = nextRun(digest)
+        if (scenario == "empty") return run
+        scenarios.load(run.runId, scenario)
+        // The scenario moved the revision of the run, and the answer is the run as it begins.
+        return store.ownedRun(digest, run.runId) ?: run
     }
 
     /**
