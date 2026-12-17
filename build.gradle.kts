@@ -239,9 +239,9 @@ tasks.register<Exec>("e2eTest") {
 
 tasks.register<Exec>("infrastructureTest") {
     group = "verification"
-    description = "Validate the cloud definition offline and rehearse its tasks without deploying"
+    description = "Validate the cloud definition offline and rehearse its machine without deploying"
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
-    // Both suites rebuild the same :local tags, so they never run at the same time.
+    // Both suites rebuild the same :local tags and use the same port, so they never run at the same time.
     mustRunAfter("startupTest")
     commandLine("python3", "-B", "qa/tests/infrastructure.py")
     // The rehearsal starts containers, which are not reproducible task outputs.

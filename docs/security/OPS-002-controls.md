@@ -1,74 +1,82 @@
 # OPS-002 · Controles de seguridad de la publicación
 
-Alcance: definición de `infra/` para una publicación privada y reversible (SCN-015). Las pruebas viven en
-`qa/tests/infrastructure.py` (tarea Gradle `infrastructureTest`) y usan solo datos sintéticos, sin red, cuenta
+Alcance: definición de `infra/` para publicar la demo en una sola máquina, cerrada y reversible (SCN-015). Las pruebas
+viven en `qa/tests/infrastructure.py` (tarea Gradle `infrastructureTest`) y usan solo datos sintéticos, sin red, cuenta
 ni credenciales del proveedor.
 
-Estado: **D** = comprobado en la definición, con un caso negativo que la altera y debe rechazarse; **L** = además
-ensayado con contenedores locales; **P** = pendiente de una cuenta autorizada (ENT-00 o ENT-04). Un control **D** o
-**L** no acredita el comportamiento del proveedor.
+Estado: **D** = comprobado en la definición, con un caso negativo que la altera y debe rechazarse con su motivo exacto;
+**L** = además ensayado con contenedores locales o con el proveedor simulado; **P** = pendiente de una cuenta autorizada
+(ENT-00 o ENT-04). Un control **D** o **L** no acredita el comportamiento del proveedor.
 
 ## Exposición
 
 | ID | Qué | Dónde | Cómo se prueba | Estado |
 |---|---|---|---|---|
-| E1 | Una sola dirección pública, HTTPS y cerrada por defecto | `network.json`, `Api` y `PublicAccess` | una única HTTP API en todas las plantillas; valor por defecto `disabled`; se rechaza una segunda API, abrirla por defecto o admitir otros orígenes | D, P |
-| E2 | Solo las cuatro rutas previstas | `network.json`, rutas | conjunto exacto; se rechaza `$default` | D, P |
-| E3 | Ningún recurso con entrada o salida propia a Internet | todas las plantillas | lista cerrada de tipos de recurso y de propiedades por tipo: una puerta de enlace, una dirección fija, una función o una propiedad no revisada hacen fallar la validación | D |
-| E4 | Balanceador interno, tareas y base sin dirección pública | `network.json`, `services.json`, `probe.json`, `restore.json` | atributo de cada recurso y caso negativo de cada clase | D, P |
-| E5 | Solo los flujos de red revisados, en ambos sentidos | grupos de seguridad | conjunto exacto de origen, destino y puerto para entrada y salida; cada componente queda unido a su propio grupo; se rechazan reglas abiertas y la salida por defecto | D, P |
-| E6 | La web atiende solo el nombre publicado y los dos de las sondas de salud: `127.0.0.1:8080` y las direcciones de la subred privada en el puerto 8080 | `services.json`, arranque de web y `PublicHost` | con la configuración real de Nginx, el nombre público da 200 y otros cuatro dan 421; la sonda del balanceador da 200. Con otro nombre en `PublicHost`, solo se atiende ese. Se rechaza un valor por defecto o un patrón abiertos | L, P |
-| E7 | Registro de acceso sin dirección IP, cookies ni cuerpos | `network.json`, `Stage` | lista cerrada de campos | D |
-| E8 | Límite de frecuencia propio en cada ruta pública | `network.json`, `Stage`; `plan.json`, `traffic` | los límites de la plantilla son los del plan; se rechaza subirlos, quitar los de una ruta o un valor general mayor | D, P |
-| E9 | El destino de ENT-00 no repite texto peligroso | `probe.json` | solo repite nombre, ruta y esquema con caracteres seguros; comillas y etiquetas dan `unexpected` y la respuesta sigue siendo un JSON válido | L |
+| E1 | Una sola dirección pública, HTTPS, cerrada y sin máquina por defecto | `demo.json`, `Distribution`, `PublicAccess`, `Power` | valores por defecto y condiciones exactas; se rechaza abrirla por defecto, admitir HTTP o añadir otro nombre | D, P |
+| E2 | Solo las rutas previstas | `web/nginx.conf` | con la configuración real, las rutas internas no responden. El proveedor no cobra excedentes por las demás, ver G3 | L |
+| E3 | Ningún recurso fuera de los revisados | las dos plantillas | lista cerrada de tipos y de propiedades por tipo, y una sola máquina, distribución, programación y grupo de seguridad | D |
+| E4 | La máquina solo admite a CloudFront, en el puerto 8080, sin SSH | `demo.json`, `MachineGroup` | regla exacta; se rechazan otro puerto, una dirección abierta, una clave de acceso u otra interfaz. ENT-00 comprueba que no responde directamente | D, P |
+| E5 | Los contenedores no inician conexiones hacia fuera y la máquina solo por HTTPS | `compose.cloud.yaml`, red `edge`; `MachineGroup` | topología resuelta por Compose, opción de la red creada y salida exacta del grupo | D, L, P |
+| E6 | La web atiende solo el nombre publicado y el local de la sonda | `compose.cloud.yaml`, arranque de web | con la configuración real de Nginx, el nombre público da 200 y otros tres dan 421 | L, P |
+| E7 | Sin registro de visitas | `demo.json`, `Distribution` y `Firewall` | se rechaza activarlo | D |
+| E8 | Las respuestas de un visitante no llegan a otro | `demo.json`, reglas de caché | solo se guardan los archivos de `/assets/`; se rechaza guardar lo demás o los errores | D, P |
 
 ## Transporte
 
 | ID | Qué | Dónde | Cómo se prueba | Estado |
 |---|---|---|---|---|
-| T1 | HTTPS verificado entre la dirección pública y el balanceador | `network.json`, `PrivateHttps`, `Listener`, `Integration` | valor por defecto `https`, regla que exige certificado y nombre, y verificación de ese nombre | D, P |
-| T2 | TLS con verificación completa hacia la base | `services.json`, `restore.json` | se exige `verify-full` con la raíz indicada en los tres servicios y en las tareas de un solo uso; se rechazan `require`, `prefer`, `verify-ca`, `disable`, la falta de la raíz y los parámetros añadidos a la dirección. Contra un servidor que solo acepta TLS, todas las conexiones de los tres servicios figuran cifradas | D, L, P |
+| T1 | El tramo entre CloudFront y la máquina es una decisión registrada | `OriginLeg` y `originLeg` de la autorización | sin valor por defecto; se rechazan un parámetro distinto de lo aprobado y otro destino. En modo `http` va sin cifrar, ver limitaciones | D, P |
 
 ## Identidad y secretos
 
 | ID | Qué | Dónde | Cómo se prueba | Estado |
 |---|---|---|---|---|
-| S1 | Ninguna credencial escrita: las genera el proveedor | `services.json` | se rechaza un valor fijo en un secreto o en la base. Las variables en claro salen de una lista cerrada, con su valor esperado: un nombre nuevo, una dirección con credenciales o una orden de arranque distinta hacen fallar la validación | D |
-| S2 | Cada tarea lee solo sus secretos y su repositorio | roles de ejecución | acciones y recursos exactos, sin importar cómo se escriban; se rechazan listas con comodín, `NotAction`, `NotResource` y comodines dentro de `Fn::Sub` o `Fn::Join`; solo las tareas pueden asumir el rol | D |
-| S3 | Los procesos no tienen permisos en la cuenta ni consola remota | tareas y servicios | ausencia de rol de aplicación y de ejecución remota | D |
-| S4 | El aprovisionamiento funciona sin superusuario y se puede repetir | `services.json`, `ProvisionTaskDefinition` | dos ejecuciones seguidas y propietario de cada esquema; ninguna salida contiene una credencial | L |
-| S5 | Sin identidad corporativa ni datos privados en recursos, textos y metadatos | `infra/`, documentos, imágenes | nombres y etiquetas de una lista cerrada; búsqueda de correos, cuentas, claves, rutas, dominios y razones sociales, sin distinguir mayúsculas y comparando el dominio completo. `--identity` añade los términos privados, las versiones anteriores de cada archivo, sus rutas y los mensajes y autores del historial. Se prueba con un repositorio sintético que contiene un archivo ya borrado | L |
-| S6 | Solo secciones, funciones y tipos revisados en las plantillas | `validate.py` | se rechazan `Transform`, `Fn::Transform`, referencias dinámicas, secciones nuevas, puntos de conexión a otros servicios, `Retain` y una copia como origen de la base fuera de `restore.json` | D |
+| S1 | Las credenciales se generan en la máquina y no salen de ella | `scripts/runtime.py`, carpeta privada | el ensayo comprueba que ninguna salida las contiene y que el reinicio diario las conserva | L |
+| S2 | La máquina solo lee su versión y sus repositorios, y el retiro solo elimina esa máquina | `MachineRole`, `RetirementRole` | cada rol se compara completo; se rechazan comodines, `NotAction`, otra entidad y un rol adicional | D |
+| S3 | Los contenedores no alcanzan las credenciales de la máquina | `MachineDefaults` | testigo obligatorio y un solo salto; se rechaza relajarlos | D, P |
+| S4 | Mismo endurecimiento que en local | `compose.cloud.yaml` | lista cerrada de diferencias entre las dos topologías que resuelve Compose | L |
+| S5 | Sin identidad corporativa ni datos privados en recursos, textos y metadatos | `infra/`, documentos, imágenes | nombres y etiquetas de una lista cerrada. `--identity` recorre archivos, versiones anteriores, rutas, mensajes, autores y nombres en todas las ramas y etiquetas. Se prueba con repositorios sintéticos que la esconden en cada lugar | L |
+| S6 | Solo secciones, funciones y tipos revisados en las plantillas | `validate.py` | se rechazan `Transform`, referencias dinámicas, secciones nuevas, `Retain` y nombres repetidos | D |
 
-## Imágenes, reversión y gasto
+## Imágenes y reversión
 
 | ID | Qué | Dónde | Cómo se prueba | Estado |
 |---|---|---|---|---|
-| R1 | Imágenes por digest, etiquetas inmutables y escaneo al subir | `foundation.json`, `services.json` | patrón de los parámetros, repositorio propio exacto y atributos de cada repositorio; el inventario coincide con cada `Dockerfile` y un arranque con otra forma falla | D, P |
-| R2 | Sin revisión publicable con escaneo incompleto, hallazgos críticos, hallazgos altos o medios sin decisión, otra plataforma o sin vuelta atrás | `validate.py --release` | registros alterados y con tipos incorrectos, que deben rechazarse con un mensaje | D, P |
-| R3 | Vuelta automática a la última revisión sana | servicios | atributo de cada servicio; el comportamiento se ensaya en ENT-04 | D, P |
-| R4 | Copias diarias, copia final y restauración comprobable en una instancia separada, sin abrir otro acceso | `services.json`, `restore.json` | atributos de la base. La tarea de comprobación se ensaya en local: marca, compara y falla si cambia el historial. La copia y la restauración del proveedor se prueban en ENT-04 | D, L, P |
-| R5 | Contenedores sin privilegios, con raíz de solo lectura y sin capacidades | tareas | atributos de cada contenedor y arranque real con ellos. La única excepción es el contenedor inicial que prepara los temporales y termina | L |
-| R6 | Imágenes para publicar en una plataforma fija | `scripts/build-images.sh`, tareas | con la variable, cada construcción pide `linux/amd64`; sin ella, el arranque local no cambia. Se rechaza otra arquitectura en las tareas | D |
-| G1 | Límite de gasto en CLP por fase, con alarmas y tope en la plantilla | `foundation.json`, `plan.json` | las cantidades y la clase de la base se contrastan con las plantillas; se rechaza un presupuesto mayor que el límite de su fase, un valor por defecto, una alarma ausente o una estimación sobre el límite | D, P |
-| G3 | El peor caso de la dirección pública cabe en el límite de la fase | `plan.json`, `validate.py` | todas las rutas en su límite durante toda la fase; se rechaza un tráfico o un tamaño de respuesta que lo superen. Los archivos de la web se miden en el ensayo | D, L, P |
-| G2 | ENT-00 y ENT-04 se autorizan por separado | `validate.py --phase` | sin aprobación ambas fallan; la aprobación de una no abre la otra; se rechazan precios que no sean números positivos, límites insuficientes, aprobaciones vencidas, retiros tardíos y parámetros distintos de lo aprobado | D |
+| R1 | Imágenes por digest, etiquetas inmutables y escaneo al subir | `foundation.json`, `demo.json` | patrones y atributos; el inventario coincide con cada `Dockerfile`; se rechaza un digest de ceros | D, P |
+| R2 | Solo se aplica lo que está en el registro de imágenes, escaneado y con vuelta atrás | `validate.py`, `release.json` | se rechazan digest distintos de los registrados, escaneos incompletos, hallazgos críticos y hallazgos altos o medios sin decisión | D, P |
+| R3 | Vuelta a las imágenes y los datos anteriores | `machine.py`, `publish.py back` | ensayo con una marca en la base: la actualización la conserva y la vuelta recupera lo que había antes. Una versión rota no reemplaza la copia buena | L, P |
+| R4 | Restauración comprobable en un contenedor separado y sin red | `machine.py verify` | compara todas las filas de los tres esquemas; se comprueba que nota cada cambio | L, P |
+| R5 | Un commit, una imagen | `publish.py push` | se rechaza un árbol con cambios; un commit ya subido conserva su imagen | L, P |
+| R6 | Imágenes de la arquitectura de la máquina | `build-images.sh`, `publish.py push` | se comprueba la arquitectura real antes de mover etiquetas y antes de subir | L |
+| R7 | Estado compartido que se recupera solo | `urgency-reset.timer`, `urgency-sync.timer` | el reinicio diario vacía la base y conserva las credenciales; la ronda de cinco minutos repara lo que no responde | L, P |
+
+## Gasto y retiro
+
+| ID | Qué | Dónde | Cómo se prueba | Estado |
+|---|---|---|---|---|
+| G1 | Límite de gasto en CLP por fase, con alarmas | `foundation.json`, `plan.json` | se rechazan un límite mayor, un valor por defecto, una alarma ausente, una fila sin control o una estimación sobre el límite | D, P |
+| G2 | ENT-00 y ENT-04 se autorizan por separado | `validate.py --phase` | sin aprobación ambas fallan y una no abre la otra; se rechazan precios y cambios fuera de rango, aprobaciones vencidas y parámetros distintos | D |
+| G3 | La dirección no se abre sin el plan gratuito activo | `publish.py change` | con el proveedor simulado, sin plan o con el plan pendiente sigue cerrada | L, P |
+| G4 | La máquina se elimina en la fecha aprobada sin nadie | `Retirement` y `urgency-sync` | fecha sin valor por defecto; se rechazan detenerla en vez de eliminarla, desactivar la programación u otra fecha. La máquina se apaga también si no puede leer su configuración | D, L, P |
+| G5 | Un procesador ocupado no cobra más | `Machine`, créditos `standard` | se rechaza `unlimited` | D |
 
 ## Limitaciones conocidas
 
-- Los tramos del balanceador a web y entre servicios usan HTTP dentro de la red privada.
-- En la nube las credenciales llegan como variables del proceso. En local llegan como archivos.
-- No se sabe qué nombre entrega API Gateway en `Host`. ENT-00 lo registra y `PublicHost` se ajusta antes de ENT-04.
-- La dirección pública no tiene cortafuegos de aplicación (WAF) ni autorización en sus rutas. Los límites de frecuencia
-  son aproximados y compartidos: quien abuse de la dirección puede dejar sin servicio a los demás visitantes.
-- Las alarmas de gasto llegan con retraso y no ejecutan acciones. No hay corte automático por presupuesto.
-- El peor caso de G3 supone que las solicitudes rechazadas no se cobran y que cada respuesta de la API ocupa 64 KB.
-- La comprobación de una copia compara esquemas, historiales de migración y una marca, no las filas de las tablas.
+- En modo `http` el tramo entre CloudFront y la máquina va sin cifrar, con la cookie de sesión incluida. Es una decisión
+  registrada para una demo con datos ficticios. El modo `private` cierra la máquina a Internet, pero también usa HTTP.
+- La lista de direcciones de CloudFront es común a todos sus clientes. Otra distribución podría apuntar a la máquina, y
+  entonces Nginx responde 421 porque el nombre no es el publicado.
+- Después del retiro, la antigua dirección IP puede pasar a otro cliente. La guía cierra la distribución el mismo día.
+- El certificado por defecto del proveedor admite versiones antiguas de TLS y no se puede cambiar sin dominio propio.
+- Los contenedores de la red `edge` pueden resolver nombres, que es un camino estrecho hacia fuera.
+- La API pública no tiene autorización hasta integrar las sesiones: cualquier visitante puede alterar la demo. El
+  reinicio diario limita cuánto dura. Nginx aún no conoce la dirección real del visitante ni limita por ella, y `/healthz`
+  responde desde fuera.
+- Todo vive en una máquina, una zona y un disco. Solo hay una copia, la anterior a la última actualización.
+- No hay vuelta automática a la versión anterior: una versión rota se reintenta hasta que alguien aplica otra.
+- PostgreSQL y Docker Compose se descargan de su origen público, fijados por digest y por suma. No pasan por el escaneo.
+- Las alarmas de gasto llegan con retraso y no cortan nada.
+- Las plantillas no se han contrastado con el esquema del proveedor. Los precios, las condiciones del plan gratuito y los
+  identificadores de las políticas administradas figuran en la guía como «Por comprobar».
 - `--identity` encuentra patrones y los términos que reciba. Un nombre propio que no esté en la lista no se detecta. Una
   muestra inventada en una versión anterior de las pruebas figura como revisada en `validate.py`.
-- Las plantillas no se han contrastado con el esquema del proveedor. Los nombres de propiedades se comparan con una
-  lista propia; un valor no admitido se detectaría al crear la revisión de cambios o al aplicarla.
-- Las tareas, la base y los puntos de conexión privados están en una sola zona para reducir el costo. Si esa zona
-  falla, la demo deja de funcionar.
-- Las credenciales entre servicios se entregan a cada tarea, pero exigirlas corresponde a la tarea de sesiones y
-  credenciales.

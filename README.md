@@ -54,7 +54,9 @@ La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 
 ## Publicación en AWS
 
-La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya sus tareas con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
+La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya la máquina con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
+
+La demo pública corre en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos vuelven al estado inicial, y la máquina se elimina sola en la fecha de retiro.
 
 ## Importación de eventos
 

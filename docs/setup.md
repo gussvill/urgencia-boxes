@@ -81,7 +81,7 @@ La verificación completa usa Gradle: `./gradlew startupTest` ejecuta dos arranq
 
 `./gradlew securityTest` levanta otro proyecto Compose aislado y comprueba las sesiones, la propiedad de los turnos, los límites, las credenciales de servicio y la forma de los errores. Los controles y sus valores están en [SEC-001](security/SEC-001-controls.md). Las dos tareas publican `127.0.0.1:8080`: ejecute antes `./dev down` si el entorno local está en marcha.
 
-`./gradlew infrastructureTest` revisa la definición de la publicación en AWS y ensaya sus tareas en una red local sin salida, sin cuenta ni credenciales. Reconstruye las imágenes `:local`, así que no conviene ejecutarla a la vez que `./dev up`. La publicación se describe en [aws.md](aws.md).
+`./gradlew infrastructureTest` revisa la definición de la publicación en AWS y ensaya la máquina con contenedores locales, sin cuenta ni credenciales. Reconstruye las imágenes `:local` y usa el puerto 8080, así que necesita la demo local detenida. La publicación se describe en [aws.md](aws.md).
 
 ## Parada sin pérdida de datos
 
