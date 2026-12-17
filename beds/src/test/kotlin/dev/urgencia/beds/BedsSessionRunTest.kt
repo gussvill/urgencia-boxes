@@ -1,5 +1,7 @@
 package dev.urgencia.beds
 
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.lang.reflect.Proxy
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcOperations
+import org.springframework.mock.web.MockHttpServletRequest
 
 /**
  * The turns of real sessions are named by Urgencia when a session opens them, so no deployment can list them. The
@@ -154,17 +157,46 @@ class BedsSessionRunTest {
         assertEquals(403, served(beds, session()))
     }
 
+    /**
+     * The instance starts again while the database cannot list the stored turns: whether a session turn has a place is
+     * not known, so every route answers the 503 of an outage, which can be repaired, and never the 403 of a turn that
+     * is not served. That holds for a turn the store already keeps too.
+     */
     @Test
     @Tag("SCN-020")
-    fun aStoreThatCannotListItsTurnsServesNoNewSessionTurn() {
+    fun aStoreThatCannotListItsTurnsIsAnOutageForTheSessionTurns() {
         val memory = MemoryRunStore()
-        val beds = limited(10, object : RunStore {
+        var down = false
+        val store = object : RunStore {
             override fun load(run: String): String? = memory.load(run)
 
             override fun save(run: String, state: String) = memory.save(run, state)
-        })
-        assertEquals(403, served(beds, session()))
-        assertEquals(200, beds.assign(headers("run-a", credential), body).statusCode.value())
+
+            override fun runs(): List<String> = if (down) throw UncheckedIOException(IOException("database down")) else memory.runs()
+        }
+        val known = session()
+        assertEquals(200, limited(10, store).assign(headers(known, credential), body).statusCode.value())
+        down = true
+        val simulator = BedSimulator(store, Pause {}, 7, true, 10, SimulationMode.SUCCESS)
+        val beds = BedsAvailability("shared", "", "", "run-a,run-b", credential, simulator, 10)
+        val controls = BedsInternalControls(beds, simulator)
+        for (run in listOf(known, session())) {
+            assertEquals(503, served(beds, run), run)
+            assertEquals(503, beds.assign(headers(run, credential), body).statusCode.value(), run)
+            assertEquals(503, beds.unsupportedMediaType(headers(run, credential)).statusCode.value(), run)
+            assertEquals(503, controls.find(headers(null, credential), "op-21", run).statusCode.value(), run)
+            val change = MockHttpServletRequest("POST", "/internal/v1/simulation").apply {
+                contentType = "application/json"
+                setContent("{\"runId\":\"$run\",\"mode\":\"offline\"}".toByteArray())
+            }
+            assertEquals(503, controls.simulate(headers(null, credential), change).statusCode.value(), run)
+        }
+        assertEquals(403, beds.status(headers(known)).statusCode.value(), "without the credential nothing is listed")
+        assertEquals(200, beds.assign(headers("run-a", credential), body).statusCode.value(), "a listed turn needs no list")
+
+        down = false
+        assertEquals(1, (beds.status(headers(known, credential)).body as List<*>).size, "the known turn is served again")
+        assertEquals(SimulationMode.SUCCESS, simulator.mode(known), "the outage changed nothing")
     }
 
     @Test
