@@ -23,7 +23,8 @@ import org.junit.jupiter.api.Test
  * SCN-020: waits of 0 to 6 s, HTTP 503 one call in five, repeatable seed, fast mode, isolation by turn.
  * SCN-021: a reservation that took effect without a reply is never duplicated when the key is repeated.
  *
- * No test sleeps: the wait is a recorded request to an injected [Pause].
+ * The wait is a recorded request to an injected [Pause], so no test of the engine sleeps, except the one that checks
+ * the real [Pause.SYSTEM].
  */
 class BedSimulatorContractTest {
     private val waits = mutableListOf<Long>()

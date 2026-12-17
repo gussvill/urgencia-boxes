@@ -63,8 +63,10 @@ paths:
         '409':
           description: Misma clave con otra persona, persona que ya tiene un box, clave ya liberada o ausencia de capacidad.
             La clave queda ligada a la persona de su primera llamada aunque esa llamada terminara en 503 o en ausencia de
-            capacidad. El cuerpo lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear
-            ni divulgar una reserva.
+            capacidad. La misma clave y la misma persona no son un conflicto y devuelven el mismo box (200) aunque la reserva la
+            hubiera hecho la extensión privada, que además informa una visita que esta ruta no puede informar. El cuerpo
+            lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear ni divulgar una
+            reserva.
         '400':
           description: Cuerpo que no es un objeto JSON válido. Extensión del simulador, el paquete no la define. No reserva.
         '415':

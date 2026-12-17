@@ -126,8 +126,10 @@ paths:
         La ausencia de cupos no implica una caída. Si quedan envíos inciertos, no inferir cierre definitivo de esa respuesta.
         Vincular de forma inmutable runId, visitId, patientId y operationId, con Idempotency-Key igual a operationId. Conservar
         el vínculo y el presupuesto de envíos tras el reinicio. Una clave ya registrada con cualquier identidad distinta produce
-        409 sin nuevos efectos. En el simulador de prueba mantener durable la idempotencia de la clave durante toda la vida
-        del turno, incluidos los reinicios. Verificar esta garantía para el perfil usado. Si no puede demostrarse, una solicitud
+        409 sin nuevos efectos. La ruta del paquete oficial (POST /asignar) no lleva visita, así que no es "otra visita", y la
+        misma clave y la misma persona devuelven el mismo box por una ruta y por la otra, en cualquier orden, y la primera
+        visita que se informa para una clave que no tenía ninguna queda ligada a ella. En el simulador de prueba mantener
+        durable la idempotencia de la clave durante toda la vida del turno, incluidos los reinicios. Verificar esta garantía para el perfil usado. Si no puede demostrarse, una solicitud
         incierta no se reenvía. El presupuesto consumido no se recupera aunque una unidad no haya llegado a Camas.
       x-internal: true
       security:
@@ -264,6 +266,8 @@ paths:
                       - reservation_not_found
               example:
                 code: reservation_not_found
+        '422':
+          $ref: '#/components/responses/Http422'
         '503':
           $ref: '#/components/responses/Http503'
   /internal/v1/reservations/{operationId}/release:
@@ -275,7 +279,9 @@ paths:
       description: Comprobar turno, visita, clave y box antes de liberar. Una operación antigua nunca libera el vínculo de
         otra visita. Una reserva hecha por la ruta del paquete oficial (POST /asignar) no lleva visita, así que se libera con
         su clave y su box; la visita que informa quien libera ya la comprobó Asignaciones, que conserva el vínculo inmutable.
-        Un turno caído responde 503 y no libera nada.
+        Un turno caído responde 503 y no libera nada. La clave de la ruta sigue el patrón de operationId, de modo que una reserva hecha
+        por POST /asignar con una clave que no lo cumple (el paquete oficial acepta cualquier texto) no puede liberarse por
+        esta ruta.
       x-internal: true
       security:
       - ServiceToken: []

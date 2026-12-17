@@ -13,7 +13,7 @@ Comportamientos que el paquete no define y que este simulador fija:
 
 | Situación | Respuesta |
 | --- | --- |
-| La clave ya pertenece a otra persona o a otra visita, aunque la primera llamada con esa clave terminara en 503 o en falta de capacidad, o siga esperando | 409 `{"code":"key_conflict"}`, sin efecto |
+| La clave ya pertenece a otra persona, o a otra visita cuando las dos llamadas nombran una, aunque la primera llamada con esa clave terminara en 503 o en falta de capacidad, o siga esperando | 409 `{"code":"key_conflict"}`, sin efecto |
 | La persona ya tiene un box con otra clave | 409 `{"code":"patient_conflict"}`, sin efecto |
 | La clave fue liberada | 409 `{"code":"key_closed"}`: una clave cerrada no se reutiliza |
 | No quedan boxes | 409 `{"code":"no_capacity"}`, sin efecto. En modo `normal` la llamada consume su sorteo y su espera como cualquier otra |
@@ -28,12 +28,19 @@ Los conflictos se resuelven antes de sortear el fallo y antes de esperar, de mod
 
 ### Identidad de la clave
 
-Desde su primera llamada admitida, una clave queda ligada a la persona y a la visita de esa llamada, también cuando la llamada termina en 503, en falta de capacidad o sigue esperando. Cualquier otra persona o visita con esa misma clave recibe 409 `key_conflict` sin efecto, y quien la usó primero puede repetirla. El vínculo se guarda con el estado del turno y sobrevive a un reinicio; cuando la clave obtiene su box, el vínculo pasa a ser la reserva.
+Desde su primera llamada admitida, una clave queda ligada a la persona y a la visita de esa llamada, también cuando la llamada termina en 503, en falta de capacidad o sigue esperando. Cualquier otra persona con esa misma clave recibe 409 `key_conflict` sin efecto, y quien la usó primero puede repetirla. El vínculo se guarda con el estado del turno y sobrevive a un reinicio; cuando la clave obtiene su box, el vínculo pasa a ser la reserva.
+
+La visita solo la nombra la extensión interna: `POST /asignar` no tiene dónde informarla. Por eso una llamada sin visita nunca es "otra visita", y las dos interfaces comparten la identidad de la clave en cualquier orden:
+
+- Una reserva hecha por la extensión (con visita) se repite por `POST /asignar` con la misma clave y la misma persona y devuelve 200 con el mismo box. Otra persona recibe 409.
+- Una reserva hecha por `POST /asignar` (sin visita) se repite por la extensión con la misma clave y la misma persona y devuelve 200 con el mismo box. La primera visita que se informa para una clave que no tenía ninguna queda ligada a ella: desde entonces otra visita recibe 409 y la liberación exige esa visita.
+- Si dos visitas distintas usan la clave, la segunda recibe 409 en cualquiera de las dos interfaces.
 
 ### Liberación
 
 - Una reserva hecha con visita (`POST /internal/v1/reservations`) se libera con su clave, su visita y su box.
-- Una reserva hecha por `POST /asignar` no lleva visita, porque la ruta del paquete oficial no la tiene. Se libera por la misma ruta interna (`POST /internal/v1/reservations/{operationId}/release`, la que define `contracts/beds.openapi.yaml`) con su clave y su box. El simulador no compara la visita que informa quien libera: la comprueba Asignaciones, que conserva el vínculo inmutable de la visita (ver `assignmentsRelease` en `contracts/assignments.openapi.yaml`). Un box equivocado devuelve 409 `not_holder`.
+- Una reserva hecha por `POST /asignar` no lleva visita, porque la ruta del paquete oficial no la tiene. Se libera por la misma ruta interna (`POST /internal/v1/reservations/{operationId}/release`, la que define `contracts/beds.openapi.yaml`) con su clave y su box. Mientras ninguna llamada haya nombrado una visita para esa clave, el simulador no compara la visita que informa quien libera: la comprueba Asignaciones, que conserva el vínculo inmutable de la visita (ver `assignmentsRelease` en `contracts/assignments.openapi.yaml`). Un box equivocado, sea cual sea el texto (de 1 a 256 caracteres), devuelve 409 `not_holder`.
+- La ruta de liberación acepta como clave solo `[A-Za-z0-9_-]{1,128}`, el patrón de `operationId`. Una reserva hecha por `POST /asignar` con una clave de otro formato (por ejemplo `PAC-201:1`, que el paquete oficial admite) no puede liberarse por esa ruta y conserva su box hasta el fin del turno. El conector usa `operationId` como clave, que sí cumple el patrón.
 - Liberar otra vez una clave ya liberada responde 204 sin tocar a quien ocupa ahora el box. Una clave desconocida responde 404.
 - Con el turno en modo `offline` la liberación responde 503 `temporary_failure` y no libera nada: es una escritura, igual que `POST /asignar`.
 
@@ -75,16 +82,16 @@ Los modos son los de `contracts/beds.openapi.yaml`.
 | `normal` | Espera de 0 a 6 s y un fallo de cada cinco |
 | `fail_twice` | Cada clave nueva recibe 503 en los dos primeros intentos y se asigna en el tercero |
 | `offline` | 503 en las dos rutas, antes de comprobar la identidad de la clave, y en la liberación interna |
-| `lost_reply` | La reserva se hace y la respuesta se retiene 6 s (0,6 s en modo rápido): el conector vence, y al repetir la clave recibe el mismo box |
+| `lost_reply` | La reserva se hace y la respuesta se retiene 6 s: un conector que espera 3 s vence, y al repetir la clave recibe el mismo box. Con `BEDS_FAST_MODE=true` la retención es de 0,6 s y ese conector sí recibe la respuesta: para ensayar la pérdida en modo rápido hay que dividir también el plazo del conector, o usar el modo real |
 | `no_capacity` | Las claves nuevas reciben 409 `no_capacity`. Las claves ya reservadas devuelven su box |
 
 ## Extensiones internas
 
-Solo en el perfil compartido, con `X-Service-Token`. Cada llamada nombra su turno con `runId` (en el cuerpo, o en la consulta para `GET`). Si además llega `X-Run-Id`, debe coincidir. La credencial se comprueba primero (403 `{"code":"forbidden"}`), después el tipo de contenido (415 `{"code":"unsupported_media_type"}`, el esquema `Http415`) y después el cuerpo. Si el almacén del turno falla, responden 503 `temporary_failure`.
+Solo en el perfil compartido, con `X-Service-Token`. Cada llamada nombra su turno con `runId` (en el cuerpo, o en la consulta para `GET`). Si además llega `X-Run-Id`, debe coincidir. La credencial se comprueba primero (403 `{"code":"forbidden"}`), después el tipo de contenido (415 `{"code":"unsupported_media_type"}`, el esquema `Http415`) y después el cuerpo. Un tipo de contenido ilegible (`foo`, `json`) es un tipo no admitido como cualquier otro: sin credencial responde 403 y con ella 415 con ese cuerpo. El cuerpo no se lee antes de comprobar la credencial. Si el almacén del turno falla, o guarda un estado ilegible, responden 503 `temporary_failure`.
 
-- `POST /internal/v1/simulation`: `{"runId", "mode"}` cambia el modo del turno. `sealed_absent` se rechaza con 409: el simulador no puede certificar la ausencia de una clave.
+- `POST /internal/v1/simulation`: `{"runId", "mode"}` cambia el modo del turno. `sealed_absent` se rechaza con 409: el simulador no instala la barrera de cierre definitivo que el contrato exige para ese modo, y el contrato admite el 409 cuando esa garantía no se da.
 - `POST /internal/v1/reservations`: `{"runId", "visitId", "operationId", "patientId"}` con `Idempotency-Key` igual a `operationId`. Devuelve `{"operationId", "box"}`, o `{"operationId", "resolution":"no_capacity"}`, o 503 `temporary_failure`.
-- `GET /internal/v1/reservations/{operationId}?runId=`: `{"operationId", "box"}` o 404 `reservation_not_found`. Con el turno caído responde 503.
+- `GET /internal/v1/reservations/{operationId}?runId=`: `{"operationId", "box"}` o 404 `reservation_not_found`. Con el turno caído responde 503. Sin `runId` válido, o con un `operationId` fuera del patrón, responde 422 `invalid_request`, como declara el contrato.
 - `POST /internal/v1/reservations/{operationId}/release`: `{"runId", "visitId", "box"}`. Solo libera el titular (204), según la sección Liberación. Una liberación atrasada nunca libera un box que ya ocupa otra visita.
 
 ## Pruebas
@@ -94,8 +101,18 @@ Los casos están en `beds/src/test/kotlin/dev/urgencia/beds` y se ejecutan con `
 - Los métodos `scn_020_*` cubren SCN-020 (latencia, 503 una de cada cinco, semilla, modo rápido, cabeceras en las dos rutas, aislamiento entre turnos A y B, perfil aislado).
 - Los métodos `scn_021_*` cubren SCN-021 (clave única por reserva, identidad de la clave, liberación segura, respuesta perdida, falta de capacidad, conflicto de clave con otra persona, persistencia tras reinicio).
 - Hay pruebas con hilos y un cerrojo para dos llamadas simultáneas con la misma clave, para el último box y para una persona con dos claves, y una prueba con un almacén que cuenta cuántas llamadas lo usan a la vez. Fallan si se quita el bloqueo del simulador o la segunda comprobación al confirmar.
-- Un almacén caído o con un estado corrupto responde 503, no 500.
+- Un almacén caído, que no puede escribirse o con un estado corrupto responde 503, no 500, en las dos rutas del paquete y en las cuatro extensiones internas.
+- Una prueba del módulo `app` (`BedsPrivateContractTest`) comprueba que `contracts/beds.openapi.yaml` declara todos los códigos que responden las cuatro rutas internas.
 
 La espera del simulador se pide a una `Pause` inyectable, de modo que las pruebas del motor no duermen: solo una (`scn_020_the_pause_of_the_service_really_sleeps`) duerme 30 ms para comprobar la `Pause` real. Las pruebas HTTP sí esperan de verdad en el modo rápido (hasta 0,6 s por llamada en modo `normal`); la respuesta perdida no usa un plazo del reloj: la prueba la retiene y la libera ella misma.
 
 La persistencia contra PostgreSQL solo la ejercita la suite de arranque con Docker Compose (`startupTest`). Esa suite exige siempre las reservas: asigna a la misma persona en dos turnos (`ops-startup` y `ops-startup-b`), vuelve a leer `GET /estado` de ambos tras reiniciar la pila con `./dev down` y `./dev up` y requiere que cada reserva siga ahí, comprueba que los ajustes del simulador llegan a los contenedores y levanta `beds-official` con un escenario `offline` y con el de por defecto.
+
+## Limitaciones conocidas
+
+- Una llamada ya admitida termina con el modo con que se admitió. Una llamada en modo `normal` que espera 5 s y durante ese tiempo ve el turno pasar a `offline` confirma su reserva y responde 200 al terminar, como una respuesta tardía; el modo `offline` solo afecta a las llamadas que llegan después.
+- El bloqueo del simulador es único para todos los turnos y abarca el acceso al almacén. Con la base caída y un plazo de conexión de 2 s, varias llamadas simultáneas se atienden en serie, y la última puede tardar unos 2 s por cada llamada en recibir su 503.
+- `POST /asignar` lee el cuerpo completo antes de comprobar la credencial y Camas no fija un tamaño máximo. El servicio solo es alcanzable desde la red privada del despliegue.
+- Un `BEDS_SCENARIO` desconocido (por ejemplo `ofline`) no impide arrancar: la instancia aislada queda sana pero rechaza todo con 403. Hay que comprobar el valor al desplegar.
+- Los turnos que acepta el perfil compartido son la lista fija `BEDS_TEST_RUN_ID` del despliegue, vacía por defecto. Un turno creado por la aplicación en una sesión real recibe 403 hasta que figure en esa lista.
+- No existe el cierre definitivo por clave (`sealed_absent`): ninguna respuesta del simulador acredita que una clave no llegará a reservar, de modo que una operación incierta no puede resolverse por esa vía.
