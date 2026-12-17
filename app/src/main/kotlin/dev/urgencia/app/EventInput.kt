@@ -36,8 +36,8 @@ object EventInput {
         if (fields.keys != common + own) return null
         val eventId = identified(fields["event_id"]) ?: return null
         val patientId = identified(fields["paciente_id"]) ?: return null
-        val written = EventTime.parse(fields["fecha_hora"] as? String ?: return null) ?: return null
-        val at = written.toInstant().truncatedTo(ChronoUnit.MICROS)
+        val parsed = EventTime.parse(fields["fecha_hora"] as? String ?: return null) ?: return null
+        val at = parsed.toInstant().truncatedTo(ChronoUnit.MICROS)
         // The history writes the date back, so one that it could not write with a four digit year is no event.
         if (!HistoryView.writable(at)) return null
         val category = if (kind == EventKind.TRIAGE) (fields["categoria"] as? Int)?.takeIf { it in 1..5 } ?: return null else null
