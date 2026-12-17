@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -92,10 +93,33 @@ class HttpGatewaysTest {
         for (code in listOf("key_conflict", "patient_conflict", "key_closed")) assertEquals(Rejected(code), assign(409, "{\"code\":\"$code\"}"))
         // The text of another system is never copied: an unknown code becomes a known one.
         assertEquals(Rejected("conflict"), assign(409, "{\"code\":\"PAC-103 is in BOX-3\"}"))
-        assertEquals(Rejected("access_denied"), assign(403, ""))
+        // A refused credential, or a turn the bed system cannot serve now, says nothing about the order: it can be repaired.
+        assertEquals(Failed, assign(403, ""))
         assertEquals(Rejected("invalid_operation"), assign(422, "{\"code\":\"invalid_request\"}"))
         assertEquals(Rejected("invalid_operation"), assign(400, ""))
         for (status in listOf(500, 502, 504, 301, 204)) assertEquals(Expired, assign(status, ""), "$status")
+    }
+
+    /** A 403 spends the budget like an outage and counts for the protection of the run, and the order stays recoverable. */
+    @Test
+    fun aRefusalOfTheBedSystemIsRepairedLikeAnOutage() {
+        reply = { it.send(403, "") }
+        val time = TestTime()
+        val store = MemoryAssignmentStore()
+        val urgency = FakeUrgency()
+        val service = Assignments(store, beds(), urgency, Resilience4jCircuitBreaker(time, time), time)
+        val key = urgency.register(identity).also { assertTrue(service.admit(it) is Admitted) }.key
+        repeat(4) {
+            var steps = 0
+            while (service.step(key)) assertTrue(++steps < 40, "the operation never rests")
+            time.pass(Duration.ofSeconds(20))
+        }
+        val found = requireNotNull(service.find(key))
+        assertEquals(3, requests.count { it.line == "POST /asignar" }, "three sends and no fourth")
+        assertEquals(listOf(Status.PENDING, 3, null), listOf(found.status, found.attempts, found.errorCode))
+        assertNotEquals(Resolution.PERMANENT_ERROR, found.resolution)
+        assertEquals(List(3) { Ending.FAILED }, store.transaction { store.attempts(key) })
+        assertEquals(1, store.transaction { store.lock(identity.runId) }.streak, "it counts for the protection of the run")
     }
 
     @Test
