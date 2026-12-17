@@ -35,6 +35,9 @@ class PostgresEventProcessorTest : EventScenariosTest() {
      * machines without Docker. The image must already be present locally: nothing is downloaded, and without it
      * the tests fail at once without leaving a container. The container is removed when the JVM ends. Passwords are
      * random and never printed.
+     *
+     * Warning: [reset] runs `DROP SCHEMA urgency CASCADE` on the server, and the setup sets the password of the role
+     * `urgency_app`, so `URGENCY_TEST_POSTGRES` must name a server that can be thrown away.
      */
     object Database {
         const val USER = "urgency_app"
