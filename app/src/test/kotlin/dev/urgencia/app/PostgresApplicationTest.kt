@@ -75,6 +75,25 @@ class PostgresApplicationTest {
         HttpResponse.BodyHandlers.ofString(),
     ).also { assertEquals(200, it.statusCode()) }.body()
 
+    private fun scenario(port: Int, session: Session, key: String): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/scenarios")).timeout(Duration.ofSeconds(20))
+            .header("Cookie", session.cookie).header("X-CSRF-Token", session.csrf).header("Origin", ORIGIN)
+            .header("Idempotency-Key", key).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("""{"scenario":"empty"}""")).build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
+    private fun get(port: Int, session: Session, path: String): String = http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1/$path")).timeout(Duration.ofSeconds(20))
+            .header("Cookie", session.cookie).GET().build(),
+        HttpResponse.BodyHandlers.ofString(),
+    ).also { assertEquals(200, it.statusCode()) }.body()
+
+    private fun <T> running(work: (Int) -> T): T {
+        PostgresEventProcessorTest.Database.reset()
+        return launch().use { work(port(it)) }
+    }
+
     private fun port(context: ConfigurableApplicationContext): Int = requireNotNull(context.environment.getProperty("local.server.port")).toInt()
 
     @Test
@@ -129,6 +148,29 @@ class PostgresApplicationTest {
             }
         }
         assertEquals(7, tables)
+    }
+
+    @Test
+    fun aKeyIsSharedByTheEventsAndTheScenariosOfASession() = running { port ->
+        val session = open(port)
+        val arrival = event("EV-1", "PAC-1", "llegada", "10:00")
+
+        val started = scenario(port, session, "key-a")
+        assertEquals(201, started.statusCode())
+        val clash = post(port, session, "key-a", arrival)
+        assertEquals(409, clash.statusCode())
+        assertEquals("""{"code":"idempotency_conflict"}""", clash.body())
+
+        val accepted = post(port, session, "key-b", arrival)
+        assertEquals(200, accepted.statusCode())
+        val reused = scenario(port, session, "key-b")
+        assertEquals(409, reused.statusCode())
+        assertEquals("""{"code":"idempotency_conflict"}""", reused.body())
+
+        // Each action still answers its own retry, and the refused ones changed nothing.
+        assertEquals(started.body(), scenario(port, session, "key-a").body())
+        assertEquals(accepted.body(), post(port, session, "key-b", arrival).body())
+        assertEquals(1, json.readTree(get(port, session, "history")).get("revision").asInt())
     }
 
     private companion object {

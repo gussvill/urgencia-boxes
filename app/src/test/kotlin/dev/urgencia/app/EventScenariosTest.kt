@@ -174,6 +174,46 @@ abstract class EventScenariosTest {
         assertEquals(mapOf("attempts" to 0, "retries" to 0, "overdueVisits" to 0, "excessSeconds" to 0), empty["metrics"])
     }
 
+    // The key belongs to the session, not to the run that happened to be active when it was first used.
+
+    @Test
+    fun scn003_aKeyKeepsItsReplyWhenTheSessionStartsAnotherRun() {
+        val first = send(arrival("EV-A1", "PAC-A", "10:00"), "key-a1")
+        startRun(session, "$run-next")
+
+        val again = send(arrival("EV-A1", "PAC-A", "10:00"), "key-a1")
+
+        assertEquals(200, again.status)
+        assertEquals(first.body, again.body)
+        // The retry is answered from the record and applies nothing to the run that is active now.
+        assertEquals(0, history()["revision"])
+        assertEquals(1, processor.historyOfRun(run)["revision"])
+    }
+
+    @Test
+    fun scn003_aKeyUsedAgainWithAnotherEventAfterANewRunIsAConflict() {
+        send(arrival("EV-A1", "PAC-A", "10:00"), "key-a1")
+        startRun(session, "$run-next")
+
+        val conflict = send(arrival("EV-A9", "PAC-Z", "10:01"), "key-a1")
+
+        assertEquals(409, conflict.status)
+        assertEquals("""{"code":"idempotency_conflict"}""", conflict.body)
+        assertEquals(0, history()["revision"])
+    }
+
+    @Test
+    fun scn003_aKeyOfOneSessionSaysNothingToAnotherSession() {
+        send(arrival("EV-A1", "PAC-A", "10:00"), "key-a1")
+        val other = newSession()
+        enroll(other, "$run-other")
+
+        val reply = processor.record(other, "key-a1", arrival("EV-A9", "PAC-Z", "10:01"))
+
+        assertEquals("accepted" to null, outcome(reply))
+        assertEquals(1, requireNotNull(processor.history(other))["revision"])
+    }
+
     // SCN-004: a discharge before the triage.
 
     @Test

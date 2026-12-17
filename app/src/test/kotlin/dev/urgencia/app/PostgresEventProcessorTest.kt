@@ -229,6 +229,17 @@ class PostgresEventProcessorTest : EventScenariosTest() {
     private fun countIn(table: String): Long = JdbcClient.create(Database.dataSource())
         .sql("SELECT count(*) FROM $table WHERE run_id = ?").param(run).query(Long::class.javaObjectType).single()
 
+    private fun countOf(table: String, column: String, value: String): Long = JdbcClient.create(Database.dataSource())
+        .sql("SELECT count(*) FROM $table WHERE $column = ?").param(value).query(Long::class.javaObjectType).single()
+
+    @Test
+    fun anEventActionIsRecordedAmongTheActionsOfItsSession() {
+        send(arrival("EV-1", "PAC-1", "10:00"), "key-1")
+
+        assertEquals(1L, countOf("session_action", "session_digest", session))
+        assertEquals(1L, countOf("event_reply", "session_digest", session))
+    }
+
     @Test
     fun readingTheRunStoresNothingUntilTheFirstEventArrives() {
         val empty = history()
