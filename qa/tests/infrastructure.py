@@ -1,13 +1,19 @@
 """SCN-015: private and reversible cloud publication, checked without network, account or credentials."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import importlib.util
+import inspect
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 import unittest
 
@@ -48,6 +54,17 @@ class InfrastructureCase(unittest.TestCase):
             spec.loader.exec_module(cls.validator)
             cls.bundle = cls.validator.load()
 
+    def review(self, *arguments, files=None):
+        """Use the command line as the guide does. FOLDER is a private directory that holds the given documents."""
+        with tempfile.TemporaryDirectory(prefix="infra-") as private:
+            for name, content in (files or {}).items():
+                (Path(private) / name).write_text(content if isinstance(content, str) else json.dumps(content))
+            result = subprocess.run([sys.executable, "-B", str(INFRA / "validate.py"),
+                                     *[item.replace("FOLDER", private) for item in arguments]],
+                                    capture_output=True, text=True, timeout=30)
+        self.assertNotIn("Traceback", result.stderr, "An invalid document needs a message, not a trace")
+        return result.returncode, result.stderr
+
     def setUp(self):
         self.assertIsNotNone(self.validator, "Missing offline validator infra/validate.py")
 
@@ -56,7 +73,10 @@ class InfrastructureCase(unittest.TestCase):
 
     def assert_rejected(self, template, path, value, expected):
         bundle = copy.deepcopy(self.bundle)
-        edit(bundle[template], path, value)
+        try:
+            edit(bundle[template], path, value)
+        except (KeyError, IndexError, TypeError):
+            self.fail(f"{template}: {path} does not exist, so '{expected}' cannot be enforced")
         found = self.validator.problems(bundle)
         self.assertTrue(any(expected in line for line in found),
                         f"{template}: {path} accepted, expected '{expected}' in {found}")
@@ -94,7 +114,81 @@ class DefinitionTest(InfrastructureCase):
     def test_scn_015_unsafe_definitions_are_rejected(self):
         resource = "Resources|{}|Properties|{}".format
         container = "Resources|{}TaskDefinition|Properties|ContainerDefinitions|1|{}".format
+
+        def rate(name, rest=""):
+            return f"rates|{[*(item['item'] for item in self.bundle['plan']['rates']), name].index(name)}{rest}"
+        url = self.resource("services", "AppTaskDefinition")["ContainerDefinitions"][1]["Environment"]
+        place = [item["Name"] for item in url].index("SPRING_DATASOURCE_URL")
+        address, sources = url[place]["Value"]["Fn::Sub"]
+        database_url = container("App", f"Environment|{place}|Value")
+        admin = [item["Name"] for item in
+                 self.resource("services", "ProvisionTaskDefinition")["ContainerDefinitions"][1]["Environment"]]
+        statement = resource("AppExecutionRole", "Policies|0|PolicyDocument|Statement|{}")
+        grant = self.resource("services", "AppExecutionRole")["Policies"][0]["PolicyDocument"]["Statement"][1]
+        command = self.resource("services", "AppTaskDefinition")["ContainerDefinitions"][1]["Command"][0]["Fn::Join"][1]
         cases = (
+            # The budget follows the approved phase and the worst case of the public address fits in it.
+            ("plan", "phases|ENT-00|budgetUsd", 45, "budget"),
+            ("foundation", "Parameters|MonthlyLimitUsd|Default", 45, "budget"),
+            ("network", resource("Stage", "RouteSettings|GET /assets/{proxy+}|ThrottlingRateLimit"), 25, "throttling"),
+            ("network", resource("Stage", "RouteSettings|POST /api/v1/{proxy+}"), REMOVED, "throttling"),
+            ("network", "Resources|Stage|DependsOn", REMOVED, "throttling"),
+            ("plan", "traffic|routes|GET /api/v1/{proxy+}|requestsPerSecond", 25, "worst case"),
+            ("plan", "traffic|routes|GET /assets/{proxy+}|responseKb", 9000, "worst case"),
+            ("plan", rate("snapshot-gb-month", "|units|ENT-04"), 0, "usage"),
+            ("plan", rate("restored-database-hour"), REMOVED, "leaves out"),
+            ("plan", rate("certificate-dns-zone"), REMOVED, "leaves out"),
+            ("services", resource("AppService", "NetworkConfiguration|AwsvpcConfiguration|Subnets"),
+             [{"Fn::ImportValue": "urgency-demo-SubnetA"}, {"Fn::ImportValue": "urgency-demo-SubnetB"}], "one zone"),
+            ("services", resource("Database", "AvailabilityZone"), "us-east-1b", "one zone"),
+            # The published name can be adjusted only through its parameter.
+            ("services", "Parameters|PublicHost|AllowedPattern", ".*", "published name"),
+            ("services", "Parameters|PublicHost|Default", "anything.example", "published name"),
+            ("services", container("Web", "Environment|0|Value"), "anything.example", "PUBLIC_HOST"),
+            ("network", resource("Vpc", "CidrBlock"), "10.9.0.0/24", "health check"),
+            # The server of the database is always verified against the given authority.
+            *(("services", database_url, {"Fn::Sub": [address.replace("verify-full", mode), sources]}, "database TLS")
+              for mode in ("require", "prefer", "verify-ca", "disable")),
+            ("services", database_url, {"Fn::Sub": [address.split("&sslrootcert")[0], sources]}, "database TLS"),
+            ("services", database_url, {"Fn::Sub": [address + "&sslfactory=org.postgresql.ssl.NonValidatingFactory", sources]},
+             "database TLS"),
+            ("services", container("Provision", f"Environment|{admin.index('PGSSLMODE')}|Value"), "require", "database TLS"),
+            ("services", container("Provision", f"Environment|{admin.index('PGSSLROOTCERT')}"), REMOVED, "database TLS"),
+            ("services", container("App", "Command|0|Fn::Join|1"), command[1:], "database TLS"),
+            # Permissions: exact actions on exact resources, however they are written.
+            ("services", statement.format("1|Action"), ["ecr:BatchGetImage", "ecr:*"], "least privilege"),
+            ("services", statement.format("1|Resource"), [grant["Resource"], "*"], "least privilege"),
+            ("services", statement.format("1"), {"Effect": "Allow", "NotAction": "iam:*", "Resource": grant["Resource"]},
+             "least privilege"),
+            ("services", statement.format("1"), {"Effect": "Allow", "Action": grant["Action"], "NotResource": "none"},
+             "least privilege"),
+            ("services", statement.format("1|Resource"), {"Fn::Sub": "arn:${AWS::Partition}:ecr:*:*:repository/*"}, "least privilege"),
+            ("services", statement.format("3|Resource"), {"Fn::Join": ["", ["arn:aws:secretsmanager:", "*"]]}, "least privilege"),
+            ("network", resource("StorageEndpoint", "PolicyDocument|Statement|0|NotPrincipal"), "none", "storage endpoint"),
+            # Clear variables come from a closed list, whatever their name.
+            *(("services", container("App", "Environment|0"), {"Name": name, "Value": "synthetic"}, "credential")
+              for name in ("DB_PASS", "API_KEY", "SETTINGS")),
+            ("services", container("Assignments", "Environment|0"),
+             {"Name": "BEDS_BASE_URL", "Value": "http://user:synthetic" + "@" + "beds.urgency.internal:8081"}, "BEDS_BASE_URL"),
+            ("services", database_url, {"Fn::Sub": [address + "&password=synthetic", sources]}, "database TLS"),
+            ("services", container("App", "Command|0|Fn::Join|1"), [*command[:-1], "export DB_PASS=x", command[-1]], "start"),
+            ("services", container("App", "Image|Fn::Sub|1|Repository"), "registry.example/urgency-app", "repository"),
+            ("services", container("App", "Image|Fn::Sub|1|Repository"), {"Fn::ImportValue": "urgency-demo-BedsRepository"}, "repository"),
+            ("services", resource("AppTaskDefinition", "RuntimePlatform|CpuArchitecture"), "ARM64", "platform"),
+            # Nothing outside the reviewed sections, functions and copies.
+            ("services", "Transform", "AWS::Serverless-2016-10-31", "section"),
+            ("network", "Mappings", {"Zones": {}}, "section"),
+            ("services", resource("AppLogs", "Fn::Transform"), {"Name": "AWS::Include"}, "function"),
+            ("services", resource("AppLogs", "LogGroupName"), "{{resolve:ssm:name}}", "dynamic"),
+            ("services", resource("Database", "DBSnapshotIdentifier"), "copy", "snapshot"),
+            ("network", resource("LogsEndpoint", "ServiceName"), {"Fn::Sub": "com.amazonaws.${AWS::Region}.sts"}, "endpoint"),
+            ("services", "Resources|AppLogs|DeletionPolicy", "Retain", "left behind"),
+            ("foundation", "Resources|WebRepository|UpdateReplacePolicy", "Retain", "left behind"),
+            ("services", "Resources|AppLogs|Metadata", {"note": "x"}, "section"),
+            ("sizes", "services", 51201, "too large"),
+            ("recipes", "app", 'FROM x\nEXPOSE 8080\nENTRYPOINT java -jar service.jar\n', "start"),
+            ("recipes", "beds", 'FROM x\nEXPOSE 8081\nCMD ["java"]\n', "start"),
+            ("recipes", "web", 'FROM x\nEXPOSE 8080\nENTRYPOINT ["sh"]\n', "start"),
             ("network", "Parameters|PublicAccess|Default", "enabled", "public access"),
             ("network", resource("Api", "DisableExecuteApiEndpoint"), False, "public access"),
             ("network", resource("Api", "CorsConfiguration"), {"AllowOrigins": ["*"]}, "cross-origin"),
@@ -105,7 +199,7 @@ class DefinitionTest(InfrastructureCase):
             ("network", "Rules", REMOVED, "certificate"),
             ("network", resource("Integration", "TlsConfig"), REMOVED, "certificate"),
             ("network", resource("PostRoute", "RouteKey"), "$default", "public routes"),
-            ("network", resource("Stage", "DefaultRouteSettings|ThrottlingRateLimit"), 5000, "throttling"),
+            ("network", resource("Stage", "DefaultRouteSettings|ThrottlingRateLimit"), 25, "throttling"),
             ("network", resource("Stage", "AccessLogSettings|Format"), "$context.identity.sourceIp", "access log"),
             ("network", resource("AppFromWeb", "SourceSecurityGroupId"), {"Fn::GetAtt": ["LinkGroup", "GroupId"]}, "flow"),
             ("network", "Resources|DatabaseFromBeds", REMOVED, "flow"),
@@ -160,7 +254,7 @@ class DefinitionTest(InfrastructureCase):
             ("foundation", resource("Budget", "NotificationsWithSubscribers"), [], "budget alarm"),
             ("foundation", resource("AppRepository", "ImageScanningConfiguration|ScanOnPush"), False, "scan"),
             ("foundation", resource("AppRepository", "ImageTagMutability"), "MUTABLE", "immutable"),
-            ("plan", "rates|0|units|ENT-04", 1, "usage"),
+            ("plan", rate("fargate-vcpu", "|units|ENT-04"), 1, "usage"),
             ("plan", "phases|ENT-00|limitClp", 10, "estimate"),
             ("plan", "images|app|base", [], "base image"),
         )
@@ -170,83 +264,308 @@ class DefinitionTest(InfrastructureCase):
 
     def test_scn_015_costs_have_a_limit_in_pesos(self):
         plan = self.bundle["plan"]
-        limit = self.bundle["foundation"]["Parameters"]["MonthlyLimitUsd"]
-        self.assertLessEqual(limit["MaxValue"] * plan["clpPerUsd"]["value"], plan["limitClp"])
+        self.assertIn("traffic", plan, "The worst case of the public address is not estimated")
         guide = (ROOT / "docs/aws.md")
         self.assertTrue(guide.is_file(), "Missing publication guide docs/aws.md")
-        text = guide.read_text()
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in guide.read_text().splitlines() if line.startswith("|")]
+        rates = {rate["item"]: rate["usd"] for rate in plan["rates"]}
         for name, phase in plan["phases"].items():
             with self.subTest(phase=name):
-                estimate = self.validator.estimate_clp(plan, name)
-                # Independent sum, so that a formula error does not validate itself.
-                usd = sum(rate["usd"] * rate["units"][name] *
-                          {"hour": phase["hours"], "month": phase["hours"] / 730, "total": 1}[rate["basis"]]
-                          for rate in plan["rates"])
-                expected = usd * (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
-                self.assertAlmostEqual(estimate, expected, delta=1)
-                self.assertLessEqual(estimate, phase["limitClp"])
-                for figure in (round(estimate), phase["limitClp"]):
-                    self.assertIn(f"{figure:,}".replace(",", "."), text, "The guide and the plan disagree")
-        for rate in (*plan["rates"], plan["clpPerUsd"], plan["taxPercent"]):
+                # Independent sums, so that a formula error does not validate itself.
+                hours, pesos = phase["hours"], (1 + plan["taxPercent"]["value"] / 100) * plan["clpPerUsd"]["value"]
+                usual = sum(rate["usd"] * rate["units"][name] * {"hour": hours, "month": hours / 730, "total": 1}[rate["basis"]]
+                            for rate in plan["rates"])
+                calls = sent = received = metered = 0
+                for route in plan["traffic"]["routes"].values():
+                    number = route["requestsPerSecond"] * hours * 3600 + route["burst"]
+                    calls += number
+                    sent += number * route["responseKb"] / 1e6
+                    received += number * route["requestKb"] / 1e6
+                    metered += number * max(1, math.ceil(route["requestKb"] / 512), math.ceil(route["responseKb"] / 512)) / 1e6
+                units = {rate["item"]: rate["units"][name] for rate in plan["rates"]}
+                worst = usual + rates["outbound-gb"] * (sent - units["outbound-gb"]) \
+                    + rates["api-million-requests"] * (metered - units["api-million-requests"]) \
+                    + rates["log-gb"] * calls * plan["traffic"]["logKb"] / 1e6 \
+                    + rates["load-balancer-capacity"] * hours * (max(1, (sent + received) / hours) - 1)
+                self.assertAlmostEqual(self.validator.estimate_clp(plan, name), usual * pesos, delta=1)
+                self.assertAlmostEqual(self.validator.worst_clp(plan, name), worst * pesos, delta=1)
+                self.assertLess(usual, worst)
+                self.assertLessEqual(worst * pesos, phase["limitClp"])
+                self.assertLessEqual(phase["budgetUsd"] * plan["clpPerUsd"]["value"], phase["limitClp"])
+                row = next((cells for cells in rows if cells[0].startswith(name + ",") and len(cells) == 6), None)
+                self.assertIsNotNone(row, f"No cost row for {name}")
+                amounts = [f"{round(value * pesos):,} CLP".replace(",", ".") for value in (usual, worst)]
+                self.assertEqual(row[1:], [f"{hours} horas", *amounts, f"{phase['limitClp']:,} CLP".replace(",", "."),
+                                           f"{phase['budgetUsd']} USD"], "The guide and the plan disagree")
+        for rate in (*plan["rates"], plan["clpPerUsd"], plan["taxPercent"], plan["internalNameUsd"]):
             self.assertIs(rate["confirmed"], False, "A price without evidence is an assumption")
             self.assertTrue(rate["source"])
 
-    def test_ent_00_needs_its_own_authorization(self):
-        plan = self.bundle["plan"]
+    def approval(self, phase="ENT-00", **changes):
+        start = datetime.now(timezone(timedelta(hours=-3))).replace(microsecond=0) + timedelta(hours=1)
+        return {"phase": phase, "approvedOn": (start - timedelta(hours=1)).date().isoformat(),
+                "limitClp": self.bundle["plan"]["phases"][phase]["limitClp"],
+                "budgetUsd": self.bundle["plan"]["phases"][phase].get("budgetUsd"), "internalName": "owned",
+                "startsAt": start.isoformat(), "retireAt": (start + timedelta(hours=3)).isoformat(), "clpPerUsd": 950,
+                "taxPercent": 19, "usd": {rate["item"]: rate["usd"] for rate in self.bundle["plan"]["rates"]}, **changes}
 
-        def found(phase, approval, **changes):
-            return self.validator.phase_problems(self.bundle, phase, approval and {**approval, **changes})
-        approval = {"phase": "ENT-00", "approvedOn": "2030-01-02", "limitClp": plan["phases"]["ENT-00"]["limitClp"],
-                    "startsAt": "2030-01-02T10:00:00-03:00", "retireAt": "2030-01-02T13:00:00-03:00",
-                    "clpPerUsd": 950, "taxPercent": 19, "usd": {rate["item"]: rate["usd"] for rate in plan["rates"]}}
-        self.assertEqual(found("ENT-00", approval), [])
-        for phase in ("ENT-00", "ENT-04"):
-            self.assertEqual(found(phase, None), [f"{phase} is not authorized"])
+    def phase(self, approval, phase=None, **changes):
+        """Review an approval together with the parameters that would be applied."""
+        phase = phase or approval["phase"]
+        values = {
+            "foundation": {"AlertAddress": "demo" + "@" + "example.test", "MonthlyLimitUsd": str(approval.get("budgetUsd"))},
+            "network": {"AvailabilityZoneA": "us-east-1a", "AvailabilityZoneB": "us-east-1b", "StoragePrefixListId": "pl-0123abcd",
+                        "InternalCertificateArn": "issued-certificate", "InternalServerName": "demo.example.test"},
+            "probe": {"ProbeImageDigest": DIGEST},
+            "services": {**{name + "ImageDigest": DIGEST for name in ("Web", "App", "Assignments", "Beds", "Provision")},
+                         "DatabaseCaCertificate": "A" * 1200}}
+        for stack in values.values():
+            stack["RetireBy"] = str(approval.get("retireAt"))[:10]
+        for name, value in changes.items():
+            stack, key = name.split("_")
+            values[stack][key] = value
+        files = {name + ".json": [{"ParameterKey": key, "ParameterValue": value} for key, value in stack.items() if value is not None]
+                 for name, stack in values.items() if name in self.bundle["plan"]["phases"][phase]["stacks"]}
+        return self.review("--phase", phase, "--approval", "FOLDER/approval", "--parameters", "FOLDER",
+                           files={**files, "approval": approval})
+
+    def test_ent_00_needs_its_own_authorization(self):
+        for name in ("ENT-00", "ENT-04"):
+            self.assertEqual(self.phase(self.approval(name)), (0, ""), f"A complete approval of {name} must be enough")
+            code, text = self.review("--phase", name)
+            self.assertEqual((code, f"{name} is not authorized" in text), (1, True))
         # The connectivity trial must not authorize the publication.
-        self.assertEqual(found("ENT-04", approval), ["ENT-04 is not authorized"])
-        for changes, expected in (({"usd": {}}, "unconfirmed price"), ({"limitClp": 1}, "limit"), ({"limitClp": 10**9}, "limit"),
-                                  ({"usd": {**approval["usd"], "load-balancer": 5}}, "limit"), ({"clpPerUsd": 1200}, "budget"),
-                                  ({"approvedOn": "2030-01-03"}, "retirement"),
-                                  ({"retireAt": "2030-02-02T13:00:00-03:00"}, "retirement"),
-                                  ({"retireAt": "2030-01-02T09:00:00-03:00"}, "retirement")):
+        code, text = self.phase(self.approval(), "ENT-04")
+        self.assertEqual((code, "ENT-04 is not authorized" in text), (1, True))
+
+        usual = self.approval()
+        later = (datetime.fromisoformat(usual["startsAt"]) + timedelta(days=30)).isoformat()
+        past = (datetime.fromisoformat(usual["startsAt"]) - timedelta(days=3)).isoformat()
+        ended = (datetime.fromisoformat(usual["startsAt"]) - timedelta(days=3, hours=-3)).isoformat()
+        cases = [({"usd": {}}, "price"), ({"limitClp": 1}, "limit"), ({"limitClp": 10**9}, "limit"),
+                 ({"usd": {**usual["usd"], "load-balancer": 5}}, "limit"),
+                 # The budget belongs to the approved phase, also when the confirmed rate is higher.
+                 ({"budgetUsd": 40}, "budget"), ({"clpPerUsd": 1200}, "budget"), ({"budgetUsd": None}, "budgetUsd"),
+                 ({"approvedOn": "2020-01-02"}, "valid"), ({"approvedOn": later[:10]}, "valid"),
+                 ({"approvedOn": past[:10], "startsAt": past, "retireAt": ended}, "valid"),
+                 ({"retireAt": later}, "retirement"), ({"retireAt": past}, "retirement"),
+                 ({"startsAt": usual["startsAt"][:19]}, "startsAt"), ({"retireAt": "soon"}, "retireAt"),
+                 ({"internalName": None}, "internalName"), ({"internalName": "registered"}, "registrationClp"),
+                 ({"limitClp": "5000"}, "limitClp"), ({"clpPerUsd": True}, "clpPerUsd"), ({"taxPercent": -1}, "taxPercent")]
+        cases += [({"usd": {**usual["usd"], "fargate-vcpu": price}}, "fargate-vcpu")
+                  for price in (0, -1, True, "0.04", None, float("nan"), float("inf"))]
+        for changes, expected in cases:
             with self.subTest(changes=changes):
-                self.assertTrue(any(expected in line for line in found("ENT-00", approval, **changes)))
+                code, text = self.phase({**usual, **changes})
+                self.assertEqual((code, expected in text), (1, True), text)
+        self.assertEqual(self.phase(self.approval(internalName="registered", registrationClp=20000)), (0, ""))
+        self.assertEqual(self.phase(self.approval(internalName="http"), network_InternalTransport="http"), (0, ""))
+
+    def test_parameters_must_match_the_approval(self):
+        for changes, expected in (({"foundation_MonthlyLimitUsd": "40"}, "MonthlyLimitUsd"), ({"probe_RetireBy": "2099-01-01"}, "RetireBy"),
+                                  ({"network_InternalTransport": "http"}, "InternalTransport"),
+                                  ({"probe_ProbeImageDigest": None}, "ProbeImageDigest"), ({"probe_Extra": "x"}, "Extra"),
+                                  ({"probe_ProbeImageDigest": "latest"}, "ProbeImageDigest")):
+            with self.subTest(changes=changes):
+                code, text = self.phase(self.approval(), **changes)
+                self.assertEqual((code, expected in text), (1, True), text)
+        code, text = self.phase(self.approval(), foundation_AlertAddress="private value")
+        self.assertEqual((code, "AlertAddress" in text, "private value" in text), (1, True, False))
+        code, text = self.review("--phase", "ENT-00", "--approval", "FOLDER/approval", files={"approval": self.approval()})
+        self.assertEqual((code, "parameters" in text), (1, True))
+
+    def test_invalid_documents_get_a_message(self):
+        release = {"commit": "b" * 40, "images": {}, "first": True}
+        for arguments, content in (
+                (("--phase", "ENT-00", "--approval", "FOLDER/input"), "{"), (("--phase", "ENT-00", "--approval", "FOLDER/input"), "[]"),
+                (("--phase", "ENT-00", "--approval", "FOLDER/input"), '"ENT-00"'), (("--phase", "ENT-00", "--approval", "FOLDER/missing"), ""),
+                (("--phase", "ENT-00", "--approval", "FOLDER/input"), {**self.approval(), "usd": [1]}),
+                (("--release", "FOLDER/input"), "[]"), (("--release", "FOLDER/missing"), ""), (("--release", "FOLDER/input"), b"\xff".decode("latin-1")),
+                (("--release", "FOLDER/input"), {**release, "images": ["web"]}), (("--release", "FOLDER/input"), {**release, "images": {"web": "x"}}),
+                (("--release", "FOLDER/input"), {**release, "images": {"web": {"digest": 1, "scan": []}}}),
+                (("--release", "FOLDER/input"), {**release, "first": None, "previous": "x"}),
+                (("--identity", "--terms", "FOLDER/missing"), "")):
+            with self.subTest(arguments=arguments, content=content):
+                code, text = self.review(*arguments, files={"input": content})
+                self.assertEqual((code, bool(text.strip())), (1, True))
+        # An option that would be ignored is an error: the reader would trust a check that never ran.
+        for arguments in (("--approval", "FOLDER/input"), ("--parameters", "FOLDER"), ("--terms", "FOLDER/input")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.review(*arguments, files={"input": "{}"})[0], 2)
+        for path, value in (("network|Resources|Stage|Properties", None), ("services|Resources", []), ("plan|phases", {}),
+                            ("foundation|Parameters", {}), ("services|Resources|AppTaskDefinition|Properties|ContainerDefinitions", "x")):
+            with self.subTest(path=path):
+                bundle = copy.deepcopy(self.bundle)
+                edit(bundle, path, value)
+                try:
+                    self.assertTrue(self.validator.problems(bundle))
+                except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+                    self.fail(f"A malformed definition stops the review with {type(error).__name__}")
 
     def test_scn_015_release_needs_scans_and_a_way_back(self):
         names = (*SERVICES, "provision")
         digests = {name: f"sha256:{number:064x}" for number, name in enumerate(names, 1)}
-        scan = {"status": "COMPLETE", "critical": 0, "high": 0}
-        release = {"commit": "b" * 40, "images": {name: {"digest": digests[name], "scan": dict(scan)} for name in names},
+        scan = {"status": "COMPLETE", "critical": 0, "high": 0, "medium": 0}
+        release = {"commit": "b" * 40,
+                   "images": {name: {"digest": digests[name], "platform": "linux/amd64", "scan": dict(scan)} for name in names},
                    "previous": {"commit": "c" * 40, "images": digests, "snapshot": "urgency-before-update"}}
         self.assertEqual(self.validator.release_problems(release), [])
         self.assertEqual(self.validator.release_problems({**release, "previous": None, "first": True}), [])
         cases = (("commit", "main", "commit"), ("previous", None, "previous"),
                  ("previous|images|app", REMOVED, "previous"), ("previous|snapshot", "", "snapshot"),
-                 ("previous|commit", "b" * 40, "previous"),
+                 ("previous|snapshot", True, "snapshot"), ("previous|commit", "b" * 40, "previous"),
                  ("images|beds", REMOVED, "images"), ("images|app|digest", "latest", "digest"),
                  ("images|app|digest", digests["web"], "digest"),
+                 ("images|app|platform", "linux/arm64", "platform"), ("images|app|platform", REMOVED, "platform"),
                  ("images|app|scan|status", "IN_PROGRESS", "scan"), ("images|app|scan|critical", 1, "critical"),
-                 ("images|app|scan|high", 2, "high"))
+                 # A count is a whole number: neither a logical value nor a missing one.
+                 *((f"images|app|scan|{level}", value, level) for level in ("critical", "high", "medium")
+                   for value in (False, None, "0", 0.0, -1, REMOVED)),
+                 ("images|app|scan|high", 2, "high"), ("images|app|scan|medium", 3, "medium"))
         for path, value, expected in cases:
             with self.subTest(path=path, value=value):
                 changed = copy.deepcopy(release)
                 edit(changed, path, value)
                 self.assertTrue(any(expected in line for line in self.validator.release_problems(changed)))
-        release["images"]["app"]["scan"].update(high=2, highAccepted=True)
-        self.assertEqual(self.validator.release_problems(release), [])
+        for level in ("high", "medium"):
+            with self.subTest("Recorded decision", level=level):
+                changed = copy.deepcopy(release)
+                changed["images"]["app"]["scan"].update({level: 2, level + "Accepted": True})
+                self.assertEqual(self.validator.release_problems(changed), [])
+                changed["images"]["app"]["scan"][level + "Accepted"] = "yes"
+                self.assertTrue(self.validator.release_problems(changed))
+        changed = copy.deepcopy(release)
+        del changed["images"]["app"]["scan"]["high"]
+        changed["images"]["app"]["scan"]["highAccepted"] = True
+        self.assertTrue(self.validator.release_problems(changed), "A decision without its count")
 
     def test_scn_015_published_texts_carry_no_identity(self):
         # Fragments are joined here so that this file does not contain what it forbids.
-        samples = {"email": "someone" + "@" + "company.example", "account": "arn:aws:iam::" + "1234" * 3 + ":role/x",
-                   "domain": "https://intranet." + "company.example/x", "legal name": "Example" + " SpA",
-                   "host path": "/ho" + "me/someone/x", "key": "AK" + "IA" + "ABCDEFGH" * 2, "term": "a Private Term here"}
-        for kind, sample in samples.items():
-            with self.subTest(kind=kind):
-                self.assertTrue(self.validator.identity_problems({"sample": sample}, ["private term"]))
+        account, host = "1234" * 3, "company.example"
+        samples = {
+            "email address": ("someone" + "@" + host, "SOMEONE" + "@" + host.upper(), "x" + "@" + "users.noreply.github.com." + host),
+            "account number": ("arn:aws:iam::" + account + ":role/x", account + ".dkr.ecr.us-east-1.amazonaws.com/web",
+                               "logs-" + account, "-".join(["1234"] * 3)),
+            "external domain": ("https://intranet." + host + "/x", "HTTPS://INTRANET." + host.upper(), "https://localhost." + host,
+                                "https://127.0.0.1." + host, "https://docs.aws.amazon.com." + host, "https://localhost" + "@" + host,
+                                "https://urgency.internal." + host),
+            "legal name": ("Example" + " SpA", "EXAMPLE" + " SPA", "EXAMPLE" + " LTDA", "Example" + " S.A.", "Example, " + "Inc."),
+            "host path": ("/ho" + "me/someone/x",), "access key": ("AK" + "IA" + "ABCDEFGH" * 2,),
+            "private term 1": ("a Private Term here",)}
+        for kind, values in samples.items():
+            for sample in values:
+                with self.subTest(kind=kind, sample=sample):
+                    found = self.validator.identity_problems({"sample": f"one\n{sample} two"}, ["private term"])
+                    self.assertIn(f"sample:2: {kind}", found)
+                    self.assertNotIn(sample, " ".join(found), "The report must not repeat what it found")
+        harmless = ("https://docs.aws.amazon.com/x http://127.0.0.1:8080/ http://localhost:8080 http://app.urgency.internal:8080 "
+                    "1+x" + "@" + "users.noreply.github.com sha256:" + "1" * 64 + " 550e8400-e29b-41d4-a716-" + "4466" * 3 + " Una vista limitada")
+        self.assertEqual(self.validator.identity_problems({"sample": harmless}, []), [])
         texts = {str(path.relative_to(ROOT)): path.read_text()
                  for path in sorted(INFRA.iterdir()) if path.is_file()}
         texts.update({name: (ROOT / name).read_text() for name in ("docs/aws.md", "docs/security/OPS-002-controls.md")})
         self.assertEqual(self.validator.identity_problems(texts, []), [])
+
+    def commit(self, root, message, author="demo" + "@" + "users.noreply.github.com"):
+        environment = {"PATH": os.environ["PATH"], "HOME": str(root), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                       **{f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
+                          for field, value in (("NAME", "Demo"), ("EMAIL", author))}}
+        for arguments in (("init", "-q"), ("add", "."), ("commit", "-q", "--allow-empty", "-m", message)):
+            result = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, env=environment, timeout=20)
+            self.assertEqual(result.returncode, 0, f"git {arguments[0]}: {result.stderr}")
+
+    def test_scn_015_history_carries_no_identity(self):
+        private = "someone" + "@" + "company.example"
+        noreply = "demo" + "@" + "users.noreply.github.com"
+
+        def tracked(root):
+            (root / "notes.txt").write_text("first line\n" + private + "\n")
+            self.commit(root, "docs: add notes")
+
+        def removed(root):
+            tracked(root)
+            (root / "notes.txt").unlink()
+            self.commit(root, "docs: drop notes")
+
+        def renamed(root):
+            (root / "Secret-Place.txt").write_text("nothing\n")
+            self.commit(root, "docs: add a file")
+        cases = {"clean": (lambda root: None, None), "tracked file": (tracked, "notes.txt:2: email address"),
+                 "removed file": (removed, "notes.txt:2: email address"),
+                 "message": (lambda root: self.commit(root, "docs: write to " + private), "email address"),
+                 "author": (lambda root: self.commit(root, "docs: note", private), "email address"),
+                 "private term": (lambda root: self.commit(root, "docs: visit the secret-place"), "private term 1"),
+                 "path": (renamed, "private term 1")}
+        for name, (change, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory(prefix="infra-") as folder:
+                root = Path(folder) / "demo"
+                shutil.copytree(INFRA, root / "infra", ignore=shutil.ignore_patterns("__pycache__"))
+                for service in SERVICES:
+                    (root / service).mkdir()
+                    shutil.copy(ROOT / service / "Dockerfile", root / service)
+                self.commit(root, "chore: start")
+                change(root)
+                (Path(folder) / "terms").write_text("\nSecret-Place\n")
+                result = subprocess.run([sys.executable, "-B", str(root / "infra/validate.py"), "--identity", "--terms",
+                                         str(Path(folder) / "terms")], capture_output=True, text=True, timeout=30)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
+                self.assertIn(expected or "", result.stderr)
+                self.assertNotIn(private, result.stderr)
+                if name == "clean":
+                    self.assertIn("root", inspect.signature(self.validator.published_texts).parameters, "Only this clone can be read")
+                    texts = self.validator.published_texts(root)
+                    self.assertTrue({"infra/plan.json", "app/Dockerfile"} <= texts.keys())
+                    self.assertTrue(any(noreply in text and "chore: start" in text for text in texts.values()))
+
+    def test_images_for_publication_have_a_fixed_platform(self):
+        for platform in (None, "linux/amd64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory(prefix="infra-") as folder:
+                root = Path(folder)
+                files = {"scripts/build-images.sh": (ROOT / "scripts/build-images.sh").read_text(), "web/Dockerfile": "FROM scratch\n",
+                         "web/dist/index.html": "<html>", "web/dist/assets/index.js": "0;\n",
+                         "bin/docker": '#!/bin/sh\necho "$*" >> "$CALLS"\n',
+                         **{f"{service}/build/libs/{service}.jar": "jar" for service in BACKENDS}}
+                for name, content in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(content)
+                (root / "bin/docker").chmod(0o700)
+                environment = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CALLS": str(root / "calls"),
+                               **({"URGENCY_IMAGE_PLATFORM": platform} if platform else {})}
+                result = subprocess.run(["bash", str(root / "scripts/build-images.sh")], capture_output=True, text=True, timeout=25,
+                                        env=environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                builds = [line for line in (root / "calls").read_text().splitlines() if line.startswith("build ")]
+                self.assertEqual(len(builds), 4)
+                self.assertEqual([line for line in builds if "--platform" in line],
+                                 [line for line in builds if platform and "--platform=" + platform in line.split()])
+                self.assertEqual(any("--platform" in line for line in builds), bool(platform))
+
+    def test_probe_only_repeats_safe_characters(self):
+        command = json.dumps(self.resource("probe", "ProbeTaskDefinition")["ContainerDefinitions"][1]["Command"])
+        answer = command[command.index("return 200 '"):]
+        for variable in ("$http_", "$request_uri", "$uri", "$args"):
+            self.assertNotIn(variable, answer, "The answer repeats text of the request without a filter")
+
+    def test_guide_can_be_followed_in_order(self):
+        guide = (ROOT / "docs/aws.md").read_text()
+        for order in ("aws ecr get-login-password", "docker push", "aws ecr describe-image-scan-findings", "aws ecs run-task",
+                      "aws ecs describe-tasks", "aws rds create-db-snapshot", "aws rds delete-db-snapshot",
+                      "URGENCY_IMAGE_PLATFORM=linux/amd64", "aws cloudformation delete-stack", "python3 infra/validate.py --phase ENT-04"):
+            with self.subTest(order=order):
+                self.assertIn(order, guide)
+        # One creation and one removal: the stack with the alarms outlives the review of the final cost.
+        self.assertEqual(len(re.findall(r"^cambio foundation CREATE", guide, re.M)), 1)
+        self.assertEqual(len(re.findall(r"^retirar foundation", guide, re.M)), 1)
+        teardown = guide[guide.index("## Desmontaje"):]
+        self.assertIn("72 horas", teardown)
+        self.assertLess(teardown.index("72 horas"), teardown.index("retirar foundation"))
+        self.assertLess(teardown.index("aws rds delete-db-snapshot"), teardown.index("retirar foundation"))
+        for name in ("README.md", "docs/setup.md"):
+            with self.subTest(document=name):
+                text = (ROOT / name).read_text()
+                self.assertIn("infrastructureTest", text)
+                self.assertIn("aws.md", text)
 
     def test_guide_covers_rollback_restore_and_teardown(self):
         guide = ROOT / "docs/aws.md"
@@ -291,6 +610,7 @@ class RehearsalTest(InfrastructureCase):
 
     def setUp(self):
         super().setUp()
+        self.enabled = set()
         self.project = "infra" + secrets.token_hex(6)
         self.environment = dict(os.environ)
         self.keys = {name: secrets.token_hex(32) for name in
@@ -298,7 +618,10 @@ class RehearsalTest(InfrastructureCase):
                       "AppToken", "AssignmentsToken", "BedsToken", "admin")}
         self.containers, self.volumes = [], []
         self.addCleanup(self.clean)
-        self.docker("network", "create", "--internal", "--subnet", "10.42.0.0/24", self.project)
+        # Same range as the private network, because web recognizes the balancer by it.
+        created = subprocess.run(["docker", "network", "create", "--internal", "--subnet", self.resource("network", "Vpc")["CidrBlock"],
+                                  self.project], capture_output=True, text=True, timeout=60)
+        self.assertEqual(created.returncode, 0, f"The range of the private network is in use here: {created.stderr}")
 
     def clean(self):
         for kind, names in (("container", self.containers), ("volume", self.volumes), ("network", [self.project])):
@@ -331,7 +654,7 @@ class RehearsalTest(InfrastructureCase):
             if name == "Fn::Join":
                 return value[0].join(self.resolve(value[1]))
             if name == "Fn::If":
-                return self.resolve(value[2])  # No optional parameter is set in the rehearsal.
+                return self.resolve(value[1 if value[0] in self.enabled else 2])
             if name == "Fn::Sub":
                 text, extra = value if isinstance(value, list) else (value, {})
                 extra = {key: self.resolve(item) for key, item in extra.items()}
@@ -343,7 +666,7 @@ class RehearsalTest(InfrastructureCase):
         self.docker("volume", "create", self.volumes[-1])
         return self.volumes[-1]
 
-    def run_task(self, template, name, alias, image, wait=True):
+    def run_task(self, template, name, alias, image, wait=True, fails=False):
         """Start the init container and then the service, as the task definition orders."""
         task = self.resolve(self.resource(template, name)["ContainerDefinitions"])
         volume = self.volume(alias)
@@ -363,7 +686,8 @@ class RehearsalTest(InfrastructureCase):
                         "--mount", f"type=volume,src={volume},dst=/tmp,volume-nocopy",
                         *[part for key in env for part in ("--env", key)],
                         "--entrypoint", container["EntryPoint"][0], image,
-                        *container["EntryPoint"][1:], *container["Command"], env=env, timeout=90)
+                        *container["EntryPoint"][1:], *container["Command"], env=env, timeout=90,
+                        expect_error=fails and essential)
         if not wait:
             for label in (f"{self.project}-{alias}", f"{self.project}-{alias}-init"):
                 self.docker("container", "rm", "-fv", label)
@@ -422,18 +746,43 @@ class RehearsalTest(InfrastructureCase):
         return self.docker("exec", f"{self.project}-db", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
                            "-d", "urgency", "-c", query).split()
 
+    def check_copy(self):
+        """Mark the database, check it as a restored copy and prove that the check notices a difference."""
+        self.assertIn("CheckTaskDefinition", self.bundle["restore"]["Resources"], "Nothing can look inside a restored copy")
+        attempts = iter(range(9))
+
+        def run(fails=False, **values):
+            before = {key: self.values[key] for key in values}
+            self.values.update(values)
+            self.run_task("restore", "CheckTaskDefinition", f"check{next(attempts)}", POSTGRES, wait=False, fails=fails)
+            self.values.update(before)
+        run()
+        self.enabled = {"SnapshotGiven"}
+        run()
+        with self.subTest("Another mark"):
+            run(fails=True, Sentinel="another-mark")
+        with self.subTest("Altered history"):
+            self.sql("UPDATE beds.flyway_schema_history SET checksum = checksum + 1 WHERE installed_rank = 1")
+            run(fails=True)
+            self.sql("UPDATE beds.flyway_schema_history SET checksum = checksum - 1 WHERE installed_rank = 1")
+        run()
+        self.enabled = set()
+
     def test_scn_015_rehearsal_of_the_published_tasks(self):
         built = subprocess.run(["bash", str(ROOT / "scripts/build-images.sh")], capture_output=True, text=True, timeout=300)
         self.assertEqual(built.returncode, 0, "The images could not be built")
         authority = self.start_database()
         self.values = {
+            "DatabaseHost": DATABASE_HOST, "Sentinel": "synthetic-mark", "CheckImageDigest": DIGEST, "SnapshotId": "copy",
+            "RestoredDatabase.Endpoint.Address": DATABASE_HOST, "urgency-demo-DatabaseHost": DATABASE_HOST,
+            **{f"urgency-demo-{name}DatabaseSecret": self.keys[name + "DatabaseSecret"] for name in ("App", "Assignments", "Beds")},
             "AWS::Region": "us-east-1", "AWS::Partition": "aws", "AWS::URLSuffix": "amazonaws.com",
             "DatabaseCaCertificate": authority, "Database.Endpoint.Address": DATABASE_HOST,
             "Database.MasterUserSecret.SecretArn": self.keys["admin"], "urgency-demo-PublicHost": PUBLIC_HOST,
             "ProbeImageDigest": DIGEST, "ProvisionImageDigest": DIGEST,
             **{name.capitalize() + "ImageDigest": DIGEST for name in SERVICES},
             **{f"urgency-demo-{name}Repository": name for name in ("Web", "App", "Assignments", "Beds", "Postgres")},
-            **{name: name for group in ("services", "probe") for name in self.bundle[group]["Resources"]
+            **{name: name for group in ("services", "probe", "restore") for name in self.bundle[group]["Resources"]
                if name not in self.keys},
             **self.keys,
         }
@@ -466,6 +815,22 @@ class RehearsalTest(InfrastructureCase):
             with self.subTest("Private route", path=path):
                 self.assertIn(self.request("web", PUBLIC_HOST, path)[0], (403, 404))
 
+        # The largest files are inside the size assumed by the worst case of the estimate.
+        self.assertIn("traffic", self.bundle["plan"], "The worst case of the public address is not estimated")
+        routes = self.bundle["plan"]["traffic"]["routes"]
+        for route, files in (("GET /", [ROOT / "web/dist/index.html"]), ("GET /assets/{proxy+}", (ROOT / "web/dist/assets").iterdir())):
+            with self.subTest("Size of the answers", route=route):
+                self.assertLessEqual(max(path.stat().st_size for path in files), routes[route]["responseKb"] * 1000)
+
+        with self.subTest("Name observed by the connectivity probe"):
+            self.enabled, self.values["PublicHost"] = {"ObservedHost"}, "observed.example.test"
+            self.run_task("services", "WebTaskDefinition", "observed", "urgency-web:local")
+            self.enabled = set()
+            self.assertEqual(self.request("observed", "observed.example.test", "/")[0], 200)
+            self.assertEqual(self.request("observed", PUBLIC_HOST, "/")[0], 421)
+
+        self.check_copy()
+
         self.run_task("probe", "ProbeTaskDefinition", "probe", "urgency-web:local")
         for method, path in (("GET", "/"), ("GET", "/api/v1/probe?x=1"), ("POST", "/api/v1/probe")):
             with self.subTest("Connectivity probe", method=method, path=path):
@@ -473,6 +838,14 @@ class RehearsalTest(InfrastructureCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(json.loads(body) | {"scheme": ""},
                                  {"probe": "urgency", "method": method, "uri": path, "host": PUBLIC_HOST, "scheme": ""})
+        for host, path in (('a"b', "/api/v1/probe"), (PUBLIC_HOST, '/api/v1/probe?x="y'), (PUBLIC_HOST, "/api/v1/probe?x=<b>")):
+            with self.subTest("The answer stays a valid document", host=host, path=path):
+                code, body = self.request("probe", host, path)
+                if code == 200:  # The server may refuse the request before answering.
+                    answer = json.loads(body)
+                    self.assertEqual("unexpected", answer["host" if host != PUBLIC_HOST else "uri"])
+                else:
+                    self.assertEqual(code, 400)
 
         own = {}
         for name in SERVICES:
