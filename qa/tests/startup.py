@@ -233,13 +233,13 @@ class StartupTest(unittest.TestCase):
 
     def shared(self):
         origin = "http://beds:8081"
-        token = "X-Service-Token: " + self.keys["beds-token"] + "\n"
+        service_header = "X-Service-Token: " + self.keys["beds-token"] + "\n"
         run = "X-Run-Id: " + RUN + "\n"
-        for headers in ("", token, run, token + "X-Run-Id: other\n", run + "X-Service-Token: invalid\n"):
+        for headers in ("", service_header, run, service_header + "X-Run-Id: other\n", run + "X-Service-Token: invalid\n"):
             for path, method in (("/estado", "GET"), ("/asignar", "POST")):
                 body = self.http("assignments", origin + path, 403, method, headers)
                 self.assertFalse("PAC-103" in body or RUN in body, "Unauthorized disclosure")
-        self.reservation("assignments", origin, run + token)
+        self.reservation("assignments", origin, run + service_header)
 
     def reservation(self, source, origin, headers=""):
         def state():
