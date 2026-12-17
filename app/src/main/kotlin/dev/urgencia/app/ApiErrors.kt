@@ -17,7 +17,7 @@ class ApiErrors {
     @ExceptionHandler
     fun rejected(failure: ApiFailure): ResponseEntity<Map<String, String>> {
         val response = ResponseEntity.status(failure.status).contentType(MediaType.APPLICATION_JSON)
-        failure.retryAfter?.let { response.header("Retry-After", it.seconds.toString()) }
+        failure.retryAfter?.let { response.header("Retry-After", it.toString()) }
         return response.body(mapOf("code" to failure.code))
     }
 

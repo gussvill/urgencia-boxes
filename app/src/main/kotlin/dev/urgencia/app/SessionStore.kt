@@ -3,7 +3,7 @@ package dev.urgencia.app
 import java.time.Duration
 import java.time.Instant
 
-/** Operations used in a fixed window that starts with its first operation. */
+/** Operations used in a fixed window. The first one starts with its owner, the next ones with their first operation. */
 data class Budget(val startedAt: Instant, val used: Int) {
     /** The budget after one more operation, or null when the window has none left. */
     fun spend(now: Instant, limit: Int): Budget? = when {
@@ -11,6 +11,9 @@ data class Budget(val startedAt: Instant, val used: Int) {
         used < limit -> copy(used = used + 1)
         else -> null
     }
+
+    /** Seconds until the window ends, rounded up so that a retry at that moment is accepted. */
+    fun secondsLeft(now: Instant): Long = Duration.between(now, startedAt + WINDOW).plusNanos(999_999_999).seconds
 
     companion object {
         val WINDOW: Duration = Duration.ofMinutes(1)
@@ -29,6 +32,7 @@ data class RecordedAction(val requestDigest: String, val run: Run)
 interface SessionStore {
     fun <T> transaction(work: () -> T): T
 
+    /** The key that signs opening tokens. It never changes. */
     fun openingKey(): ByteArray
 
     fun lockOpenings(): Budget
