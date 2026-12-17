@@ -6,6 +6,8 @@ import { announced, column, fill, goTo, lastResult, openConsole } from '../suppo
 import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift } from '../support/shift'
 
+const renewed = 'La autorización de esta página venció. La acción no se aplicó: confírmala de nuevo y se enviará con una autorización nueva.'
+
 describe('W8 · slow answers and lost connection', () => {
   it('keeps the data, the draft and the focus while the service is away, and says since which revision', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
@@ -136,7 +138,7 @@ describe('W8 · slow answers and lost connection', () => {
     await goTo(user, 'Eventos')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
-    await screen.findByText('La autorización de esta página venció y ya se renovó. La acción no se aplicó: confírmala de nuevo.')
+    await screen.findByText(renewed)
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     expect(await lastResult().findByText('Aceptado: llegada de PAC-901.')).toBeTruthy()
   })
@@ -151,6 +153,24 @@ describe('W8 · slow answers and lost connection', () => {
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     expect(await screen.findByText(expected)).toBeTruthy()
+  })
+
+  it('opens the shift when the person confirms again after a refused token, with no need to reload', async () => {
+    const service = new Service(undefined)
+    const user = userEvent.setup()
+    service.on('createSession', () => refusal(403, 'csrf_rejected'))
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Abrir turno' }))
+    expect(await screen.findByText(renewed)).toBeTruthy()
+    expect(screen.queryByText(/recarga la página/)).toBeNull()
+
+    service.on('createSession', () => {
+      service.shift = shift(0, { runId: 'run-5' })
+      return answer(201, { runId: 'run-5', revision: 0, csrfToken: service.csrfToken })
+    })
+    await user.click(screen.getByRole('button', { name: 'Abrir turno' }))
+    expect(await screen.findByText('La cola está vacía.')).toBeTruthy()
+    expect(service.requests('createSession')).toHaveLength(2)
   })
 
   it('offers to retry when the service does not answer at the start', async () => {

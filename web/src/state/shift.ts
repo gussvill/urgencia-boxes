@@ -290,8 +290,8 @@ export function createShift() {
         patch({ unresolved: unresolved > 0 })
       }
     },
-    /** False when the page could not renew a refused token. */
-    canConfirm: () => csrfToken !== undefined,
+    /** False when confirming again would send no token. Opening a shift always reads a new one first. */
+    canConfirm: () => csrfToken !== undefined || snapshot.state.phase === 'closed',
     recordEvent: (body: Operations['recordEvent']['body'], key: string) => act('recordEvent', body, key),
     advanceClock: (seconds: number, key: string) => act('advanceClock', { seconds }, key),
     startScenario: (scenario: 'empty' | 'queue' | 'saturation', key: string) =>

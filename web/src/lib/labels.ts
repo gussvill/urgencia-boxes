@@ -99,7 +99,7 @@ const limits: Labels = {
 export function refusalText({ code, status, retryAfter }: ServiceFailure, renewed: boolean): string {
   if (code === 'csrf_rejected') {
     return renewed
-      ? 'La autorización de esta página venció y ya se renovó. La acción no se aplicó: confírmala de nuevo.'
+      ? 'La autorización de esta página venció. La acción no se aplicó: confírmala de nuevo y se enviará con una autorización nueva.'
       : 'La autorización de esta página venció y no se pudo renovar. La acción no se aplicó: recarga la página.'
   }
   if (status === 429) {
