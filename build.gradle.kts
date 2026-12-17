@@ -22,6 +22,10 @@ subprojects {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
         "implementation"("org.springframework.boot:spring-boot-starter-webmvc")
         "implementation"("org.springframework.boot:spring-boot-starter-actuator")
+        "implementation"("org.springframework.boot:spring-boot-starter-jdbc")
+        "implementation"("org.springframework.boot:spring-boot-starter-flyway")
+        "runtimeOnly"("org.flywaydb:flyway-database-postgresql")
+        "runtimeOnly"("org.postgresql:postgresql")
         "implementation"("org.jetbrains.kotlin:kotlin-reflect")
         "implementation"("tools.jackson.module:jackson-module-kotlin")
         "testImplementation"("org.springframework.boot:spring-boot-starter-test")
@@ -102,7 +106,7 @@ abstract class ModuleEvidence : DefaultTask() {
     }
 }
 
-tasks.register<ModuleEvidence>("moduleEvidence") {
+val moduleEvidence = tasks.register<ModuleEvidence>("moduleEvidence") {
     val base = listOf("check", "koverVerify", "koverXmlReport", "webCheck", "webCoverageVerify")
     val required = mutableMapOf<String, List<String>>()
     fun includeSuites(id: String, inherited: List<String>, vararg suites: String) {
@@ -125,4 +129,20 @@ tasks.register<ModuleEvidence>("moduleEvidence") {
     suiteMap.set(required)
     runDirectory.set(layout.projectDirectory.dir("runs"))
     dependsOn(":app:check", ":assignments:check", ":beds:check")
+}
+
+tasks.register<Exec>("startupTest") {
+    group = "verification"
+    description = "Exercise two starts and the isolated service profiles with Docker Compose"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, "inputContractTest")
+    environment("URGENCY_PREBUILT", "true")
+    val requireReservations = moduleEvidence.flatMap { evidence ->
+        evidence.taskName.zip(evidence.suiteMap) { name, suites ->
+            "bedsContractTest" in suites.getValue(name)
+        }
+    }
+    doFirst { environment("URGENCY_EXPECT_RESERVATIONS", requireReservations.getOrElse(false).toString()) }
+    commandLine("python3", "-B", "qa/tests/startup.py")
+    // Live containers and persisted rows are not reproducible task outputs.
+    doNotTrackState("A live Compose startup must run every time")
 }
