@@ -146,3 +146,15 @@ tasks.register<Exec>("startupTest") {
     // Live containers and persisted rows are not reproducible task outputs.
     doNotTrackState("A live Compose startup must run every time")
 }
+
+tasks.register<Exec>("securityTest") {
+    group = "verification"
+    description = "Verify session ownership, CSRF, quotas and service credentials on the Compose stack"
+    dependsOn(":app:test", ":assignments:test", ":beds:test")
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    // Both suites publish 127.0.0.1:8080.
+    mustRunAfter("startupTest")
+    environment("URGENCY_PREBUILT", "true")
+    commandLine("python3", "-B", "qa/tests/security.py")
+    doNotTrackState("Live sessions, rows and containers are created on every run")
+}
