@@ -97,6 +97,18 @@ class EventInputTest {
     }
 
     @Test
+    fun theTimeMustFallInTheYearsOneToNineThousandNineHundredNinetyNineOfTheHistory() {
+        val time = "2026-12-16T10:00:00-03:00"
+        for (inside in listOf("0001-01-01T00:00:00Z", "0001-01-01T00:00:00+00:00", "9999-12-31T00:00:00Z", "9999-12-30T23:59:59-03:00")) {
+            assertNotNull(event(arrival.replace(time, inside)), inside)
+        }
+        // Each of these falls in year 0 or in year 10000 once it is written back in the time of the history.
+        for (outside in listOf("0000-12-31T23:59:59Z", "0000-01-01T00:00:00+18:00", "9999-12-31T23:59:59-18:00")) {
+            assertNull(event(arrival.replace(time, outside)), outside)
+        }
+    }
+
+    @Test
     fun aBodyThatIsNotExactlyOneObjectWithoutRepeatedKeysIsMalformed() {
         for (body in listOf("", "[]", "null", "7", "\"text\"", "{", "{} {}", "{}x", """{"a":1,"a":2}""", "{'a':1}")) {
             assertNull(EventInput.fields(body), body)

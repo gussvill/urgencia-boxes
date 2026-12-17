@@ -100,6 +100,9 @@ class EventsApiTest {
             """{"event_id":"EV-3","paciente_id":"PAC-1","tipo":"inicio_atencion","fecha_hora":"2026-12-16T10:10:00-03:00"}""",
             arrival.dropLast(1) + ",\"extra\":\"secret-looking-value\"}",
             arrival.replace("-03:00", ""),
+            // The history writes years from 0001 to 9999 only, so these two dates are not events of this API.
+            arrival.replace("2026-12-16T10:00:00-03:00", "0000-01-01T00:00:00+18:00"),
+            arrival.replace("2026-12-16T10:00:00-03:00", "9999-12-31T23:59:59-18:00"),
         )
         for (body in bodies) {
             val failure = assertFailure(422, "invalid_event") { api().record(post(body)) }

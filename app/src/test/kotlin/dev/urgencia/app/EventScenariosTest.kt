@@ -565,6 +565,22 @@ abstract class EventScenariosTest {
         assertEquals("2026-12-16T00:00:00-03:00", history()["simulatedAt"])
     }
 
+    @Test
+    fun eventsDatedAtTheEdgesOfTheYearsTheApiWritesAreStoredAndReadBack() {
+        val first = Instant.parse("0001-01-01T00:00:00Z")
+        val last = Instant.parse("9999-12-31T00:00:00Z")
+
+        assertEquals("accepted" to null, outcome(send(arrival("EV-1", "PAC-1", "10:00").copy(at = first))))
+        assertEquals("rejected" to "invalid_transition", outcome(send(discharge("EV-2", "PAC-2", "10:00").copy(at = last))))
+
+        val after = history()
+        assertEquals("0001-01-01T00:00:00Z", rows(after, "transitions").single()["at"])
+        assertEquals(HistoryView.wire(last), rows(after, "items").single()["at"])
+        assertTrue((rows(after, "items").single()["at"] as String).startsWith("9999-12-30T"))
+        restart()
+        assertEquals(after, history())
+    }
+
     // A day with duplicates and rejections, cut at noon.
 
     @Test
