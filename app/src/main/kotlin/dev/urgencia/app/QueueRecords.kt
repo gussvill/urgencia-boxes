@@ -69,6 +69,7 @@ data class QueueRecords(
     val alerts: List<AlertRecord> = emptyList(),
     val escalations: List<EscalationRecord> = emptyList(),
     val corrections: List<CorrectionRecord> = emptyList(),
+    val orders: OrderRecords = OrderRecords(),
 )
 
 /**

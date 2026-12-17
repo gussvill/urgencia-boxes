@@ -27,7 +27,7 @@ interface QueueSession {
 }
 
 /** Records the decisions of the queue next to the events and gives them back for reading. */
-class QueueRecorder(private val store: QueueStore?) {
+class QueueRecorder(private val store: QueueStore?, private val orders: OrderStore? = null) {
     fun mode(runId: String): RunMode = profile(runId)?.mode ?: RunMode.LIVE
 
     fun profile(runId: String): RunProfile? = store?.profile(runId)
