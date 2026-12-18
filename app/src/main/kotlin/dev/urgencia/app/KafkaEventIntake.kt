@@ -32,7 +32,9 @@ fun interface RunSessions {
  * request that carry the same event have the same effects. The key of the reception is the idempotency key of the
  * session: a redelivery finds the reply stored the first time and changes nothing.
  *
- * Nothing here echoes a message. What cannot be read is reported by a code, never by its content.
+ * The session of the run must be active by the rule of [Sessions.isActive], which HTTP applies to every request. A
+ * message does not count as activity of the session. Nothing here echoes a message: what cannot be read is reported by
+ * a code, never by its content.
  */
 class KafkaEventIntake(
     private val processor: EventProcessor,
@@ -49,10 +51,15 @@ class KafkaEventIntake(
         if (bytes.size > maxBody) return Isolated("payload_too_large")
         val fields = utf8(bytes)?.let(EventInput::fields) ?: return Isolated("malformed_body")
         val event = EventInput.event(fields) ?: return Isolated("invalid_event")
-        // The run must be the one its session acts on, as the route of HTTP applies the event to that run. A key that
-        // the session already holds is answered from its record, whichever run is active now.
         return store.transaction {
-            val session = runs.lockOwnerOf(runId)?.digest?.takeIf(store::lockSession) ?: return@transaction Isolated("run_not_found")
+            val owner = runs.lockOwnerOf(runId) ?: return@transaction Isolated("run_not_found")
+            // HTTP answers 401 to every request of a session that is no longer active, so a message is not applied to
+            // one either, not even a redelivery. The rule is the one of the sessions, and the message does not renew
+            // the session: only what a person does over HTTP keeps it alive.
+            if (!Sessions.isActive(owner, clock.instant())) return@transaction Isolated("session_expired")
+            val session = owner.digest
+            // The run must be the one its session acts on, as the route of HTTP applies the event to that run. A key
+            // that the session already holds is answered from its record, whichever run is active now.
             if (store.action(session, key) == null && store.activeRun(session)?.runId != runId) return@transaction Isolated("run_not_active")
             Processed(processor.record(session, key, event))
         }
