@@ -27,18 +27,35 @@ const seenIn = ({ paused, circuitOpen, simulationMode }: Queue): Seen => ({ paus
 const buttons: { action: Exclude<Control, 'reauthorize'>; label: string; about: string }[] = [
   { action: 'outage', label: 'Activar la caída', about: 'Simula que Camas no responde. No pausa los despachos.' },
   { action: 'pause', label: 'Pausar despachos', about: 'No admite solicitudes nuevas. No toca la caída ni la protección.' },
-  { action: 'restore', label: 'Restaurar el servicio', about: 'Termina la caída simulada. No cierra la protección ni reanuda.' },
+  {
+    action: 'restore',
+    label: 'Restaurar el servicio',
+    about: 'Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en «Camas». No cierra la protección ni reanuda.',
+  },
   { action: 'reconcile', label: 'Conciliar', about: 'Consulta las dudas o hace la sonda de la protección. No envía nada ni reanuda.' },
   { action: 'resume', label: 'Reanudar despachos', about: 'Levanta la pausa. Pide confirmación y no desbloquea las dudas.' },
 ]
 
-/** The result of an action, in the words of the person. The pause and the protection are never told as one. */
-function resultOf(action: Control, answer: Answer | undefined): string {
+/**
+ * The result of an action, in the words of the person. The pause and the protection are never told as one. Restoring
+ * does nothing unless the outage came from «Activar la caída», so it is told from what the page saw before sending and
+ * what it reads now: an outage that stays was not restored, and one that cannot be read is not told either way.
+ */
+function resultOf(action: Control, answer: Answer | undefined, before: Seen, now: Seen | undefined): string {
   if (!answer) return 'La sonda de camas falló. La protección sigue abierta: espera 30 s reales y concilia con una acción nueva.'
   const pause = `La pausa ${answer.paused ? 'sigue activa' : 'no está activa'}.`
   if (action === 'outage') return `Caída simulada activa. ${pause}`
   if (action === 'pause') return 'Despachos en pausa. La caída y la protección no cambiaron.'
-  if (action === 'restore') return `Servicio restablecido. La protección no se cierra por restaurar. ${pause}`
+  if (action === 'restore') {
+    if (!now) {
+      return `El servicio respondió, pero la consola no pudo leer el estado de Camas después de restaurar. Revisa la caída simulada cuando vuelva la conexión. ${pause}`
+    }
+    if (now.offline) {
+      return `Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». ${pause}`
+    }
+    if (!before.offline) return `No había una caída simulada que terminar. Camas no cambió. ${pause}`
+    return `Servicio restablecido. La protección no se cierra por restaurar. ${pause}`
+  }
   if (action === 'resume') return 'Despachos reanudados para las visitas elegibles. Las dudas siguen bloqueadas y nada se duplica.'
   return answer.probePerformed
     ? `Camas respondió a la sonda y la protección puede cerrarse. ${pause} La reanudación sigue siendo explícita.`
@@ -82,8 +99,10 @@ export function RecoveryView() {
       if (changedElsewhere) return { finding: reachesAnotherRun }
       return { finding: findingOf(before, seenIn(now.queue)) }
     },
-    onDone(answer, { action }) {
-      const text = resultOf(action, answer)
+    onDone(answer, { action, before }) {
+      // The action read the queue again before it ended. Without that reading the snapshot is not what the service says now.
+      const { state } = shift.getSnapshot()
+      const text = resultOf(action, answer, before, state.phase === 'open' && !state.lost ? seenIn(state.run.queue) : undefined)
       setTold(text)
       shift.announce(`Recuperación: ${text}`)
     },
