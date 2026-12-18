@@ -3,7 +3,10 @@ package dev.urgencia.app
 import java.time.Clock
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
+import org.springframework.boot.kafka.autoconfigure.metrics.KafkaMetricsAutoConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Lazy
@@ -46,9 +49,13 @@ class KafkaEventListener(private val intake: KafkaEventIntake) {
     }
 }
 
-/** What the consumer needs besides its listener: the intake, the lookup of runs and what to do when storing fails. */
+/**
+ * What the consumer needs besides its listener: the Kafka configuration of Spring Boot, which the application leaves
+ * out of the base start, the intake, the lookup of runs and what to do when storing fails.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty("urgency.kafka.enabled", havingValue = "true")
+@ImportAutoConfiguration(KafkaAutoConfiguration::class, KafkaMetricsAutoConfiguration::class)
 class KafkaIntakeConfiguration {
     @Bean
     fun runSessions(@Lazy jdbc: JdbcClient, sessions: SessionStore): RunSessions = JdbcRunSessions(jdbc, sessions)
