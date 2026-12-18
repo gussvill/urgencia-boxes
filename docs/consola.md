@@ -75,7 +75,11 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 ./gradlew e2eTest
 ```
 
-La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un proyecto Compose desechable, igual que `startupTest`, y opera la consola en un navegador real. No simula ninguna respuesta: solo retrasa o corta la red entre la página y Nginx en los casos que lo dicen. El informe JUnit queda en `build/suite-reports/e2eTest.xml`. El README explica qué necesita el equipo.
+La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un proyecto Compose desechable, igual que `startupTest`, y opera la consola en un navegador real. No simula ninguna respuesta: solo retrasa o corta la red entre la página y Nginx en los casos que lo dicen. El informe JUnit queda en `build/suite-reports/e2eTest.xml` y une los recorridos de la tabla con las fallas distribuidas. El README explica qué necesita el equipo, incluidos los dos archivos del paquete oficial.
+
+Las fallas distribuidas (`qa/e2e/distributed.test.mjs`, QA-002) corren en segundo plano desde el comienzo de la compilación, sobre una pila propia en un puerto que elige Docker, y `e2eTest` espera su resultado. Reinician Urgencia, Asignaciones, PostgreSQL o la pila completa, cortan Asignaciones y pierden o repiten respuestas: SCN-005, SCN-006, SCN-008 a SCN-011, SCN-027 y SCN-036, la reproducción del día oficial tras recargar, y `./dev down` y `./dev up` con la sesión, la visita y la reserva intactas. Un caso más comprueba que el oráculo de D1 falla cuando el reloj o la espera no avanzan exactamente 7200 s.
+
+El caso de SCN-036 prueba de punta a punta la protección abierta tras un reinicio, el rechazo de las sondas tempranas, una sola sonda ganadora entre cuatro concurrentes bajo pausa, el cierre sin levantar la pausa y la reanudación sin un cuarto envío. La retoma de una orden frenada con permiso, la misma clave y saldo, las sondas sin pausa y la apertura en modo normal tras dos órdenes agotadas se prueban solo en Kotlin (`OrderScenariosTest`, `CircuitBreakerTest` y `RecoveryScenariosTest`). La supervivencia de un aviso a un reinicio se prueba de punta a punta en SCN-006, no en SCN-009.
 
 | Caso | Qué comprueba |
 | --- | --- |

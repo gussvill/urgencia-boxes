@@ -12,14 +12,16 @@ Se probó con JDK 21, Gradle 9.8.2 mediante el Wrapper, Node.js 26.15 y npm 12.2
 
 Gradle compila Kotlin, ejecuta JUnit y las pruebas HTTP con puertos efímeros. El control web instala las versiones de `package-lock.json`, ejecuta Vitest, ESLint y TypeScript estricto y construye la aplicación con Vite. Los mínimos de líneas y ramas son del 80 % por capa. Los informes se generan en `build/reports/kover/report.xml` y `web/coverage/coverage-summary.json`.
 
-`./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo. Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre y dos piezas que no son dependencias del proyecto. Si falta alguna, la suite falla y no se omite.
+`./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo y suma las fallas distribuidas, que corren en segundo plano sobre sus propias pilas (ver `docs/consola.md`). Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre, las dos primeras piezas de la tabla, que no son dependencias del proyecto, y los dos archivos del paquete oficial de la jornada, porque reproduce ese día en la consola. Si falta alguna, la suite falla y no se omite.
 
 | Pieza | Variable | Valor por defecto |
 | --- | --- | --- |
-| Carpeta `node_modules` que contiene `playwright-core` 1.60.0 | `URGENCY_E2E_MODULES` | `/opt/qa/node_modules` |
+| Carpeta `node_modules` que contiene `playwright-core` 1.60.0 y, para `accessibilityTest`, `@axe-core/playwright` | `URGENCY_E2E_MODULES` | `/opt/qa/node_modules` |
 | Ejecutable de Chrome Headless Shell | `URGENCY_E2E_BROWSER` | `/opt/chrome-headless-shell-linux64/chrome-headless-shell` |
+| JSONL de eventos del paquete oficial | `URGENCY_OFFICIAL_EVENTS` | Ninguno |
+| Ejemplos de aceptación del paquete oficial | `URGENCY_OFFICIAL_EXAMPLES` | Ninguno |
 
-Los valores por defecto son las rutas de la imagen de pruebas. En otro equipo, instala ambas piezas en una carpeta fuera del repositorio y define las dos variables con rutas absolutas. El segundo comando informa dónde deja el navegador.
+Los valores por defecto son las rutas de la imagen de pruebas. Los archivos del paquete oficial no tienen valor por defecto, porque ninguno entra al repositorio: las pruebas de Kotlin que los leen se omiten si faltan, y `e2eTest` falla. En otro equipo, instala las dos primeras piezas en una carpeta fuera del repositorio y define las variables con rutas absolutas. El segundo comando informa dónde deja el navegador.
 
 ```sh
 npm install --prefix "$HOME/urgencia-e2e" playwright-core@1.60.0
@@ -32,6 +34,15 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`), WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`) y WEB-002 (`acceptanceTest` y `sessionTest`, descritas en `docs/operacion.md`; `componentTest` y `e2eTest` suman sus vistas). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest`, `componentTest`, `acceptanceTest` y `sessionTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
 
 MSG-001 añade `integrationTest` (descrita en `docs/mensajeria.md`): ejecuta las clases de `app` con la etiqueta `integration`, hoy `KafkaDeliveryTest` con un broker Kafka y una base de datos PostgreSQL reales, y necesita Docker. `./gradlew test` no la ejecuta.
+
+QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker, y levantan sus propios proyectos Compose en un puerto local que elige Docker, así que no ocupan el 8080:
+
+- `accessibilityTest` ejecuta axe-core con `@axe-core/playwright` en el navegador de `e2eTest`, en escritorio y en un teléfono, sobre cinco estados de la consola y con un control negativo. Falla ante una violación grave o crítica. La revisión manual con teclado, lector de pantalla, zoom y un teléfono físico sigue `qa/accessibility/manual-review.md`.
+- `loadTest` lee las colas de dos turnos ficticios aislados con diez lectores de k6 durante 60 s medidos, y `stressTest` sube a 10, 20 y 30 lectores durante 30 s cada vez mientras se escribe y exige que diez lectores recuperen los mismos umbrales. Necesitan `k6` en el `PATH`.
+- Las tres comparten una sola corrida de unos 300 s sobre una pila propia (`qa/isolated/shared.py`), que la compilación lanza en segundo plano en cuanto están listos los JAR y la consola. Pedir una sola de ellas ejecuta la corrida completa. Las fallas distribuidas (`qa/isolated/distributed.py`) corren igual, unos 300 s más sobre otra pila, y `e2eTest` las espera al final.
+- Los informes JUnit quedan en `build/suite-reports` y el detalle de cada corrida, en `build/qa/isolated`.
+
+La compilación ejecuta los módulos en paralelo con cuatro trabajadores (`gradle.properties`), y las tres pruebas de mutación de PIT van una después de otra. Una suite que pasa imprime solo su resumen; los casos quedan en su informe JUnit y la salida de PIT, en `build/reports/pitest/pitest.log` de cada módulo.
 
 ## Arranque de desarrollo
 
