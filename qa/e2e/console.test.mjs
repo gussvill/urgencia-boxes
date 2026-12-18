@@ -727,6 +727,23 @@ describe('Console over the running product', () => {
     await seen(text(page, 'El turno no tiene solicitudes de box.'))
   })
 
+  journey('W6 does not announce a restoration while the simulator keeps Camas offline', async (context) => {
+    const page = await openShift(context)
+    await goTo(page, 'Camas')
+    await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Sin conexión' })
+    await button(page, 'Aplicar el modo').click()
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión'))
+
+    // The outage comes from the mode of the simulator, so there is nothing to restore.
+    await goTo(page, 'Recuperación')
+    await eventually(async () => assert.deepEqual(await indicators(page), ['Activa', 'No activa', 'Cerrada']))
+    await button(page, 'Restaurar el servicio').click()
+    await seen(text(page, 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'))
+    assert.equal(await page.getByText(/Servicio restablecido/).count(), 0)
+    assert.deepEqual(await indicators(page), ['Activa', 'No activa', 'Cerrada'])
+    assert.deepEqual(await controls(context), ['offline', false, false])
+  })
+
   journey('keeps the draft, the focus and the caret while the shift moves under the form', async (context) => {
     const page = await openShift(context)
     await goTo(page, 'Eventos')

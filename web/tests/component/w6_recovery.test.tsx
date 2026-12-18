@@ -227,6 +227,35 @@ describe('W6 · the outage, the pause and the recovery are three different thing
     await screen.findByText('Conciliación hecha sin sonda. La pausa no está activa.')
     expect(service.requests('controlDispatch')[0]?.body).toEqual({ action: 'reconcile' })
   })
+
+  it('does not tell a restoration when the simulator keeps Camas offline, and sends the person to Camas', async () => {
+    // The outage comes from the mode of the simulator, as in CA6: the service has nothing to restore and changes nothing.
+    const { service, user } = await openConsole(moved(5, { simulationMode: 'offline' }))
+    service.on('controlDispatch', () => answer(200, { paused: false }))
+    await goTo(user, 'Recuperación')
+    expect(screen.getByText('Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en «Camas». No cierra la protección ni reanuda.')).toBeTruthy()
+
+    await user.click(press('Restaurar el servicio'))
+    const told =
+      'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'
+    await screen.findByText(told)
+
+    expect(service.requests('controlDispatch')[0]?.body).toEqual({ action: 'restore' })
+    expect(states()).toEqual(['Activa', 'No activa', 'Cerrada'])
+    expect(screen.queryByText(/Servicio restablecido/)).toBeNull()
+    expect(announced()).toContain(`Recuperación: ${told}`)
+    expect(announced().filter((text) => /restablecid/i.test(text))).toEqual([])
+  })
+
+  it('does not tell a restoration when there was no outage to end', async () => {
+    const { service, user } = await openConsole(moved(5, {}))
+    service.on('controlDispatch', () => answer(200, { paused: false }))
+    await goTo(user, 'Recuperación')
+    await user.click(press('Restaurar el servicio'))
+    await screen.findByText('No había una caída simulada que terminar. Camas no cambió. La pausa no está activa.')
+    expect(screen.queryByText(/Servicio restablecido/)).toBeNull()
+    expect(states()).toEqual(['No activa', 'No activa', 'Cerrada'])
+  })
 })
 
 describe('A1 to A3 · the recovery works with the keyboard and keeps the draft', () => {
