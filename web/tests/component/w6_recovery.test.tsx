@@ -247,6 +247,20 @@ describe('W6 · the outage, the pause and the recovery are three different thing
     expect(announced().filter((text) => /restablecid/i.test(text))).toEqual([])
   })
 
+  it('does not tell the state of Camas after a restoration that the page could not read back', async () => {
+    const { service, user } = await openConsole(moved(5, { simulationMode: 'offline' }))
+    service.on('controlDispatch', () => {
+      service.on('readQueue', () => { throw new LostAnswer() })
+      return answer(200, { paused: false })
+    })
+    await goTo(user, 'Recuperación')
+    await user.click(press('Restaurar el servicio'))
+    await screen.findByText(
+      'El servicio respondió, pero la consola no pudo leer el estado de Camas después de restaurar. Revisa la caída simulada cuando vuelva la conexión. La pausa no está activa.',
+    )
+    expect(screen.queryByText(/Servicio restablecido|Camas sigue sin conexión/)).toBeNull()
+  })
+
   it('does not tell a restoration when there was no outage to end', async () => {
     const { service, user } = await openConsole(moved(5, {}))
     service.on('controlDispatch', () => answer(200, { paused: false }))
