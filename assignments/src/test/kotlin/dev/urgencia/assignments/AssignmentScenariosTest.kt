@@ -192,6 +192,33 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
         assertNull(operation(second).box)
     }
 
+    /**
+     * Both orders are answered with the same box before either answer is recorded, so the two records compete for it.
+     * The lock of the run takes them one at a time: the first holds the box and the second is a doubt that never gets it.
+     */
+    @Test
+    fun scn023_b4_twoAnswersThatNameTheSameBoxAtOnceLeaveOneHolder() {
+        val answered = CyclicBarrier(2)
+        for (id in listOf("op-1", "op-2")) {
+            beds.onSend(id, { answered.await(10, TimeUnit.SECONDS); Assigned("BOX-10") })
+            beds.script(id, Assigned("BOX-10"), Assigned("BOX-10"))
+        }
+        val keys = listOf(admit("op-1"), admit("op-2"))
+        Executors.newFixedThreadPool(2).use { pool ->
+            keys.map { pool.submit { work(it) } }.forEach { it.get(30, TimeUnit.SECONDS) }
+        }
+
+        val (holders, others) = keys.partition { operation(it).box != null }
+        assertEquals(1, holders.size, "one holder of BOX-10")
+        val holder = holders.single()
+        val other = others.single()
+        assertEquals("BOX-10", operation(holder).box)
+        assertState(holder, Status.RESERVED, Resolution.CONFIRMED, 1)
+        assertState(other, Status.PENDING, Resolution.UNCERTAIN, 3)
+        assertNull(operation(other).box)
+        assertEquals(1, keys.sumOf { key -> urgency.results(key).count { it["status"] == "reserved" } })
+    }
+
     /** The bed system names a box that another order of the run still holds: the service never records two holders. */
     @Test
     fun scn023_b4_aBoxAlreadyHeldIsNeverGivenToASecondHolder() {
