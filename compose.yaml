@@ -172,6 +172,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      # The broker recompresses what it receives, so the consumer, which has no lz4 or snappy codec, never reads such a batch.
+      KAFKA_COMPRESSION_TYPE: uncompressed
       KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
     healthcheck:
       <<: *health

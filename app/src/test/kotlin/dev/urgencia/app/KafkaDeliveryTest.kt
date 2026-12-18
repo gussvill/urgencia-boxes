@@ -377,6 +377,31 @@ class KafkaDeliveryTest {
     }
 
     @Test
+    fun scn003_aMessageSentCompressedWithGzipIsAppliedByAConsumerThatHasNeitherLz4NorSnappy() {
+        PostgresEventProcessorTest.Database.reset()
+        val topic = KafkaBroker.topic()
+        val group = KafkaBroker.group()
+        val context = launch(topic, group)
+        try {
+            val session = open(port(context))
+            // The broker recompresses the batches it receives, so the consumer reads them as it reads uncompressed ones.
+            KafkaBroker.send(topic, session.run, KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), "rcpt-1", compression = "gzip")
+            KafkaBroker.send(topic, session.run, KafkaEvents.triage("EV-2", "PAC-1", "10:05"), "rcpt-2", compression = "gzip")
+
+            caughtUp(topic, group)
+
+            assertEquals(listOf("EV-1:accepted:", "EV-2:accepted:"), received(session.run))
+        } finally {
+            context.close()
+        }
+    }
+
+    @Test
+    fun scn003_theBrokerStoresTheMessagesOfATopicUncompressedAsTheComposeOneDoes() {
+        assertEquals("uncompressed", KafkaBroker.storedAs(KafkaBroker.topic()))
+    }
+
+    @Test
     fun scn003_theApplicationStartsAndStaysReadyWhileTheBrokerIsAway() {
         PostgresEventProcessorTest.Database.reset()
         val context = launch("urgency.events", "urgency-app", brokers = "127.0.0.1:1")

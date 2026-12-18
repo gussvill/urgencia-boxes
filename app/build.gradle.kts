@@ -5,6 +5,13 @@ dependencies {
     // A real broker in a container, for integrationTest only.
     testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
 }
+// kafka-clients 4.4.0, the newest release, pulls in lz4-java and snappy-java at runtime, and both have known vulnerabilities
+// that no release of the client fixes yet. The consumer never needs them: the broker keeps the messages uncompressed
+// (compression.type in compose.yaml and in KafkaBroker), so it never hands over an lz4 or snappy batch.
+configurations.all {
+    exclude(group = "at.yawk.lz4", module = "lz4-java")
+    exclude(group = "org.xerial.snappy", module = "snappy-java")
+}
 tasks.withType<Test>().configureEach {
     val root = rootProject.layout.projectDirectory
     // Documentation and contract tests also inspect the checkout for copies of the supplied files.

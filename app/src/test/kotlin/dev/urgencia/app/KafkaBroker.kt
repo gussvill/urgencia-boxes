@@ -13,6 +13,7 @@ import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.header.internals.RecordHeader
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.ByteArraySerializer
@@ -26,9 +27,11 @@ import org.testcontainers.kafka.KafkaContainer
  */
 object KafkaBroker {
     private val container: KafkaContainer by lazy {
-        val image = File(System.getProperty("composeFile", "compose.yaml")).takeIf { it.isFile }?.readText()
-            ?.let { Regex("image:\\s*(apache/kafka:[^@\\s]+)").find(it)?.groupValues?.get(1) } ?: "apache/kafka:4.2.2"
-        KafkaContainer(image).also { it.start() }
+        val compose = File(System.getProperty("composeFile", "compose.yaml")).takeIf { it.isFile }?.readText()
+        val image = compose?.let { Regex("image:\\s*(apache/kafka:[^@\\s]+)").find(it)?.groupValues?.get(1) } ?: "apache/kafka:4.2.2"
+        // The broker stores what it receives as the Compose one does: the consumer has no lz4 or snappy codec.
+        val compression = compose?.let { Regex("KAFKA_COMPRESSION_TYPE:\\s*\"?(\\w+)").find(it)?.groupValues?.get(1) } ?: "uncompressed"
+        KafkaContainer(image).withEnv("KAFKA_COMPRESSION_TYPE", compression).also { it.start() }
     }
 
     val bootstrapServers: String get() = container.bootstrapServers
@@ -43,16 +46,26 @@ object KafkaBroker {
     /** A group nobody else uses. */
     fun group(): String = "urgency-app-" + UUID.randomUUID().toString().take(8)
 
-    /** Sends one message as a producer of the topic would: the run is the key, the receipt travels in a header. */
-    fun send(topic: String, run: String?, body: ByteArray?, receipt: String?) {
-        producer().use { producer ->
+    /**
+     * Sends one message as a producer of the topic would: the run is the key, the receipt travels in a header. The
+     * producer compresses the batch with [compression], one of the codecs of the JDK or none.
+     */
+    fun send(topic: String, run: String?, body: ByteArray?, receipt: String?, compression: String = "none") {
+        producer(compression).use { producer ->
             val record = ProducerRecord<String?, ByteArray?>(topic, run, body)
             if (receipt != null) record.headers().add(RecordHeader("Idempotency-Key", receipt.toByteArray()))
             producer.send(record).get()
         }
     }
 
-    fun send(topic: String, run: String?, body: String, receipt: String?) = send(topic, run, body.toByteArray(), receipt)
+    fun send(topic: String, run: String?, body: String, receipt: String?, compression: String = "none") =
+        send(topic, run, body.toByteArray(), receipt, compression)
+
+    /** The `compression.type` the broker applies to the topic: what its messages are stored as. */
+    fun storedAs(topic: String): String = admin().use { admin ->
+        val resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+        admin.describeConfigs(listOf(resource)).all().get().getValue(resource).get("compression.type").value()
+    }
 
     /** The offsets the group has committed in the topic, one per partition that has one. */
     fun committed(topic: String, group: String): Map<Int, Long> = admin().use { admin ->
@@ -71,9 +84,10 @@ object KafkaBroker {
 
     private fun admin(): Admin = Admin.create(Properties().apply { put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers) })
 
-    private fun producer() = KafkaProducer<String?, ByteArray?>(
+    private fun producer(compression: String) = KafkaProducer<String?, ByteArray?>(
         Properties().apply {
             put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
+            put(ProducerConfig.COMPRESSION_TYPE_CONFIG, compression)
             put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)
             put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer::class.java.name)
             put(ProducerConfig.ACKS_CONFIG, "all")
