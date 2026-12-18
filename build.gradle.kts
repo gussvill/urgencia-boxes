@@ -56,7 +56,10 @@ subprojects {
         excludedTestClasses.set(setOf("dev.urgencia.${project.name}.*ArchitectureTest"))
         excludedMethods.set(setOf("equals", "hashCode", "toString", "component*", "copy", "copy\$default"))
         avoidCallsTo.set(setOf("kotlin.jvm.internal"))
-        threads.set(2)
+        // A rehearsal instance has four CPUs. Each mutated class runs in a fresh, short-lived minion JVM, so the
+        // client compiler and the serial collector start it faster than the defaults.
+        threads.set(4)
+        jvmArgs.set(listOf("-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"))
         outputFormats.set(setOf("XML"))
         timestampedReports.set(false)
         exportLineCoverage.set(false)

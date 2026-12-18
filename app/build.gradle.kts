@@ -186,7 +186,7 @@ pitest {
     // The minions run the same tests as the test task, so they need the contracts folder too. PIT joins its
     // arguments with commas, so the directory list cannot travel; the only test that reads it inspects the
     // documentation and never runs a production class, so it cannot kill a mutant and stays out of the run.
-    jvmArgs.set(listOf("-DpublicContracts=" + root.dir("contracts").asFile.absolutePath))
+    jvmArgs.add("-DpublicContracts=" + root.dir("contracts").asFile.absolutePath)
     excludedTestClasses.add("dev.urgencia.app.ReferenceDocumentationTest")
     // Floor of the measured score. The exact control is the gate of mutationTest (qa/mutation): every
     // mutant that is not detected must be reviewed there. The floor leaves room for the two reviewed equivalent mutants out of 192.
