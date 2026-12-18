@@ -13,13 +13,17 @@ The collections run once each, in stages:
      fail_twice, another offline) and one that Urgencia does not know;
   3. the operations between Urgencia and Asignaciones, on a third operation that Asignaciones reserved while its
      results were held, so Urgencia has not been told;
-  4. the public flow, last, because it spends the openings of the client.
-Then the record of the observer is the oracle of the connector: at most three sends with one key, the same patient
-and turn on each, no call for the unknown operation or the other patient, both routes of Camas, the pause and the hold.
+  4. Kafka real and X1: one day of events over HTTP and the same day over the topic of the Kafka broker of the stack, in
+     two runs; their history, queue and alerts must match, then Urgencia restarts and both histories are read again,
+     and a repeated event and a later one are sent once more;
+  5. the public flow, last, because it spends the openings of the client.
+The record of the observer, read before the restart, is the oracle of the connector: at most three sends with one key,
+the same patient and turn on each, no call for the unknown operation or the other patient, both routes of Camas, the
+pause and the hold.
 
 The JUnit report holds one case per assertion, the checks of each collection (all requests ran and were answered,
-each one with its checks, no script error, no exposed credential), the oracle of the connector, the set of seven
-collections, the integrity of the collections copied from the challenge, and the negative proofs of these checks. The
+each one with its checks, no script error, no exposed credential), the oracle of the connector, the oracle of Kafka
+and X1, the set of seven collections, the integrity of the collections copied from the challenge, and the negative proofs of these checks. The
 exchanges are kept for contractTest. Both are sanitized: no credential, session token or local path.
 """
 
@@ -70,6 +74,30 @@ REFERENCES = {
 PATIENT = "PAC-103"
 STRANGER = "PAC-104"
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def event(identifier, patient, kind, time, **extra):
+    return {"event_id": identifier, "paciente_id": patient, "tipo": kind, "fecha_hora": f"2026-12-16T{time}:00-03:00", **extra}
+
+
+# The day of the stage of Kafka and X1, as (receipt, event): two visits that close by discharge and by hospitalization,
+# a premature discharge and a repeated arrival. The same list goes over HTTP and over the topic of the stack.
+STREAM = (
+    ("rcpt-1", event("qa-k1", "PAC-201", "llegada", "10:00")),
+    ("rcpt-2", event("qa-k2", "PAC-201", "triage", "10:05", categoria=3)),
+    ("rcpt-3", event("qa-k3", "PAC-201", "alta", "10:10")),
+    ("rcpt-4", event("qa-k1", "PAC-201", "llegada", "10:00")),
+    ("rcpt-5", event("qa-k4", "PAC-202", "llegada", "10:15")),
+    ("rcpt-6", event("qa-k5", "PAC-202", "triage", "10:16", categoria=2)),
+    ("rcpt-7", event("qa-k6", "PAC-202", "inicio_atencion", "10:20", box="BOX-K1")),
+    ("rcpt-8", event("qa-k7", "PAC-202", "hospitalizacion", "10:30")),
+    ("rcpt-9", event("qa-k8", "PAC-201", "inicio_atencion", "10:40", box="BOX-K2")),
+    ("rcpt-10", event("qa-k9", "PAC-201", "alta", "10:50")),
+)
+# After the restart: an arrival that comes later, so the topic is known to be delivering again.
+LATE = ("rcpt-11", event("qa-k10", "PAC-203", "llegada", "11:00"))
+TOPIC = "urgency.events"
+CHANGE = ("runId", "visitId", "sequence", "at", "subject", "fromState", "toState", "reason", "correlationId")
 RELAY_CONF = ("worker_processes 1; pid /tmp/relay.pid; error_log stderr warn; events { worker_connections 128; } "
               "stream { " + " ".join(f"server {{ listen {port}; proxy_pass {target}; }}"
                                      for port, (target, _) in ROUTES.items()) + " }")
@@ -85,14 +113,16 @@ class Suite:
         self.stack.keys = {}
         self.runs = {name: f"qa-{name.lower()}-{uuid.uuid4().hex[:12]}" for name in ("publicRun", "otherRun", "simRun")}
         self.stack.env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "BEDS_"))}
+        # The stack runs with its Kafka broker: the stage of the stream sends events through its topic.
         self.stack.env.update(URGENCY_SECRETS_DIR=str(self.stack.directory), BEDS_TEST_RUN_ID=",".join(self.runs.values()),
-                              BEDS_FAST_MODE="true", URGENCY_KAFKA_ENABLED="false", BUILDX_NO_DEFAULT_ATTESTATIONS="1")
+                              BEDS_FAST_MODE="true", URGENCY_KAFKA_ENABLED="true", BUILDX_NO_DEFAULT_ATTESTATIONS="1")
         self.private = private
         self.ports = {}
         self.observer = None
         self.paused_at = 0
         self.prepared = {}
         self.calls = {}
+        self.streamed = {}
 
     def compose(self, *args, timeout=60):
         files = [arg for path in COMPOSE for arg in ("-f", str(path))]
@@ -161,10 +191,55 @@ class Suite:
         results += self.newman((OPERATIONS,), {
             "runId": held["runId"], "visitId": held["visitId"], "patientId": PATIENT, "operationId": held["operationId"],
             "box": box, "otherBox": "QA-OTHER-BOX"})
+        # The record of the observer is read before the restart of Urgencia, which ends what the stages above began.
+        self.calls = {name: self.observed(name) for name in ("beds.log", "assignments.log", "app.log")}
+        self.stream()
         results += self.newman((PUBLIC_FLOW,))
         print(f"newmanTest: collections ran in {time.monotonic() - started:.1f} s")
-        self.calls = {name: self.observed(name) for name in ("beds.log", "assignments.log", "app.log")}
         return results
+
+    def stream(self):
+        """Kafka real and X1 through the public API: the same day over HTTP and over the topic of the stack, both
+        histories read again after a restart of Urgencia, and a repeated event and a later one after it."""
+        sessions = {"http": Public(PUBLIC), "kafka": Public(PUBLIC)}
+        runs = {name: session.write("/scenarios", {"scenario": "empty"}, 201)["runId"] for name, session in sessions.items()}
+        for _, body in STREAM:
+            sessions["http"].write("/events", body, 200)
+        self.produce(runs["kafka"], STREAM)
+        target = len(sessions["http"].read("/history")["transitions"])
+        self.wait(lambda: len(sessions["kafka"].read("/history")["transitions"]) >= target)
+        first = {name: {path: text(session.read(path)) for path in ("/history", "/queue", "/alerts")}
+                 for name, session in sessions.items()}
+        self.compose("restart", "app", timeout=150)
+        self.wait(lambda: healthy(PUBLIC + "/api/v1/health"), 150, "Urgencia did not come back after its restart")
+        restarted = {name: text(session.read("/history")) for name, session in sessions.items()}
+        # Again: the repeated arrival under a new receipt over HTTP, under its own receipt over the topic.
+        sessions["http"].write("/events", STREAM[0][1], 200)
+        sessions["http"].write("/events", LATE[1], 200)
+        self.produce(runs["kafka"], (STREAM[0], LATE))
+        self.wait(lambda: LATE[1]["event_id"] in [change["correlationId"] for change in
+                                                  sessions["kafka"].read("/history")["transitions"]])
+        again = {name: text(session.read("/history")) for name, session in sessions.items()}
+        self.streamed = {"runs": runs, "first": first, "restarted": restarted, "again": again}
+
+    def produce(self, run, lines):
+        """Sends the events to the topic of the stack as a producer would: the run is the key, the receipt a header."""
+        self.stack.assertTrue(IDENTIFIER.match(run), "unexpected run")
+        kafka = self.stack.command(
+            "docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={self.stack.project}",
+            "--filter", "label=com.docker.compose.service=kafka").stdout.split()[0]
+        records = "".join(f"Idempotency-Key:{receipt}\t{run}\t{json.dumps(body)}\n" for receipt, body in lines)
+        self.stack.command("docker", "exec", "-i", kafka, "/opt/kafka/bin/kafka-console-producer.sh",
+                           "--bootstrap-server", "kafka:9092", "--topic", TOPIC, "--property", "parse.key=true",
+                           "--property", "parse.headers=true", data=records, timeout=90)
+
+    @staticmethod
+    def wait(condition, seconds=90, failure="the topic did not deliver the events in time"):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() > deadline:
+                raise AssertionError(failure)
+            time.sleep(1)
 
     def newman(self, files, values=None):
         targets = dict(self.runs, unknownRun="qa-unknown-" + uuid.uuid4().hex[:12], origin=PUBLIC, api=PUBLIC + "/api/v1",
@@ -310,6 +385,15 @@ class Public:
         return document
 
 
+def healthy(address):
+    """True once the public route answers 200; the proxy answers with a page of its own while Urgencia is away."""
+    try:
+        with urllib.request.urlopen(address, timeout=5) as response:
+            return response.status == 200
+    except (OSError, ValueError):
+        return False
+
+
 def ready(port):
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
@@ -432,6 +516,66 @@ def connector_cases(calls, prepared, paused_at, official):
     return cases
 
 
+def text(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def neutral(value, run):
+    """A document of the API as two runs can be compared: without the run, the instants of the server and the operations."""
+    value = value.replace(run, "<run>") if run else value
+    value = re.sub(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z", "<time>", value)
+    return re.sub(r"op-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<operation>", value)
+
+
+def stream_cases(streamed):
+    """The oracle of Kafka real and X1, from the documents that the stage of the stream read through the public API."""
+    runs, first = streamed.get("runs", {}), streamed.get("first", {})
+    restarted, again = streamed.get("restarted", {}), streamed.get("again", {})
+
+    def history(value):
+        loaded = json.loads(value) if value else {}
+        return loaded.get("transitions", []), loaded.get("items", [])
+
+    if not (runs and first and restarted and again):
+        return [("Kafka real y X1: la etapa del flujo de eventos corrió", "sin lecturas")]
+    sent, _ = history(first["http"]["/history"])
+    delivered, _ = history(first["kafka"]["/history"])
+    cases = [("Kafka real: el tópico del stack entregó los eventos a Urgencia",
+              None if delivered and len(delivered) == len(sent) else f"{len(delivered)} de {len(sent)} cambios")]
+    differing = [path for path in sorted(first["http"])
+                 if neutral(first["http"][path], runs["http"]) != neutral(first["kafka"].get(path, ""), runs["kafka"])]
+    cases.append(("Kafka real: historia, cola y alertas iguales por el tópico y por HTTP",
+                  f"difieren: {differing}" if differing else None))
+    for name, label in (("http", "HTTP"), ("kafka", "Kafka")):
+        transitions, items = history(first[name]["/history"])
+        sequences = [change.get("sequence") for change in transitions]
+        incomplete = [change.get("correlationId") for change in transitions if any(change.get(field) in (None, "") for field in CHANGE)]
+        closures = {"discharged", "hospitalized"} - {change.get("toState") for change in transitions}
+        problem = ("sin cambios" if not transitions else f"cambios sin campos: {incomplete}" if incomplete else
+                   "secuencia no creciente" if sequences != sorted(set(sequences)) or sequences[0] < 1 else
+                   f"faltan cierres: {sorted(closures)}" if closures else
+                   f"{len(transitions)} cambios" if len(transitions) != 8 else None)
+        cases.append((f"X1 por {label}: ocho cambios en secuencia creciente, con sus campos y ambos cierres", problem))
+        correlations = Counter(change.get("correlationId") for change in transitions)
+        kinds = sorted((item.get("kind"), item.get("eventId")) for item in items)
+        problem = ("transición ficticia del alta prematura" if correlations["qa-k3"] else
+                   "la llegada repetida cambió el estado" if correlations["qa-k1"] != 1 else
+                   f"registros: {kinds}" if kinds != [("duplicate", "qa-k1"), ("rejected", "qa-k3")] else None)
+        cases.append((f"X1 por {label}: el rechazo y el duplicado tienen registro propio, sin transición ficticia", problem))
+        cases.append((f"X1 por {label}: tras reiniciar Urgencia la historia se relee idéntica",
+                      None if restarted.get(name) == first[name]["/history"] else "la historia cambió con el reinicio"))
+        later, logged = history(again.get(name))
+        added = [change.get("correlationId") for change in later[len(transitions):]]
+        repeated = [(item.get("kind"), item.get("eventId")) for item in logged[len(items):]]
+        # Over HTTP the arrival came again under a new receipt: a duplicate. Over the topic, under its own: nothing.
+        expected = [("duplicate", "qa-k1")] if name == "http" else []
+        problem = ("cambios previos alterados" if later[:len(transitions)] != transitions or logged[:len(items)] != items else
+                   f"cambios añadidos: {added}" if added != [LATE[1]["event_id"]] else
+                   f"registros añadidos: {repeated}" if repeated != expected else None)
+        cases.append((f"X1 por {label}: tras el reinicio un evento repetido no añade cambios y el siguiente sí", problem))
+    return cases
+
+
 def proofs():
     """Negative proofs: each check above rejects what it exists to reject, and accepts a sound run."""
     found = []
@@ -491,6 +635,44 @@ def proofs():
     expect("rechaza un resultado retenido que llegó a Urgencia", connector_cases(
         dict(calls, **{"app.log": [dict(calls["app.log"][0], status="204")]}), prepared, 1, official))
     expect("rechaza la colección oficial sin /estado", connector_cases(calls, prepared, 1, {"exchanges": [{"path": "/asignar"}]}))
+
+    steps = [("PAC-201", "none", "waiting_triage", "qa-k1"), ("PAC-201", "waiting_triage", "waiting", "qa-k2"),
+             ("PAC-202", "none", "waiting_triage", "qa-k4"), ("PAC-202", "waiting_triage", "waiting", "qa-k5"),
+             ("PAC-202", "waiting", "in_care", "qa-k6"), ("PAC-202", "in_care", "hospitalized", "qa-k7"),
+             ("PAC-201", "waiting", "in_care", "qa-k8"), ("PAC-201", "in_care", "discharged", "qa-k9")]
+    logged = [{"kind": "rejected", "eventId": "qa-k3"}, {"kind": "duplicate", "eventId": "qa-k1"}]
+    late = ("PAC-203", "none", "waiting_triage", "qa-k10")
+
+    def day(run, changes=steps, items=logged):
+        return text({"transitions": [{"runId": run, "visitId": f"{run}-{visit}", "sequence": n, "at": "2026-12-16T10:00:00-03:00",
+                                      "subject": "visit", "fromState": before, "toState": after, "reason": "event",
+                                      "correlationId": cause} for n, (visit, before, after, cause) in enumerate(changes, 1)],
+                     "items": items, "readAt": "2026-12-18T09:00:00Z"})
+
+    def streamed(**changed):
+        sound = {"runs": {"http": "run-h", "kafka": "run-k"},
+                 "first": {name: {"/history": day(run), "/queue": text({"runId": run, "waiting": []}), "/alerts": text({"items": []})}
+                           for name, run in (("http", "run-h"), ("kafka", "run-k"))},
+                 "restarted": {"http": day("run-h"), "kafka": day("run-k")},
+                 "again": {"http": day("run-h", steps + [late], logged + [{"kind": "duplicate", "eventId": "qa-k1"}]),
+                           "kafka": day("run-k", steps + [late])}}
+        for path, value in changed.items():
+            stage, name = path.split("_")
+            sound[stage][name] = value
+        return sound
+
+    expect("acepta Kafka y X1 coherentes", stream_cases(streamed()), rejected=False)
+    expect("rechaza una etapa de Kafka sin lecturas", stream_cases({}))
+    expect("rechaza un tópico que no entregó un evento", stream_cases(streamed(
+        first_kafka={"/history": day("run-k", steps[:-1]), "/queue": text({"runId": "run-k", "waiting": []}), "/alerts": text({"items": []})})))
+    expect("rechaza una cola distinta por el tópico", stream_cases(streamed(
+        first_kafka={"/history": day("run-k"), "/queue": text({"runId": "run-k", "waiting": ["x"]}), "/alerts": text({"items": []})})))
+    expect("rechaza una transición ficticia del rechazo", stream_cases(streamed(
+        first_http={"/history": day("run-h", steps + [("PAC-201", "waiting", "discharged", "qa-k3")]),
+                    "/queue": text({"runId": "run-h", "waiting": []}), "/alerts": text({"items": []})})))
+    expect("rechaza una historia que cambió con el reinicio", stream_cases(streamed(restarted_http=day("run-h", steps[:-1]))))
+    expect("rechaza un evento repetido que añade un cambio tras el reinicio", stream_cases(streamed(
+        again_kafka=day("run-k", steps + [steps[0], late]))))
     return found
 
 
@@ -553,6 +735,7 @@ def main():
              + reference_cases(COLLECTIONS)),
             ("Conector de Asignaciones con Camas y entrega de Urgencia", "conector",
              connector_cases(suite.calls, suite.prepared, suite.paused_at, official)),
+            ("Kafka real y X1 por la API pública", "flujo", stream_cases(suite.streamed)),
             ("Pruebas negativas de las comprobaciones", "pruebas", proven),
         )
         root, failures = report(results, values, service_of, groups)
