@@ -4,10 +4,10 @@ import ast
 import contextlib
 import copy
 from datetime import datetime, timedelta, timezone
+import gzip
 import hashlib
 import http.client
 import importlib.util
-import io
 import json
 import math
 import os
@@ -31,7 +31,7 @@ INFRA = ROOT / "infra"
 TEMPLATES = ("foundation", "demo")
 SERVICES = {"web": 8080, "app": 8080, "assignments": 8082, "beds": 8081}
 BACKENDS = ("app", "assignments", "beds")
-IMAGES = (*SERVICES, "deploy")
+IMAGES = (*SERVICES, "postgres", "deploy")
 PUBLIC_HOST = provider.PUBLIC_HOST
 DIGESTS = {name: f"sha256:{number:064x}" for number, name in enumerate(IMAGES, 1)}
 REMOVED = object()
@@ -92,13 +92,11 @@ class InfrastructureCase(unittest.TestCase):
                 "retireAt": retirement.isoformat(), "clpPerUsd": 950, "taxPercent": 19,
                 "usd": {rate["item"]: rate["usd"] for rate in plan["rates"]}, **changes}
 
-    def release_text(self, digests=None, hours=1, checksum=""):
-        """The parameter that the machine reads, written as the stack would."""
-        retirement = (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
-        parameters = {"RetireAt": retirement, "ComposeVersion": "v2.40.3", "ComposeSha256": hashlib.sha256(checksum.encode()).hexdigest(),
-                      **{name.capitalize() + "Digest": digest for name, digest in (digests or DIGESTS).items()}}
-        values = provider.names(self.bundle["demo"], parameters, {"urgency-demo-Registry": provider.REGISTRY})
-        return provider.evaluate(self.resource("Release")["Value"], values, self.bundle["demo"]["Conditions"]) + "\n"
+    def release_text(self, digests=None, compose=""):
+        """The release that publish.py leaves in the store: the public name and the checksum of each file that the machine loads."""
+        values = {"HOST": PUBLIC_HOST, **{name.upper(): digest for name, digest in (digests or DIGESTS).items()},
+                  "COMPOSE_SHA256": hashlib.sha256(compose.encode()).hexdigest()}
+        return "".join(f"{key}={value}\n" for key, value in values.items())
 
 
 class DefinitionTest(InfrastructureCase):
@@ -109,11 +107,14 @@ class DefinitionTest(InfrastructureCase):
         # One machine, off and closed by default, and nothing that is billed by the hour apart from it.
         self.assertEqual(types.count("AWS::EC2::Instance"), 1)
         self.assertEqual((demo["Parameters"]["Power"]["Default"], demo["Parameters"]["PublicAccess"]["Default"]), ("off", "disabled"))
-        for kind in ("NatGateway", "EIP", "LoadBalancing", "RDS", "ECS", "Lambda", "VPCEndpoint", "SecretsManager"):
+        for kind in ("NatGateway", "EIP", "LoadBalancing", "RDS", "ECS", "Lambda", "SecretsManager", "ECR", "SSM"):
             self.assertFalse([item for item in types if kind in item], f"{kind} is not part of the single machine")
-        # The only way in is the port of web, and only from the content network.
+        # The only way in is the port of web, and only from the content network. The only way out is the free gateway of the store.
         rules = self.resource("MachineGroup")["SecurityGroupIngress"]
         self.assertEqual([(rule["FromPort"], rule["ToPort"], rule["SourcePrefixListId"]) for rule in rules], [(8080, 8080, {"Ref": "OriginPrefixList"})])
+        rules = self.resource("MachineGroup")["SecurityGroupEgress"]
+        self.assertEqual([(rule["FromPort"], rule["ToPort"], rule["DestinationPrefixListId"]) for rule in rules], [(443, 443, {"Ref": "StorePrefixList"})])
+        self.assertEqual([item["Properties"]["VpcEndpointType"] for item in demo["Resources"].values() if item["Type"] == "AWS::EC2::VPCEndpoint"], ["Gateway"])
         # It retires without anyone, in two ways, and the date is always a decision.
         self.assertEqual(self.resource("Retirement")["ScheduleExpression"], {"Fn::Sub": "at(${RetireAt})"})
         self.assertEqual(self.resource("Machine")["InstanceInitiatedShutdownBehavior"], "terminate")
@@ -134,6 +135,17 @@ class DefinitionTest(InfrastructureCase):
         closed = "demo: the machine and its public address must be off until they are requested"
         ingress = "demo: only the content network may reach the machine, and only on port 8080"
         imds = "demo: the containers could read the credentials of the machine"
+        egress = "demo: the machine may only start HTTPS connections to the store, through its gateway"
+        described = "demo: each rule of the machine must say why it exists"
+        gateway = "demo: the gateway must lead only to the files, the release, the orders and the answers of the demo, and to the packages"
+        flows = "demo: every connection of the network must be recorded in the bucket of the logs"
+        visits = "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
+        key = "foundation: the key of the store must be its own, rotate and go a week after its removal"
+        store = "foundation: the store must be private, encrypted with its key, versioned and logged"
+        logs = "foundation: the logs must be private, encrypted and gone after a day, so that the bucket is empty before the removal"
+        started = "demo: the machine must read its date and its release from the store, check each file and retire without them"
+        deploy = "plan: deploy must not run anything, nor as root"
+        bucket = {"Type": "AWS::S3::Bucket", "Properties": copy.deepcopy(self.resource("Store", "foundation"))}
         disk = "demo: the disk must be encrypted, priced and deleted with the machine"
         retirement = "demo: the machine must be deleted on the approved date without anyone"
         private = "demo: the private origin must be the machine, and only when it was decided"
@@ -149,7 +161,22 @@ class DefinitionTest(InfrastructureCase):
             ("demo", resource("MachineGroup", "SecurityGroupIngress|0|CidrIp"), "0.0.0.0/0", ingress),
             ("demo", resource("MachineGroup", "SecurityGroupIngress|0|FromPort"), 22, ingress),
             ("demo", resource("MachineGroup", "SecurityGroupIngress"), [], ingress),
-            ("demo", resource("MachineGroup", "SecurityGroupEgress|0|IpProtocol"), "-1", "demo: the machine may only start HTTPS connections"),
+            # The only way out: the free gateway of the store, with a reason for each rule.
+            ("demo", resource("MachineGroup", "SecurityGroupEgress|0|IpProtocol"), "-1", egress),
+            ("demo", resource("MachineGroup", "SecurityGroupEgress|0|DestinationPrefixListId"), REMOVED, egress),
+            ("demo", resource("MachineGroup", "SecurityGroupEgress|0|CidrIp"), "0.0.0.0/0", egress),
+            ("demo", resource("MachineGroup", "SecurityGroupEgress"), [*self.resource("MachineGroup")["SecurityGroupEgress"], {
+                "IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0", "Description": "Updates of the system"}], egress),
+            ("demo", resource("MachineGroup", "SecurityGroupEgress|0|Description"), "", described),
+            ("demo", resource("MachineGroup", "SecurityGroupIngress|0|Description"), REMOVED, described),
+            ("demo", "Parameters|StorePrefixList|Default", "pl-0456cdef", "demo: the list of the store must be read in the account, not assumed"),
+            ("demo", resource("StoreGateway", "PolicyDocument|Statement|0|Resource"), "*", gateway),
+            ("demo", resource("StoreGateway", "PolicyDocument|Statement|1|Action"), "s3:*", gateway),
+            ("demo", resource("StoreGateway", "VpcEndpointType"), "Interface", gateway),
+            ("demo", "Resources|StoreGateway", REMOVED, "demo: there must be exactly one EC2::VPCEndpoint"),
+            ("demo", resource("NetworkLog", "TrafficType"), "REJECT", flows),
+            ("demo", resource("NetworkLog", "LogDestinationType"), "cloud-watch-logs", flows),
+            ("demo", "Resources|NetworkLog", REMOVED, "demo: there must be exactly one EC2::FlowLog"),
             ("demo", resource("Subnet", "MapPublicIpOnLaunch"), True, "demo: the subnet gives public addresses by itself"),
             ("demo", resource("Machine", "NetworkInterfaces|0|GroupSet"), [], "demo: the machine must use only the reviewed network interface"),
             ("demo", resource("Machine", "KeyName"), "operator", "demo: Machine has an unexpected KeyName"),
@@ -162,7 +189,9 @@ class DefinitionTest(InfrastructureCase):
             ("demo", config("CustomErrorResponses|1|ErrorCachingMinTTL"), 10, "demo: the error of one visitor would be shown to the others"),
             # A range that a visitor asks for and cannot be served.
             ("demo", config("CustomErrorResponses|5"), REMOVED, "demo: the error of one visitor would be shown to the others"),
-            ("demo", config("Logging"), {"Bucket": "x"}, "demo: the visits must not be logged with their addresses"),
+            ("demo", config("Logging"), REMOVED, visits),
+            ("demo", config("Logging|IncludeCookies"), True, visits),
+            ("demo", config("Logging|Bucket"), "elsewhere.s3.amazonaws.com", visits),
             ("demo", config("IPV6Enabled"), True, "demo: the public address must be the one of the provider, with its certificate"),
             ("demo", config("Aliases"), ["demo.example"], "demo: the public address must be the one of the provider, with its certificate"),
             ("demo", config("WebACLId"), REMOVED, "demo: the free plan requires the access list of the address"),
@@ -184,6 +213,9 @@ class DefinitionTest(InfrastructureCase):
             ("demo", resource("MachineDefaults", "LaunchTemplateData|MetadataOptions|HttpTokens"), "optional", imds),
             ("demo", resource("MachineDefaults", "LaunchTemplateData|MetadataOptions|HttpPutResponseHopLimit"), 2, imds),
             ("demo", resource("Machine", "LaunchTemplate"), {}, imds),
+            ("demo", resource("MachineDefaults", "LaunchTemplateData|MetadataOptions|InstanceMetadataTags"), "disabled",
+             "demo: the machine reads its date and its store from its own labels"),
+            ("demo", "Resources|Machine|DependsOn", ["Route", "SubnetRoutes"], "demo: the machine would start before its only way to the store"),
             ("demo", resource("Machine", "BlockDeviceMappings|0|Ebs|VolumeSize"), 100, disk),
             ("demo", resource("Machine", "BlockDeviceMappings|0|Ebs|Encrypted"), False, disk),
             ("demo", resource("Machine", "BlockDeviceMappings|0|Ebs|DeleteOnTermination"), False, disk),
@@ -195,14 +227,13 @@ class DefinitionTest(InfrastructureCase):
             ("demo", resource("Retirement", "ScheduleExpression"), "at(2099-01-01T00:00:00)", retirement),
             ("demo", resource("Retirement", "Target|Arn"), "arn:aws:scheduler:::aws-sdk:ec2:stopInstances", retirement),
             ("demo", "Parameters|RetireAt|Default", "2026-12-31T23:00:00", "demo: the retirement needs an explicit date"),
-            ("demo", resource("Release", "Value|Fn::Sub|0"), "HOST=x", "demo: the machine must receive its release from the parameters of the stack"),
-            ("demo", "Parameters|AppDigest|AllowedPattern", ".*", "demo: app must be chosen by digest"),
-            ("demo", "Parameters|DeployDigest|Default", DIGESTS["deploy"], "demo: deploy must be chosen by digest"),
+            ("demo", resource("Machine", "UserData|Fn::Base64|Fn::Join|1"), ["#!/bin/bash", "shutdown -h +600"], started),
             # Permissions: each role whole, however the change is written.
-            ("demo", statement("2|Resource"), "*", machine),
-            ("demo", statement("2|Action"), ["ecr:*"], machine),
+            ("demo", statement("0|Resource|0"), "*", machine),
+            ("demo", statement("1|Action"), ["s3:PutObject", "s3:PutObjectAcl"], machine),
             ("demo", statement("0"), {"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}, machine),
-            ("demo", statement("3|Action|0"), "ssm:GetParameters", machine),
+            ("demo", statement("2|Resource"), {"Fn::ImportValue": "urgency-demo-StoreArn"}, machine),
+            ("demo", statement("3|Action|0"), "kms:*", machine),
             ("demo", resource("MachineRole", "AssumeRolePolicyDocument|Statement|0|Principal"), {"AWS": "*"}, machine),
             ("demo", resource("MachineRole", "ManagedPolicyArns"), ["AdministratorAccess"], machine),
             ("demo", resource("RetirementRole", "AssumeRolePolicyDocument|Statement|0|Condition"), REMOVED,
@@ -216,14 +247,15 @@ class DefinitionTest(InfrastructureCase):
             ("demo", "Resources|Machine|DeletionPolicy", "Retain", "demo: the section DeletionPolicy of Machine is not allowed"),
             ("demo", "Resources|Address", {"Type": "AWS::EC2::EIP"}, "demo: resource type EC2::EIP of Address is not allowed"),
             ("demo", resource("Firewall", "Fn::Transform"), {"Name": "AWS::Include"}, "demo: the function Fn::Transform is not allowed"),
-            ("demo", resource("Release", "Name"), "{{resolve:ssm:name}}", "demo: a dynamic reference hides its value from this review"),
+            ("demo", resource("Firewall", "Name"), "{{resolve:ssm:name}}", "demo: a dynamic reference hides its value from this review"),
             ("demo", resource("Machine", "ImageId"), {"Ref": "Missing"}, "demo: unknown reference Missing"),
             ("demo", resource("Machine", "ImageId"), {"Fn::GetAtt": ["Network", "Missing"]}, "demo: unknown attribute Network.Missing"),
             ("demo", resource("Machine", "ImageId"), {"Fn::If": ["Missing", 1, 2]}, "demo: unknown condition Missing"),
             ("demo", resource("Machine", "ImageId"), {"Fn::ImportValue": "urgency-demo-Missing"}, "demo: missing export urgency-demo-Missing"),
-            ("demo", resource("Gateway", "Tags"), [{"Key": "x", "Value": {"Ref": "Release"}}], "demo: Gateway must carry exactly the reviewed tags"),
-            ("demo", resource("MachineGroup", "GroupDescription"), {"Ref": "Release"},
-             "demo: circular references between Distribution, Machine, MachineGroup, PrivateOrigin, Release, Retirement, RetirementRole"),
+            ("demo", resource("Gateway", "Tags"), [{"Key": "x", "Value": {"Ref": "Subnet"}}], "demo: Gateway must carry exactly the reviewed tags"),
+            ("demo", resource("Machine", "Tags|2"), REMOVED, "demo: Machine must carry exactly the reviewed tags"),
+            ("demo", resource("MachineGroup", "GroupDescription"), {"Ref": "Machine"},
+             "demo: circular references between Distribution, Machine, MachineGroup, PrivateOrigin, Retirement, RetirementRole"),
             ("demo", "Parameters|Subnet", {"Type": "String"}, "demo: Subnet names a parameter and a resource"),
             ("demo", "Parameters|Spare", {"Type": "String"}, "demo: unused parameter Spare"),
             ("demo", resource("Subnet", "CidrBlock"), REMOVED, "demo: Subnet has no CidrBlock"),
@@ -236,7 +268,7 @@ class DefinitionTest(InfrastructureCase):
             ("plan", "contentPlan|tier", "BUSINESS", "plan: only the free plan of the content network bounds the cost of the visits"),
             ("plan", "lateHours", 0, "plan: the worst case must include a day of late retirement"),
             ("plan", f"rates|{rates.index('machine') if rates else 0}", REMOVED, "plan: the estimate leaves out or adds machine"),
-            ("plan", "rates|3|units|ENT-04|worst", 1, "plan: the worst case of image-gb must be bounded by something"),
+            ("plan", f"rates|{rates.index('store-gb') if rates else 0}|units|ENT-04|worst", 1, "plan: the worst case of store-gb must be bounded by something"),
             ("plan", "rates|0|control", "", "plan: the worst case of machine must be bounded by something"),
             ("plan", "phases|ENT-00|stacks", ["demo"], "plan: the phases or their stacks differ from the reviewed ones"),
             ("foundation", "Parameters|MonthlyLimitUsd|Default", 20, budget),
@@ -251,10 +283,30 @@ class DefinitionTest(InfrastructureCase):
             ("foundation", resource("Budget", "Budget|CostFilters"), REMOVED, shared),
             ("foundation", resource("Budget", "Budget|CostFilters"), {"TagKeyValue": ["user:project$urgency-demo"]}, shared),
             ("foundation", resource("Budget", "Budget|CostFilters|Fn::If|1|TagKeyValue"), ["user:project$"], shared),
-            # Images: pinned, scanned and with tags that cannot move.
-            ("foundation", resource("AppRepository", "ImageScanningConfiguration|ScanOnPush"), False, "foundation: AppRepository has no scan on push"),
-            ("foundation", resource("AppRepository", "ImageTagMutability"), "MUTABLE", "foundation: AppRepository must have immutable tags"),
-            ("foundation", "Resources|BedsRepository", REMOVED, "plan: the inventory and the repositories differ"),
+            # The store and its logs: private, encrypted, versioned and, for the logs, gone after a day.
+            ("foundation", resource("Key", "EnableKeyRotation"), False, key),
+            ("foundation", resource("Key", "KeyPolicy|Statement|0|Principal"), "*", key),
+            ("foundation", resource("Store", "BucketEncryption|ServerSideEncryptionConfiguration|0|ServerSideEncryptionByDefault"), {"SSEAlgorithm": "AES256"}, store),
+            ("foundation", resource("Store", "PublicAccessBlockConfiguration|RestrictPublicBuckets"), False, store),
+            ("foundation", resource("Store", "VersioningConfiguration|Status"), "Suspended", store),
+            ("foundation", resource("Store", "LoggingConfiguration"), REMOVED, store),
+            ("foundation", resource("Logs", "LifecycleConfiguration|Rules|0|ExpirationInDays"), 30, logs),
+            ("foundation", resource("Logs", "AccessControl"), "PublicRead", logs),
+            ("foundation", resource("Logs", "BucketEncryption|ServerSideEncryptionConfiguration|0|ServerSideEncryptionByDefault|SSEAlgorithm"), "none", logs),
+            ("foundation", resource("Logs", "PublicAccessBlockConfiguration|BlockPublicAcls"), False, logs),
+            ("foundation", resource("LogsPolicy", "PolicyDocument|Statement|0|Principal"), "*", "foundation: the policy LogsPolicy differs from the reviewed one"),
+            ("foundation", "Resources|StorePolicy", REMOVED, "foundation: the policy StorePolicy differs from the reviewed one"),
+            ("demo", "Resources|Copy", bucket, "foundation: only the store, the bucket of the logs and the key of the store"),
+            # Images: pinned, scanned and carried as files of the store, never through a registry.
+            ("foundation", "Resources|Registry", {"Type": "AWS::ECR::Repository", "Properties": {}}, "foundation: resource type ECR::Repository of Registry is not allowed"),
+            ("plan", "images|postgres", REMOVED, "plan: unexpected image inventory"),
+            ("plan", "images|postgres|base", ["postgres:17@sha256:" + "1" * 64], "plan: postgres must be the image pinned in compose.yaml"),
+            ("pinned", "infra/compose.cloud.yaml", [], "plan: the machine must run the loaded copy of postgres"),
+            ("recipes", "deploy", "FROM scratch\nUSER 0\nHEALTHCHECK NONE\n", deploy),
+            ("recipes", "deploy", "FROM scratch\nUSER 65534:65534\n", deploy),
+            ("recipes", "deploy", "FROM scratch\nUSER 65534:65534\nHEALTHCHECK NONE\nCMD [\"sh\"]\n", deploy),
+            ("plan", "compose|version", "latest", "plan: the version of Compose must be fixed, with its source"),
+            ("plan", "scanner", "ghcr.io/aquasecurity/trivy:latest", "plan: the scanner of the images must be fixed by version and digest"),
             ("plan", "images|app|base", [], "plan: app needs a base image with version and digest"),
             ("plan", "images|web|digest", DIGESTS["web"], "plan: web declares a published digest. Keep it in the release record"),
             ("recipes", "beds", "FROM other\nEXPOSE 8081\n", "plan: the base image of beds differs from its Dockerfile"),
@@ -300,7 +352,8 @@ class DefinitionTest(InfrastructureCase):
         self.assertEqual(next(cells for cells in rows if cells[0].startswith("Total sin el plan gratuito"))[3:5], [clp(visits), clp(plan["limitClp"])])
         # A price without a consulted page is an assumption, and the guide lists it as one.
         assumed = {rate["item"] for rate in plan["rates"] if rate["confirmed"] is False}
-        self.assertEqual(assumed, {"threat-logs-gb", "threat-events-million"})
+        self.assertEqual(assumed, {"store-gb", "store-requests-thousand", "network-logs-gb", "key-month", "key-requests-10k", "threat-logs-gb",
+                                   "threat-events-million"})
         for rate in (*plan["rates"], plan["contentPlan"]):
             consulted = bool(re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", rate.get("consultedOn") or ""))
             self.assertEqual((rate["confirmed"], consulted), (False, False) if rate.get("item") in assumed else (True, True))
@@ -325,8 +378,7 @@ class AuthorizationTest(InfrastructureCase):
         values = {"foundation": {"AlertAddress": "demo" + "@" + "example.test", "MonthlyLimitUsd": str(approval.get("budgetUsd")), "RetireAt": retirement,
                                  "BudgetScope": "account"},
                   "demo": {"RetireAt": retirement, "OriginLeg": "http", "Power": "on", "PublicAccess": "disabled", "OriginPrefixList": "pl-0123abcd",
-                           "AvailabilityZone": "us-east-1a", "MachineImage": "ami-0123abcd", "ComposeVersion": "v2.40.3", "ComposeSha256": "a" * 64,
-                           **{name.capitalize() + "Digest": digest for name, digest in DIGESTS.items()}}}
+                           "StorePrefixList": "pl-0456cdef", "AvailabilityZone": "us-east-1a", "MachineImage": "ami-0123abcd"}}
         for name, value in changes.items():
             stack, key = name.split("_")
             values[stack][key] = value
@@ -336,8 +388,8 @@ class AuthorizationTest(InfrastructureCase):
 
     def release(self):
         scan = {"status": "COMPLETE", "critical": 0, "high": 0, "medium": 0}
-        return {"commit": "b" * 40, "previous": None, "first": True,
-                "images": {name: {"digest": digest, "platform": "linux/amd64", "scan": dict(scan) if name != "deploy" else None}
+        return {"commit": "b" * 40, "previous": None, "first": True, "compose": {"version": "v2.40.3", "sha256": "c" * 64},
+                "images": {name: {"digest": digest, "platform": "linux/amd64", "scan": dict(scan) if name in SERVICES else None}
                            for name, digest in DIGESTS.items()}}
 
     def change(self, documents, phase="ENT-04", stack="demo"):
@@ -460,10 +512,10 @@ class AuthorizationTest(InfrastructureCase):
                  (("demo_OriginLeg", "private"), "demo: OriginLeg differs from the approved value"),
                  (("demo_OriginLeg", None), "demo: missing parameter OriginLeg"), (("demo_RetireAt", None), "demo: missing parameter RetireAt"),
                  (("demo_Extra", "x"), "demo: unknown parameter Extra"), (("demo_RetireAt", "31/12"), refused("RetireAt")),
-                 (("demo_AppDigest", "latest"), refused("AppDigest")), (("demo_Power", "yes"), refused("Power")),
-                 (("demo_OriginPrefixList", "None"), refused("OriginPrefixList")), (("demo_ComposeSha256", ""), refused("ComposeSha256")),
+                 (("demo_Power", "yes"), refused("Power")), (("demo_OriginPrefixList", "None"), refused("OriginPrefixList")),
+                 (("demo_StorePrefixList", "0.0.0.0/0"), refused("StorePrefixList")), (("demo_StorePrefixList", None), "demo: missing parameter StorePrefixList"),
+                 (("demo_AppDigest", DIGESTS["app"]), "demo: unknown parameter AppDigest"),
                  (("demo_AvailabilityZone", "sa-east-1a"), refused("AvailabilityZone")), (("demo_MachineImage", "latest"), refused("MachineImage")),
-                 (("demo_AppDigest", "sha256:" + "0" * 64), "demo: AppDigest does not name a published image"),
                  (("foundation_MonthlyLimitUsd", "19"), "foundation: MonthlyLimitUsd differs from the approved value"),
                  (("foundation_MonthlyLimitUsd", "21"), "foundation: the value of MonthlyLimitUsd is not accepted by the template"),
                  (("foundation_MonthlyLimitUsd", "1e1"), "foundation: the value of MonthlyLimitUsd is not accepted by the template"),
@@ -489,12 +541,12 @@ class AuthorizationTest(InfrastructureCase):
         usual = self.documents(self.approval())
         self.assertEqual(self.change(usual), [])
         self.assertIn("release: the commit must be complete", self.change({**usual, "release": None}))
-        other = self.documents(self.approval(), demo_BedsDigest="sha256:" + "f" * 64)
-        self.assertEqual(self.change(other), ["demo: BedsDigest is not the recorded image of beds"])
         previous = {"commit": "c" * 40, "images": {name: f"sha256:{number:064x}" for number, name in enumerate(IMAGES, 101)}}
         release = {**self.release(), "previous": previous, "first": False}
-        self.assertEqual(self.validator.release_problems(release), [])
+        problems = lambda record: self.validator.release_problems(record, self.bundle["plan"])
+        self.assertEqual(problems(release), [])
         digest, incomplete = "release: each image needs its own digest", "release: the previous images are incomplete"
+        compose = "release: the Compose of the machine needs the planned version and its checksum"
         cases = [("commit", "main", "release: the commit must be complete"), ("previous", None, "release: missing previous images to go back to"),
                  ("previous|images|app", REMOVED, incomplete), ("previous|images|app", "sha256:" + "0" * 64, incomplete),
                  ("previous|commit", "b" * 40, incomplete), ("previous", "x", incomplete),
@@ -506,7 +558,10 @@ class AuthorizationTest(InfrastructureCase):
                  ("images|app|scan", [], "release: the scan of app is not complete"),
                  ("images|app|scan|critical", 1, "release: app has critical findings"),
                  ("images|app|scan|high", 2, "release: app has high findings without a recorded decision"),
-                 ("images|app|scan|medium", 3, "release: app has medium findings without a recorded decision")]
+                 ("images|app|scan|medium", 3, "release: app has medium findings without a recorded decision"),
+                 ("images|postgres|platform", "linux/arm64", "release: postgres needs the platform linux/amd64, the one of the machine"),
+                 ("previous|images|postgres", REMOVED, incomplete),
+                 ("compose", REMOVED, compose), ("compose|version", "v2.0.0", compose), ("compose|sha256", "c" * 63, compose)]
         # A count is a whole number: neither a logical value nor a missing one.
         cases += [(f"images|app|scan|{level}", value, f"release: the scan of app has no count of {level} findings")
                   for level in ("critical", "high", "medium") for value in (False, None, "0", 0.0, -1, REMOVED)]
@@ -514,14 +569,14 @@ class AuthorizationTest(InfrastructureCase):
             with self.subTest(path=path, value=value):
                 changed = copy.deepcopy(release)
                 edit(changed, path, value)
-                self.assertIn(expected, self.validator.release_problems(changed))
+                self.assertIn(expected, problems(changed))
         for level in ("high", "medium"):
             with self.subTest("Recorded decision", level=level):
                 changed = copy.deepcopy(release)
                 changed["images"]["app"]["scan"].update({level: 2, level + "Accepted": True})
-                self.assertEqual(self.validator.release_problems(changed), [])
+                self.assertEqual(problems(changed), [])
                 changed["images"]["app"]["scan"][level + "Accepted"] = "yes"
-                self.assertEqual(self.validator.release_problems(changed), [f"release: app has {level} findings without a recorded decision"])
+                self.assertEqual(problems(changed), [f"release: app has {level} findings without a recorded decision"])
 
     def test_invalid_documents_get_a_message(self):
         folder = ("--phase", "ENT-04", "--stack", "demo", "--folder", "FOLDER")
@@ -704,16 +759,19 @@ class MachineStartTest(InfrastructureCase):
         (self.root / "boot.sh").write_text(boot)
         log = '#!/bin/bash\necho "${0##*/} $*" >> "$CALLS"\n'
         for name, answer in {
-                "aws": 'case "$1" in ssm) [[ ! -e $BOX/unreachable ]] && cat "$BOX/parameter" 2> /dev/null;; ecr) echo password;; esac',
-                "curl": 'while [[ $1 != -o ]]; do shift; done; cp "$BOX/plugin" "$2"',
-                "docker": 'case "$1" in create) echo box;; cp) mkdir -p "$3/infra";; login) [[ $(cat) == password ]];; esac',
+                # The labels of the machine come from its metadata, which is always within reach. A label without its file is missing.
+                "curl": 'case "$*" in *169.254.169.254/latest/api/token) echo token;; *169.254.169.254/latest/meta-data/tags/instance/*) '
+                        'last=${@: -1}; cat "$BOX/labels/${last##*/}";; *) exit 7;; esac',
+                # The store, only through its gateway, unless it does not answer.
+                "aws": '[[ ! -e $BOX/unreachable && "$1 $2 $3" == "s3 cp --only-show-errors" && $4 == s3://store/* ]] && cp "$BOX/store/${4#s3://store/}" "$5"',
+                "docker": 'case "$1" in create) echo box;; cp) mkdir -p "$3/infra";; esac',
                 "dnf": "", "systemctl": "", "shutdown": "", "sleep": "", "python3": ""}.items():
             program(self.root / "bin" / name, log + answer + "\n")
-        (self.root / "plugin").write_text("plugin")
         self.plugin = self.root / "usr/local/lib/docker/cli-plugins/docker-compose"
         result = self.run_script(str(self.root / "boot.sh"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.start = self.calls()
+        self.labels()
 
     def run_script(self, *arguments):
         return execute(["bash", *arguments], env={"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "BOX": str(self.root),
@@ -723,10 +781,30 @@ class MachineStartTest(InfrastructureCase):
         path = self.root / "calls"
         lines = path.read_text().splitlines() if path.exists() else []
         path.write_text("")
-        return lines
+        return [line for line in lines if not line.startswith("curl ")]
 
-    def release(self, **changes):
-        (self.root / "parameter").write_text(self.release_text(**{"checksum": "plugin", **changes}))
+    def labels(self, hours=1, **missing):
+        """The labels that the stack gives to the machine: its store and its date."""
+        retirement = (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+        for name, value in {"store": "store", "retire-at": retirement}.items():
+            path = self.root / "labels" / name
+            path.parent.mkdir(exist_ok=True)
+            path.unlink(missing_ok=True)
+            if not missing.get(name.replace("-", "_")):
+                path.write_text(value)
+
+    def put(self, key, content):
+        path = self.root / "store" / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def release(self, plugin="plugin", deploy="deploy", compose=None, archive=None):
+        """What publish.py leaves in the store: the release, and each file under its checksum. Another content is a changed file."""
+        digest = hashlib.sha256(deploy.encode()).hexdigest()
+        self.put("release/wanted", self.release_text({**DIGESTS, "deploy": "sha256:" + digest}, plugin))
+        self.put(f"files/compose-{hashlib.sha256(plugin.encode()).hexdigest()}", compose or plugin)
+        self.put(f"files/{digest}.tar.gz", archive or deploy)
+        return digest
 
     def sync(self, action="sync"):
         result = self.run_script(str(self.root / "usr/local/sbin/urgency-sync"), action)
@@ -747,33 +825,39 @@ class MachineStartTest(InfrastructureCase):
     def test_each_round_hands_over_to_the_files_of_the_release(self):
         result, calls = self.sync()
         self.assertEqual((result.returncode, result.stdout), (0, "There is no release yet\n"))
-        self.assertEqual([line.split()[0] for line in calls], ["aws"])
-        self.release()
-        home = f"{self.root}/opt/urgency-demo/{DIGESTS['deploy'].removeprefix('sha256:')}"
+        self.assertEqual(calls, ["aws s3 cp --only-show-errors s3://store/release/wanted wanted.new"])
+        digest = self.release()
+        home = f"{self.root}/opt/urgency-demo/{digest}"
         hand = f"python3 -B {home}/infra/machine.py {{}} {self.root}/var/lib/urgency-demo"
         result, calls = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64", calls[1])
-        image = f"{provider.REGISTRY}/urgency-deploy@{DIGESTS['deploy']}"
-        self.assertIn("docker login --username AWS --password-stdin " + provider.REGISTRY, calls)
-        self.assertIn(f"docker pull --quiet {image}", calls)
-        self.assertIn(f"docker create {image} none", calls)
-        self.assertEqual(calls[-1], hand.format("sync"))
+        plugin = f"{self.plugin}.new"
+        self.assertEqual(calls[:5], [
+            "aws s3 cp --only-show-errors s3://store/release/wanted wanted.new",
+            f"aws s3 cp --only-show-errors s3://store/files/compose-{hashlib.sha256(b'plugin').hexdigest()} {plugin}",
+            f"aws s3 cp --only-show-errors s3://store/files/{digest}.tar.gz deploy.tar.gz", "docker load --quiet --input deploy.tar.gz",
+            "docker create urgency-deploy:local none"])
+        self.assertTrue(calls[5].startswith(f"docker cp box:/urgency {home}."), calls)
+        self.assertEqual(calls[6:], ["docker rm box", hand.format("sync")])
         self.assertTrue(os.access(self.plugin, os.X_OK))
+        self.assertFalse((self.root / "var/lib/urgency-demo/deploy.tar.gz").exists(), "The file of the deploy image is not kept")
         # Nothing is downloaded twice, and the daily task uses the same files.
         result, calls = self.sync("reset")
-        self.assertEqual((result.returncode, calls[-1]), (0, hand.format("reset")))
-        self.assertFalse([line for line in calls if line.startswith(("curl", "docker pull", "docker create"))])
+        self.assertEqual((result.returncode, calls), (0, ["aws s3 cp --only-show-errors s3://store/release/wanted wanted.new", hand.format("reset")]))
 
-    def test_another_compose_is_not_installed(self):
-        self.release(checksum="another plugin")
-        result, calls = self.sync()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.plugin.exists())
-        self.assertFalse([line for line in calls if line.startswith(("docker", "python3"))])
+    def test_a_changed_file_is_never_used(self):
+        for changes, reached in (({"compose": "another plugin"}, "aws"), ({"archive": "another deploy"}, "docker")):
+            with self.subTest(changes=changes):
+                self.release(**changes)
+                result, calls = self.sync()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse([line for line in calls if line.startswith(("docker", "python3"))])
+                self.assertEqual(self.plugin.exists(), reached == "docker")
+                self.assertFalse(list((self.root / "opt/urgency-demo").iterdir()))
 
     def test_the_machine_retires_itself(self):
-        self.release(hours=-1)
+        # The date is a label of the machine: it retires even if the store does not answer.
+        self.labels(hours=-1)
         for unreachable in (False, True):
             with self.subTest(unreachable=unreachable):
                 if unreachable:
@@ -784,23 +868,28 @@ class MachineStartTest(InfrastructureCase):
 
     def test_the_machine_retires_before_the_schedule(self):
         # A quarter of an hour earlier, so that each way of retiring leaves its own trace.
+        self.release()
         for minutes, retired in ((10, True), (20, False)):
             with self.subTest(minutes=minutes):
-                self.release(hours=minutes / 60)
+                self.labels(hours=minutes / 60)
                 result, calls = self.sync()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual("shutdown -h now" in calls, retired)
 
-    def test_the_machine_retires_without_its_release(self):
-        # Without its release the machine does not know its date: an hour after its start it retires.
-        result, calls = self.sync()
-        self.assertEqual((result.returncode, result.stdout, [line for line in calls if line.startswith("shutdown")]),
-                         (0, "There is no release yet\n", []))
+    def test_the_machine_retires_without_its_release_or_its_date(self):
+        # Without them the machine does not know what to run or when to go: an hour after its start it retires.
         earlier = time.time() - 70 * 60
-        os.utime(self.root / "var/lib/urgency-demo/started", (earlier, earlier))
-        result, calls = self.sync()
-        self.assertEqual((result.returncode, result.stdout), (0, "No release in an hour: retiring\n"))
-        self.assertEqual([line for line in calls if not line.startswith("aws")], ["shutdown -h now"])
+        for missing, said in (({}, "There is no release yet\n"), ({"retire_at": True}, "There is no date yet\n"), ({"store": True}, "There is no date yet\n")):
+            with self.subTest(missing=missing):
+                self.labels(**missing)
+                (self.root / "var/lib/urgency-demo/labels").unlink(missing_ok=True)
+                os.utime(self.root / "var/lib/urgency-demo/started")
+                result, calls = self.sync()
+                self.assertEqual((result.returncode, result.stdout, [line for line in calls if line.startswith("shutdown")]), (0, said, []))
+                os.utime(self.root / "var/lib/urgency-demo/started", (earlier, earlier))
+                result, calls = self.sync()
+                self.assertEqual((result.returncode, result.stdout), (0, "No release in an hour: retiring\n"))
+                self.assertEqual([line for line in calls if not line.startswith("aws")], ["shutdown -h now"])
 
     def test_the_retirement_does_not_need_docker(self):
         program(self.root / "bin/dnf", '#!/bin/bash\necho "dnf $*" >> "$CALLS"\nexit 1\n')
@@ -810,16 +899,49 @@ class MachineStartTest(InfrastructureCase):
 
 
 class World:
-    """The volumes and containers of a machine. Each version of the demo leaves its mark in the data."""
+    """The volumes, containers, images and store of a machine. Each version of the demo leaves its mark in the data."""
 
     def __init__(self, machine, folder):
         self.machine, self.folder, self.volumes, self.running, self.broken, self.actions = machine, folder, {}, None, set(), []
+        self.store, self.versions, self.tags, self.loaded = {}, {}, {}, []
 
     def docker(self, *arguments, check=True):
         if arguments[:3] == ("volume", "rm", "--force"):
             assert self.running is None or arguments[3] != self.machine.DATA, "The volume is in use"
             self.volumes.pop(arguments[3], None)
+        if arguments[:3] == ("load", "--quiet", "--input"):
+            name, version = Path(arguments[3]).read_text().split()
+            self.tags[f"urgency-{name.lower()}:local"] = f"id-{name}-{version}"
+            self.loaded.append(f"{name.lower()} {version}")
+        if arguments[:2] == ("image", "inspect"):
+            return self.tags.get(arguments[-1], "")
         return ""
+
+    def bucket(self, action, *arguments, data=None):
+        """The store as aws s3 reaches it: a missing object is a failure."""
+        key = next(item.removeprefix("s3://") for item in arguments if item.startswith("s3://"))
+        if action == "rm":
+            return None if self.store.pop(key, None) is None else ""
+        if arguments[0] == "-":
+            self.store[key] = data
+            return ""
+        if key not in self.store:
+            return None
+        if arguments[1] == "-":
+            return self.store[key]
+        Path(arguments[1]).write_text(self.store[key])
+        return ""
+
+    def publish(self, version, changed=(), missing=()):
+        """The files of a version, each under its checksum, as publish.py push leaves them. A changed one keeps the name."""
+        digests = {}
+        for name in self.machine.LOADED:
+            content = f"{name} {version}"
+            digests[name] = "sha256:" + hashlib.sha256(content.encode()).hexdigest()
+            self.versions[digests[name]] = version
+            if name not in missing:
+                self.store[f"files/{digests[name][7:]}.tar.gz"] = content + (" changed" if name in changed else "")
+        return {**digests, "DEPLOY": "sha256:" + hashlib.sha256(version.encode()).hexdigest()}
 
     def duplicate(self, source, target):
         assert self.running is None, "The database must be stopped"
@@ -828,13 +950,15 @@ class World:
 
     def runtime(self, action, release):
         self.running = release if action == "up" else None
-        if self.running and release["APP"] not in self.volumes.get(self.machine.DATA, ()):
-            self.volumes[self.machine.DATA] = (*self.volumes.get(self.machine.DATA, ()), release["APP"])
+        version = self.running and self.versions[release["APP"]]
+        assert not self.running or self.tags["urgency-app:local"] == f"id-APP-{version}", "The containers would start other images"
+        if self.running and version not in self.volumes.get(self.machine.DATA, ()):
+            self.volumes[self.machine.DATA] = (*self.volumes.get(self.machine.DATA, ()), version)
         self.actions.append(action)
         return True
 
     def healthy(self):
-        return self.running is not None and self.running["APP"] not in self.broken
+        return self.running is not None and self.versions[self.running["APP"]] not in self.broken
 
     def write(self, text):
         self.volumes[self.machine.DATA] += (text,)
@@ -842,14 +966,14 @@ class World:
     def data(self):
         return " ".join(self.volumes.get(self.machine.DATA, ()))
 
-    def round(self, version=None, action="sync", host=PUBLIC_HOST):
+    def round(self, version=None, action="sync", host=PUBLIC_HOST, **files):
         """Run one task and return what it did. A version that does not become healthy ends with a message."""
         if version:
             (self.folder / "wanted").write_text("".join(f"{key}={value}\n" for key, value in {
-                "HOST": host, "REGISTRY": "registry", "RETIRE_AT": "later", **{name: version for name in self.machine.IMAGES}}.items()))
+                "HOST": host, **self.publish(version, **files), "COMPOSE_SHA256": "c" * 64}.items()))
         self.actions, machine, failed = [], self.machine.Machine(self.folder), ""
         with mock.patch.multiple(self.machine, docker=self.docker, duplicate=self.duplicate, healthy=self.healthy), \
-                mock.patch.object(machine, "runtime", self.runtime):
+                mock.patch.multiple(machine, runtime=self.runtime, bucket=self.bucket):
             try:
                 getattr(machine, action)()
             except SystemExit as error:
@@ -878,6 +1002,45 @@ class MachineTest(InfrastructureCase):
         self.assertEqual(world.data(), "A visit", "Going back returns to the data from before the update")
         self.assertEqual(world.round("A", host="other.example"), (["down", "up"], ""), "Another name does not touch the data")
         self.assertEqual(world.data(), "A visit")
+
+    def test_each_image_is_checked_and_loaded_once_before_anything_stops(self):
+        world = self.world
+        loaded = lambda version, *names: [f"{name.lower()} {version}" for name in names or world.machine.LOADED]
+        self.assertEqual(world.round("A"), (["up"], ""))
+        self.assertEqual(world.loaded, loaded("A"))
+        world.write("visit")
+        # A changed file, or one that the store does not give, leaves the demo as it was. The changed one is not kept.
+        self.assertEqual(world.round("B", changed={"APP"}), ([], "The image of app differs from its release"))
+        self.assertFalse((world.folder / "files" / f"{world.publish('B')['APP'][7:]}.tar.gz").exists())
+        self.assertEqual(world.round("C", missing={"BEDS"}), ([], "The store did not give the image of beds"))
+        self.assertTrue(world.healthy())
+        self.assertEqual(world.data(), "A visit")
+        # Back to the release that runs. When it stops answering, its files come again from the disk, without the store.
+        self.assertEqual(world.round("A"), ([], ""))
+        world.loaded, world.running = [], None
+        world.store.clear()
+        self.assertEqual(world.round(), (["down", "up"], ""))
+        self.assertEqual(world.loaded, loaded("A", "WEB", "APP", "ASSIGNMENTS"))
+        world.loaded = []
+        self.assertEqual(world.round(action="reset"), (["down", "up"], ""))
+        self.assertEqual(world.loaded, [], "A daily reset loads nothing")
+
+    def test_orders_from_the_store_are_answered_once(self):
+        world = self.world
+        world.round("A")
+        self.assertEqual(world.store["state/healthy"], (world.folder / "healthy").read_text())
+        world.store.update({"orders/memory": "0123456789abcdef\n", "orders/restart": "not a mark\n"})
+        self.assertEqual(world.round(), ([], ""))
+        self.assertEqual(world.store["state/memory"], "ORDER=0123456789abcdef\nNo container is running\nRESULT=ok\n")
+        self.assertFalse([key for key in world.store if key.startswith("orders/")], "Each order is taken once")
+        self.assertNotIn("state/restart", world.store, "An order without its mark is dropped")
+        # An order that fails says why, and the next round does not run it again.
+        world.store["orders/verify"] = "fedcba9876543210\n"
+        world.running = None
+        world.broken = {"A"}
+        self.assertEqual(world.round()[1], self.UNHEALTHY)
+        self.assertEqual(world.store["state/verify"], "ORDER=fedcba9876543210\nThere is no healthy release to copy\nRESULT=failed\n")
+        self.assertNotIn("orders/verify", world.store)
 
     def test_a_broken_release_never_replaces_the_good_copy(self):
         world = self.world
@@ -915,12 +1078,14 @@ class MachineTest(InfrastructureCase):
         self.assertEqual(self.world.volumes[self.world.machine.COPY], ("A",), "The way back is kept")
 
     def test_a_different_copy_is_noticed(self):
-        for copied, expected in ((["beds.x 1"], ""), (["beds.x 2"], "The restored copy differs from the database"),
-                                 ([], "The restored copy differs from the database")):
-            with self.subTest(copied=copied), mock.patch.object(self.world.machine, "contents", side_effect=[["beds.x 1"], copied]), \
-                    contextlib.redirect_stdout(io.StringIO()):
+        for copied, expected in ((["beds.x 1"], "Restored copy correct: 1 tables with the same contents\nRESULT=ok"),
+                                 (["beds.x 2"], "The restored copy differs from the database\nRESULT=failed"),
+                                 ([], "The restored copy differs from the database\nRESULT=failed")):
+            with self.subTest(copied=copied), mock.patch.object(self.world.machine, "contents", side_effect=[["beds.x 1"], copied]):
                 self.world.round("A")
-                self.assertEqual(self.world.round(action="verify")[1], expected)
+                self.world.store["orders/verify"] = "0123456789abcdef\n"
+                self.assertEqual(self.world.round()[1], "")
+                self.assertEqual(self.world.store["state/verify"], f"ORDER=0123456789abcdef\n{expected}\n")
                 self.assertTrue(self.world.healthy(), "The demo must be running again")
 
     def test_the_files_of_the_machine_run_on_its_python(self):
@@ -1000,33 +1165,36 @@ class GuideTest(InfrastructureCase):
             self.assertEqual(result.returncode, 0, "\n".join([section, *self.done()[-3:], result.stderr[-1500:]]))
             printed.append(result.stdout)
         self.assertNotEqual(first, second)
-        uploads = lambda commit: [f"upload urgency-{name} {commit}" for name in IMAGES]
+        # Each file of a commit goes to the store once, Compose last, and the machine only learns of it through its release.
+        uploads = lambda commit: [*(f"upload urgency-{name} {commit}" for name in IMAGES), "upload compose"]
         visits = lambda *items: [f"visit {item}" for item in items]
-        verify, opening = "session sudo /usr/local/sbin/urgency-sync verify", "POST /api/v1/sessions"
+        opening = "POST /api/v1/sessions"
         checked = [*visits("GET / 200", "GET /api/v1/health 200", opening + " 403", "GET /actuator/health 404"), "direct http://simulated-Machine-PublicIp:8080/"]
-        released = ["session sudo cat /var/lib/urgency-demo/healthy", "visit GET /api/v1/health 200"]
+        released = ["state healthy", "visit GET /api/v1/health 200"]
         self.assertEqual(self.done(), [
-            # ENT-00: an account that can join the plan and where nothing else charges per resource, alarms and repositories, the
-            # label of a shared account, images, machine, plan and restore check. Only then the address opens.
+            # ENT-00: an account that can join the plan and where nothing else charges per resource, alarms and the store, the
+            # label of a shared account, files, machine with its release, plan and restore check. Only then the address opens.
             "account PAID", "services", f"foundation CREATE 5 {scope}", *(["label Active"] if scope == "project" else []), *uploads(first),
-            f"demo CREATE on disabled {first}", "plan FREE", verify, f"demo UPDATE on enabled {first}", *checked,
-            # Thirty openings from here reach the limit, and one from the machine, another network, does not.
-            *visits(*[opening + " 403"] * 9, *[opening + " 429"] * 21), f"session visit {opening} 403",
-            "session sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'",
-            # After the date both ways of retiring are seen, and the address closes the same day.
-            "machines", "trail", f"demo UPDATE off disabled {first}",
+            "demo CREATE on disabled", f"release {first}", "plan FREE", "order verify", "demo UPDATE on enabled", f"release {first}", *checked,
+            # Thirty openings from here reach the limit, and thirty more that each claim another address do not escape it.
+            *visits(*[opening + " 403"] * 9, *[opening + " 429"] * 51), "order memory",
+            # After the date both ways of retiring are seen, and the address closes the same day without a release.
+            "machines", "trail", "demo UPDATE off disabled", "release removed",
             # The cancellation is tried with the address closed and the plan has to come back.
             "plan cancelled", recovered,
-            # ENT-04: the services again, its own budget, the images that were already uploaded and the address closed until checked.
-            "services", f"foundation UPDATE 20 {scope}", f"demo UPDATE on disabled {first}", verify, f"demo UPDATE on enabled {first}", *checked,
+            # ENT-04: the services again, its own budget, the files that were already uploaded and the address closed until checked.
+            "services", f"foundation UPDATE 20 {scope}", "demo UPDATE on disabled", f"release {first}", "order verify",
+            "demo UPDATE on enabled", f"release {first}", *checked,
             # Two browsers, a restart of Urgencia and the internal routes.
-            *visits("GET /api/v1/bootstrap 200", opening + " 201") * 2, "session sudo docker restart urgency-demo-app-1",
+            *visits("GET /api/v1/bootstrap 200", opening + " 201") * 2, "order restart",
             *visits("GET /api/v1/health 200", "GET /api/v1/bootstrap 200", "GET /healthz 404", "GET /actuator/health 404", "GET /internal/v1/assignments 404"),
-            # Update and way back, each one seen on the machine.
-            *uploads(second), f"demo UPDATE on enabled {second}", *released, f"demo UPDATE on enabled {first}", *released,
-            # Removal. The alarms are the last to go, and nothing of the demo is left.
-            f"demo UPDATE off disabled {first}", "machines", "plan cancelled", "demo DELETE", "foundation DELETE", "leftovers"])
-        self.assertIn("With the same label but not created by these stacks, so left alone: 1", printed[-1].splitlines())
+            # Update and way back without touching the stacks, each one seen on the machine.
+            *uploads(second), f"release {second}", *released, f"release {first}", *released,
+            # Removal. The store is emptied once the machine is gone, the alarms are the last to go and nothing of the demo is left.
+            "demo UPDATE off disabled", "release removed", "machines", "plan cancelled", "demo DELETE", "store emptied", "foundation DELETE", "leftovers"])
+        self.assertEqual(printed[-1].splitlines()[-3:], ["Being deleted by the provider: kms key/simulated-Key, on 2027-01-08",
+                                                         "With the same label but not created by these stacks, so left alone: 1",
+                                                         "The demo left nothing behind"])
         self.assertEqual(json.loads((self.private / "windows.json").read_text()).keys(), {"ENT-00", "ENT-04"})
         for name in ("windows.json", "session-1.txt", "session-2.json"):
             self.assertEqual(stat.S_IMODE((self.private / name).stat().st_mode), 0o600, name)
@@ -1077,11 +1245,14 @@ class GuideTest(InfrastructureCase):
         self.assertEqual((result.returncode, result.stderr), (1, "This account is in the plan FREE of the provider and cannot join the free plan of the "
                                                                  "content network. Do not go on: see Cuenta en el plan gratuito de AWS in docs/aws.md\n"))
         # Read only, and every service that would charge per resource is named.
-        result = self.publish("services", SIMULATED_SERVICES="processes,disks,inspector-ecr,config,securityhub,backup")
-        self.assertEqual((result.returncode, result.stderr), (1, "Stop: GuardDuty EBS_MALWARE_PROTECTION scans its disk; GuardDuty RUNTIME_MONITORING watches "
-                                                                 "the processes of the machine; Inspector scans ECR; Config records each resource; Security Hub "
-                                                                 "checks each resource; Backup has plans that may copy the disk. The estimate leaves it out: "
-                                                                 "exclude the demo from it, or add its price to infra/plan.json and approve again\n"))
+        result = self.publish("services", SIMULATED_SERVICES="processes,disks,store,inspector-ec2,inspector-ecr,config,securityhub,backup")
+        self.assertEqual((result.returncode, result.stderr), (1, "Stop: GuardDuty S3_DATA_EVENTS reads each request to the store; GuardDuty "
+                                                                 "EBS_MALWARE_PROTECTION scans its disk; GuardDuty RUNTIME_MONITORING watches the processes of "
+                                                                 "the machine; Inspector scans EC2; Config records each resource; Security Hub checks each "
+                                                                 "resource; Backup has plans that may copy the disk. The estimate leaves it out: exclude the "
+                                                                 "demo from it, or add its price to infra/plan.json and approve again\n"))
+        # The demo has no registry: images scanned there charge nothing for it.
+        self.assertEqual(self.publish("services", SIMULATED_SERVICES="inspector-ecr").returncode, 0)
         self.assertEqual(self.publish("services").stdout.splitlines()[-1], "Nothing else of the account charges for the resources of the demo")
         ready("phase", "ENT-00", private)
         ready("set", private, "foundation", "AlertAddress=demo" + "@" + "example.test", "BudgetScope=project")
@@ -1100,9 +1271,16 @@ class GuideTest(InfrastructureCase):
         refused("Image build aborted: urgency-app was built for linux/arm64", "push", private, SIMULATED_APP="linux/arm64")
         refused("urgency-deploy is for linux/arm64 and the machine needs linux/amd64. Nothing was uploaded", "push", private,
                 SIMULATED_DEPLOY="linux/arm64")
+        refused("urgency-postgres is for linux/arm64 and the machine needs linux/amd64. Nothing was uploaded", "push", private,
+                SIMULATED_POSTGRES="linux/arm64")
+        refused("The downloaded Compose differs from the checksum of its project. Nothing was uploaded", "push", private, SIMULATED_COMPOSE="changed")
         ready("push", private)
-        ready("set", private, "demo", "ComposeVersion=v2.40.3", "ComposeSha256=" + "c" * 64, "MachineImage=ami-0123abcd",
-              "OriginPrefixList=pl-0123abcd", "AvailabilityZone=us-east-1a", "Power=on")
+        # A commit is uploaded once: its files are kept and nothing is uploaded again.
+        before = self.done()
+        self.assertEqual(self.publish("push", private).stdout.splitlines()[0], "This commit was already uploaded, its files are kept")
+        self.assertEqual(self.done(), before)
+        ready("set", private, "demo", "MachineImage=ami-0123abcd", "OriginPrefixList=pl-0123abcd", "StorePrefixList=pl-0456cdef",
+              "AvailabilityZone=us-east-1a", "Power=on")
         # In a shared account the machine waits until the budget counts its label.
         label = "The budget counts the label project, which is not an active cost label yet. See La cuenta in docs/aws.md"
         refused(label, "change", "ENT-00", private, "demo")
@@ -1143,6 +1321,11 @@ class GuideTest(InfrastructureCase):
         (self.private / "ENT-04.json").unlink()
         refused("ENT-04 is not authorized", "change", "ENT-04", private, "demo")
         refused("There are no previous images to go back to", "back", private)
+        # A release needs a machine that is on, and the store is only emptied once the machine is gone.
+        ready("set", private, "demo", "Power=off", "PublicAccess=disabled")
+        refused("demo: there is no machine to receive the images. Turn it on with publish.py change", "release", "ENT-00", private)
+        refused("Remove demo first: its machine reads the store", "empty")
+        refused("The store still has files. Nothing was removed: empty it with publish.py empty", "remove", "foundation")
         self.assertEqual(self.done()[-4:], ["plan FREE", "plan cancelled", "plan FREE", "plan cancelled"])
 
     def test_checks_report_what_differs(self):
@@ -1150,21 +1333,25 @@ class GuideTest(InfrastructureCase):
         (self.private / "cuenta.txt").write_text(self.ACCOUNT + "\n")
         (self.private / "demo.json").write_text(json.dumps([{"ParameterKey": "RetireAt", "ParameterValue": "2026-12-25T19:00:00"}]))
         outputs = {"PublicUrl": "https://" + PUBLIC_HOST, "MachineId": "simulated-Machine", "MachineAddress": "simulated-Machine-PublicIp"}
-        stacks = {"demo": {"parameters": {"Power": "on", "PublicAccess": "enabled", "AppDigest": DIGESTS["app"]}, "outputs": outputs},
-                  "foundation": {"parameters": {}, "outputs": {}}}
-        (self.events.parent / "state.json").write_text(json.dumps({"stacks": stacks, "changes": {}, "images": {}, "login": False, "plan": None,
-                                                                   "label": None, "posts": 0, "openings": [], "sessions": {}}))
+        stacks = {"demo": {"parameters": {"Power": "on", "PublicAccess": "enabled"}, "outputs": outputs, "keys": []},
+                  "foundation": {"parameters": {}, "outputs": {"Store": "simulated-Store", "Logs": "simulated-Logs"}, "keys": ["Key"]}}
+        state = {"stacks": stacks, "changes": {}, "objects": {}, "keys": {"simulated-Key": "Enabled"}, "plan": None, "label": None, "posts": 0,
+                 "openings": [], "sessions": {}}
+        (self.events.parent / "state.json").write_text(json.dumps(state))
 
         def check(*arguments, **changes):
             result = self.publish(*arguments, **changes)
             return result.returncode, result.stderr.strip()
-        limit, private = "The limit of openings does not count each network on its own", str(self.private)
+        limit, private = "The limit of openings does not count the real address of each visitor", str(self.private)
         self.assertEqual(check("check", "open"), (0, ""))
         self.assertEqual(check("check", "private"), (0, ""))
-        # Without a limit, and with one that the machine shares with this network.
+        # Without a limit, and with one that an invented address escapes.
         self.assertEqual(check("check", "limit", SIMULATED_LIMIT="none"), (1, limit))
-        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="shared"), (1, limit))
+        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="first"), (1, limit))
         self.assertEqual(check("check", "limit"), (0, ""))
+        # An order that the machine could not run is reported with its answer.
+        self.assertEqual(check("inside", "verify"), (0, ""))
+        self.assertEqual(check("inside", "verify", SIMULATED_ORDER="failed"), (1, "The machine could not run verify"))
         (self.private / "session-1.txt").write_text("# Netscape HTTP Cookie File\n")
         (self.private / "session-1.json").write_text(json.dumps({"csrfToken": "csrf-session-9"}))
         self.assertEqual(check("check", "resumed", private), (1, "The session was lost"))
@@ -1179,9 +1366,14 @@ class GuideTest(InfrastructureCase):
         # What the stacks left is listed by service and name, never with the account. A resource of others is only counted.
         result = self.publish("leftovers")
         self.assertEqual((result.returncode, result.stderr), (1, "The demo left something behind\n"))
-        self.assertEqual(result.stdout.splitlines(), ["Left by the demo: ecr repository/simulated-demo", "Left by the demo: ecr repository/simulated-foundation",
+        self.assertEqual(result.stdout.splitlines(), ["Left by the demo: ec2 vpc/simulated-Network", "Left by the demo: s3 simulated-Store",
+                                                      "Left by the demo: kms key/simulated-Key",
                                                       "Stack still there: urgency-demo-demo", "Stack still there: urgency-demo-foundation",
                                                       "With the same label but not created by these stacks, so left alone: 1"])
+        # The bucket of the logs empties itself a day after the last record. Until then foundation stays.
+        logs = "The bucket of the logs still has records, which expire a day after they arrive. Nothing was removed: try again tomorrow"
+        self.assertEqual(check("remove", "foundation", SIMULATED_LOGS="1"), (1, logs))
+        self.assertIn("foundation", json.loads((self.events.parent / "state.json").read_text())["stacks"])
 
     def test_documents_lead_to_the_guide(self):
         example, = [json.loads(text) for _, language, text in self.blocks if language == "json"]
@@ -1199,7 +1391,7 @@ class ComposeParityTest(InfrastructureCase):
     """The published containers are the verified ones, except for the differences listed here."""
 
     COMMON = {"restart", "logging"}
-    CHANGES = {"db": COMMON | {"mem_limit", "cpus", "pids_limit", "security_opt"}, "app": COMMON | {"environment"}, "assignments": COMMON,
+    CHANGES = {"db": COMMON | {"image", "mem_limit", "cpus", "pids_limit", "security_opt"}, "app": COMMON | {"environment"}, "assignments": COMMON,
                "beds": COMMON, "web": COMMON | {"mem_limit", "ports", "environment", "entrypoint", "command"}}
 
     def config(self, *files):
@@ -1230,27 +1422,45 @@ class ComposeParityTest(InfrastructureCase):
 
 
 class RehearsalTest(InfrastructureCase):
-    """Run the program of the machine, taken from its image, on real containers."""
+    """Run the program of the machine, taken from its image, on real containers, with a folder in the place of the store."""
 
     def setUp(self):
         super().setUp()
         folder = tempfile.TemporaryDirectory(prefix="infra-")
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        self.home, self.state, self.project = root / "home", root / "state", "infra" + secrets.token_hex(6)
+        self.home, self.state, self.store, self.project = root / "home", root / "state", root / "store", "infra" + secrets.token_hex(6)
         self.image = f"{self.project}-deploy:local"
         self.state.mkdir(mode=0o700)
-        # The registry is the only part that is replaced: the images of each release are the ones built here.
-        program(root / "bin/docker", f'#!/bin/sh\ncase "$1" in pull|tag) exit 0;; esac\nexec {shutil.which("docker")} "$@"\n')
+        (self.state / "labels").write_text("STORE=store\nRETIRE_AT=2099-01-01T00:00:00\n")
+        # The store is a folder, with the same answers as aws s3. The images are the ones built here, so loading the file of
+        # each one only proves that it is the file of the release: the deploy image goes through a real file below.
+        program(root / "bin/aws", "\n".join([
+            "#!/bin/bash", '[[ $1 == s3 && ${*: -1} == --only-show-errors ]] || exit 2',
+            'place() { if [[ $1 == s3://store/* ]]; then echo "$STORE/${1#s3://store/}"; else echo "$1"; fi; }',
+            'case "$2 $3 $4" in',
+            '  "cp - "*) mkdir -p "$(dirname "$(place "$4")")" && cat > "$(place "$4")";;',
+            '  cp*" -") cat "$(place "$3")";;',
+            '  cp*) cp "$(place "$3")" "$(place "$4")";;',
+            '  rm*) rm "$(place "$3")";;',
+            '  *) exit 2;;',
+            "esac", ""]))
+        program(root / "bin/docker", f'#!/bin/sh\ncase "$1" in load) exit 0;; esac\nexec {shutil.which("docker")} "$@"\n')
         self.environment = {**{key: value for key, value in os.environ.items() if not key.startswith(("COMPOSE_", "URGENCY_", "BEDS_"))},
-                            "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "COMPOSE_PROJECT_NAME": self.project}
+                            "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "COMPOSE_PROJECT_NAME": self.project, "STORE": str(self.store)}
+        # The machine runs the pinned PostgreSQL under the name that infra/compose.cloud.yaml gives it.
+        pinned = self.bundle["plan"]["images"]["postgres"]["base"][0]
+        if execute(["docker", "image", "inspect", pinned]).returncode:
+            self.docker("pull", "--quiet", pinned, timeout=300)
+        self.docker("tag", pinned, "urgency-postgres:local")
         self.addCleanup(self.clean)
 
     def clean(self):
         label = "label=com.docker.compose.project=" + self.project
         for kind, names in (("container", execute(["docker", "ps", "-aq", "--filter", label]).stdout.split() + [self.project + "-trial"]),
                             ("network", execute(["docker", "network", "ls", "-q", "--filter", label]).stdout.split()),
-                            ("volume", [f"{self.project}_{name}" for name in ("pgdata", "previous", "trial")]), ("image", [self.image])):
+                            ("volume", [f"{self.project}_{name}" for name in ("pgdata", "previous", "trial")]),
+                            ("image", [self.image, "urgency-postgres:local"])):
             for name in names:
                 execute(["docker", kind, "rm", *(["-fv"] if kind == "container" else []), name])
 
@@ -1265,6 +1475,27 @@ class RehearsalTest(InfrastructureCase):
 
     def sql(self, query):
         return self.docker("exec", self.service("db"), "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "urgency", "-c", query).split()
+
+    def publish(self, version):
+        """The files of a release in the store, each under its checksum, as publish.py push leaves them."""
+        digests = {}
+        for name in IMAGES:
+            content = f"{name} {version}\n".encode()
+            digests[name] = "sha256:" + hashlib.sha256(content).hexdigest()
+            (self.store / "files").mkdir(parents=True, exist_ok=True)
+            (self.store / "files" / f"{digests[name][7:]}.tar.gz").write_bytes(content)
+        return digests
+
+    def order(self, name):
+        """An order through the store, answered in the next round of the machine."""
+        mark = secrets.token_hex(8)
+        (self.store / "orders").mkdir(parents=True, exist_ok=True)
+        (self.store / "orders" / name).write_text(mark + "\n")
+        self.machine("sync")
+        self.assertFalse((self.store / "orders" / name).exists(), "The order is taken once")
+        lines = (self.store / "state" / name).read_text().splitlines()
+        self.assertEqual((lines[0], lines[-1]), (f"ORDER={mark}", "RESULT=ok"), lines)
+        return "\n".join(lines[1:-1])
 
     def machine(self, action, digests=None):
         if digests:
@@ -1302,15 +1533,26 @@ class RehearsalTest(InfrastructureCase):
         built = execute(["bash", str(ROOT / "scripts/build-images.sh")], timeout=300)
         self.assertEqual(built.returncode, 0, "The images could not be built")
         self.docker("build", "--network=none", "--tag", self.image, "--file", str(INFRA / "Dockerfile"), str(ROOT), timeout=120)
+        # It never runs: nothing in it is root and there is no process to check.
+        config = json.loads(self.docker("image", "inspect", self.image))[0]["Config"]
+        self.assertEqual((config.get("User"), config.get("Healthcheck"), config.get("Cmd"), config.get("Entrypoint")), ("65534:65534", {"Test": ["NONE"]}, None, None))
+        # The deploy image travels as the machine receives it: a compressed file that Docker loads.
+        archive = self.home.parent / "deploy.tar"
+        self.docker("save", "--output", str(archive), self.image)
+        with archive.open("rb") as source, gzip.open(str(archive) + ".gz", "wb") as target:
+            shutil.copyfileobj(source, target)
+        self.docker("image", "rm", self.image)
+        self.docker("load", "--quiet", "--input", str(archive) + ".gz")
         box = self.docker("create", self.image, "none").strip()
         self.docker("cp", box + ":/urgency", str(self.home))
         self.docker("rm", box)
         carried = {str(path.relative_to(self.home)): path.read_text() for path in self.home.rglob("*") if path.is_file()}
         self.assertEqual(carried, {name: (ROOT / name).read_text() for name in
                                    ("compose.yaml", "infra/compose.cloud.yaml", "infra/machine.py", "scripts/runtime.py")})
-        other = {name: f"sha256:{number:064x}" for number, name in enumerate(IMAGES, 11)}
+        first, other = self.publish("first"), self.publish("other")
 
-        self.machine("sync", DIGESTS)
+        self.machine("sync", first)
+        self.assertEqual((self.store / "state/healthy").read_text(), (self.state / "healthy").read_text(), "The store shows the release that answers")
         keys = {path.name: path.read_text() for path in (self.state / "keys").iterdir()}
         self.assertEqual(self.request("/api/v1/health"), (200, '{"status":"ok"}'))
         code, page = self.request("/")
@@ -1342,8 +1584,8 @@ class RehearsalTest(InfrastructureCase):
         with self.subTest("Containers without a way out"):
             self.assertEqual(self.docker("network", "inspect", "--format", '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}',
                                          self.project + "_edge").strip(), "false")
-        # The evidence for the size of the machine.
-        print(self.docker("stats", "--no-stream", "--format", "Memory {{.Name}}: {{.MemUsage}}", *[self.service(name) for name in ("db", *SERVICES)]))
+        # The evidence for the size of the machine, as the order of the guide shows it.
+        print("\n".join("Memory " + line for line in self.order("memory").splitlines()))
 
         compare = module("machine").contents
         before = compare(self.service("db"))
@@ -1352,14 +1594,14 @@ class RehearsalTest(InfrastructureCase):
         self.sql("UPDATE beds.mark SET text = 'changed'")
         self.assertEqual(len({str(before), str(after), str(compare(self.service("db")))}), 3, "Each change must be noticed")
         self.sql("UPDATE beds.mark SET text = 'first'")
-        self.assertRegex(self.machine("verify"), r"Restored copy correct: [0-9]+ tables with the same contents")
+        self.assertRegex(self.order("verify"), r"^Restored copy correct: [0-9]+ tables with the same contents$")
         self.assertEqual(self.request("/api/v1/health")[0], 200)
 
         self.machine("sync", other)
         self.assertEqual(self.sql("SELECT text FROM beds.mark"), ["first"], "An update keeps the data")
         self.assertTrue(resumed() == opened, "An update keeps the sessions")
         self.sql("INSERT INTO beds.mark VALUES ('second')")
-        self.machine("sync", DIGESTS)
+        self.machine("sync", first)
         self.assertEqual(self.sql("SELECT text FROM beds.mark"), ["first"], "Going back recovers the data from before the update")
         self.machine("reset")
         self.assertEqual(self.sql("SELECT to_regclass('beds.mark') IS NULL"), ["t"], "The daily reset starts from an empty database")

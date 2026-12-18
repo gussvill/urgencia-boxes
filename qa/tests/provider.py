@@ -2,20 +2,23 @@
 """A simulated provider, to follow docs/aws.md without an account.
 
 The tests copy this file as aws, docker, curl and gradlew. What each one did stays in the folder of SIMULATED, one line
-per event. It is as strict as the real ones where the order matters: a missing export, an image that was never uploaded,
-a tag that already exists or a query that nobody reviewed is an error.
+per event. It is as strict as the real ones where the order matters: a missing export, a file that was never uploaded,
+a bucket that is not empty or a query that nobody reviewed is an error.
 """
 
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 PUBLIC_HOST = "d111111abcdef8.cloudfront.net"
-REGISTRY = "account.dkr.ecr.us-east-1.amazonaws.com"
 COMPOSE = "https://github.com/docker/compose/releases/download/"
+TOOL = b"simulated compose"
+FILES = ("WEB", "APP", "ASSIGNMENTS", "BEDS", "POSTGRES", "DEPLOY")
 
 
 def evaluate(node, values, conditions):
@@ -52,7 +55,7 @@ def names(template, parameters, exports):
     created = {}
     for key in template["Resources"]:
         created.update({key: "simulated-" + key, **{f"{key}.{field}": f"simulated-{key}-{field}" for field in
-                        ("Arn", "Id", "LatestVersionNumber", "PrivateDnsName", "PublicDnsName", "PublicIp")}})
+                        ("Arn", "DomainName", "Id", "LatestVersionNumber", "PrivateDnsName", "PublicDnsName", "PublicIp")}})
     return {**created, "Distribution.DomainName": PUBLIC_HOST, "AWS::AccountId": "account", "AWS::NoValue": None, "AWS::Partition": "aws",
             "AWS::Region": "us-east-1", "AWS::URLSuffix": "amazonaws.com", **exports, **parameters}
 
@@ -62,7 +65,7 @@ class Simulation:
         self.program, self.folder = program, Path(os.environ["SIMULATED"])
         self.path = self.folder / "state.json"
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {
-            "stacks": {}, "changes": {}, "images": {}, "login": False, "plan": None, "label": None, "posts": 0, "openings": [], "sessions": {}}
+            "stacks": {}, "changes": {}, "objects": {}, "keys": {}, "plan": None, "label": None, "posts": 0, "openings": [], "sessions": {}}
 
     def run(self, arguments):
         getattr(self, self.program)(arguments)
@@ -92,19 +95,22 @@ class Simulation:
             case ["image", "inspect", "--format", _, image]:
                 name = image.split(":")[0].removeprefix("urgency-").upper()
                 print(os.environ.get("SIMULATED_" + name, "linux/amd64"))
-            case ["login", "--username", "AWS", "--password-stdin", registry]:
-                if sys.stdin.read() != "simulated" or registry != REGISTRY:
-                    self.fail("the registry refused the password")
-                self.state["login"] = True
-            case ["push", "--quiet", target]:
-                name, tag = target.removeprefix(REGISTRY + "/").split(":")
-                if not self.state["login"] or name not in self.state["images"]:
-                    self.fail("there is no such repository")
-                if tag in self.state["images"][name]:
-                    self.fail("the tag cannot be replaced")
-                self.state["images"][name][tag] = "sha256:" + hashlib.sha256(target.encode()).hexdigest()
-                self.event(f"upload {name} {tag[:7]}")
-            case ["build" | "tag", *_] | ["image", "inspect" | "tag" | "rm", *_]:
+            case ["save", "--output", path, image]:
+                # Each image carries the commit that it was built from, so that the events can name it.
+                commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+                Path(path).write_text(f"{image} {commit}\n")
+            case ["run", "--rm", "--volume", work, "--volume", "urgency-demo-scanner:/root/.cache/trivy", image, "image", "--quiet", "--scanners", "vuln",
+                  "--format", "json", "--input", target]:
+                if not re.fullmatch(r"ghcr\.io/aquasecurity/trivy:[0-9.]+@sha256:[0-9a-f]{64}", image) or not work.endswith(":/work:ro"):
+                    self.fail("another scanner was requested")
+                found = os.environ.get("SIMULATED_FINDINGS", "LOW,LOW").split(",")
+                if not (Path(work.removesuffix(":/work:ro")) / target.removeprefix("/work/")).is_file():
+                    self.fail("there is no such archive")
+                print(json.dumps({"Results": [{"Target": target, "Vulnerabilities": [{"Severity": level} for level in found]}]}))
+            case ["pull", "--quiet", "--platform=linux/amd64", image]:
+                if not re.fullmatch(r"postgres:[0-9]+@sha256:[0-9a-f]{64}", image):
+                    self.fail("only the pinned PostgreSQL is pulled")
+            case ["build" | "tag", *_] | ["image", "tag" | "rm", *_]:
                 pass
             case _:
                 self.fail("unexpected order")
@@ -114,7 +120,7 @@ class Simulation:
         options, headers, pending = {}, [], list(arguments)
         while pending:
             item = pending.pop(0)
-            if item in ("-X", "-b", "-c", "-d", "-o", "-w", "--max-time"):
+            if item in ("-X", "-b", "-c", "-d", "-o", "-w", "--max-time", "--output"):
                 options[item] = pending.pop(0)
             elif item == "-H":
                 headers.append(pending.pop(0))
@@ -124,7 +130,10 @@ class Simulation:
                 self.fail(f"unexpected option {item}")
         url = options["url"]
         if re.fullmatch(re.escape(COMPOSE) + r"v[0-9.]+/docker-compose-linux-x86_64\.sha256", url):
-            print("c" * 64 + " *docker-compose-linux-x86_64")
+            print(hashlib.sha256(TOOL).hexdigest() + " *docker-compose-linux-x86_64")
+            return
+        if re.fullmatch(re.escape(COMPOSE) + r"v[0-9.]+/docker-compose-linux-x86_64", url) and "--output" in options:
+            Path(options["--output"]).write_bytes(os.environ.get("SIMULATED_COMPOSE", "").encode() or TOOL)
             return
         if not url.startswith(f"https://{PUBLIC_HOST}/"):
             self.event("direct " + url)
@@ -146,8 +155,10 @@ class Simulation:
             if headers.get("Content-Type") != "application/json" or options.get("-d") != "{}":
                 return 422, '{"code":"invalid_body"}'
             # Ten openings at once for each address. A change of the stack takes minutes, and the limit gives them back.
+            # The content network adds the real address after any that the visitor writes.
             self.state["posts"] += 1
-            if self.state["posts"] > 10 and os.environ.get("SIMULATED_LIMIT") != "none":
+            limit = os.environ.get("SIMULATED_LIMIT")
+            if self.state["posts"] > 10 and limit != "none" and not (limit == "first" and "X-Forwarded-For" in headers):
                 return 429, '{"code":"session_quota"}'
             token = headers.get("X-CSRF-Token")
             if token not in self.state["openings"] or headers.get("Origin") != "https://" + PUBLIC_HOST:
@@ -183,6 +194,8 @@ class Simulation:
                     values.append(pending.pop(0))
         if options.pop("region", os.environ.get("AWS_DEFAULT_REGION")) != "us-east-1":
             self.fail("there is no region")
+        if words[0] == "s3":
+            return self.s3([item for item in arguments if item not in ("--region", "us-east-1", "--output", "json")])
         output = options.pop("output", "json")
         options = {key: value if isinstance(value, str) else value[0] if len(value) == 1 else value for key, value in options.items()}
         operation = getattr(self, "_".join(words).replace("-", "_"), None)
@@ -190,7 +203,74 @@ class Simulation:
             self.fail(f"unexpected order {' '.join(words)}")
         answer = operation(options)
         if answer is not None:
-            print(answer if output == "text" or words[-1] == "get-login-password" else json.dumps(answer))
+            print(answer if output == "text" else json.dumps(answer))
+
+    def s3(self, arguments):
+        """The store of the demo: files, the release, the orders and the answers of the machine."""
+        if arguments[-1] != "--only-show-errors":
+            self.fail("the store would print each transfer")
+        action, *paths = arguments[1:-1]
+        bucket = self.state["stacks"].get("foundation", {}).get("outputs", {}).get("Store")
+        keys = [path.removeprefix(f"s3://{bucket}/") for path in paths if path.startswith("s3://")]
+        if not bucket or len(keys) != 1 or any(path.startswith("s3://") and not path.startswith(f"s3://{bucket}/") for path in paths):
+            self.fail("there is no such bucket")
+        key, = keys
+        match action, paths:
+            case "cp", ["-", _]:
+                self.put(key, sys.stdin.read())
+            case "cp", [source, _] if not source.startswith("s3://"):
+                self.upload(key, Path(source).read_bytes())
+            case "cp", [_, "-"]:
+                text = self.read(key)
+                if text is None:
+                    raise SystemExit(f"fatal error: An error occurred (404) when calling the HeadObject operation: Key \"{key}\" does not exist")
+                sys.stdout.write(text)
+            case "rm", [_]:
+                self.state["objects"].pop(key, None)
+                self.event("release removed" if key == "release/wanted" else f"removed {key}")
+            case _:
+                self.fail("unexpected transfer")
+
+    def upload(self, key, content):
+        """A file of the store: an image built from a commit, or Compose."""
+        if not re.fullmatch(r"files/([0-9a-f]{64}\.tar\.gz|compose-[0-9a-f]{64})", key) or "sha256:" + hashlib.sha256(content).hexdigest() != (
+                "sha256:" + key.removeprefix("files/").removesuffix(".tar.gz").removeprefix("compose-")):
+            self.fail("a file must be named after its checksum")
+        self.state["objects"][key] = True
+        if key.startswith("files/compose-"):
+            self.event("upload compose")
+        else:
+            image, commit = gzip.decompress(content).decode().split()
+            self.state.setdefault("built", {})["sha256:" + hashlib.sha256(content).hexdigest()] = commit[:7]
+            self.event(f"upload {image.removesuffix(':local')} {commit[:7]}")
+
+    def put(self, key, text):
+        if key == "release/wanted":
+            # The machine would not start without every file of its release.
+            values = dict(line.split("=", 1) for line in text.splitlines())
+            names = [f"files/{values[name].removeprefix('sha256:')}.tar.gz" for name in FILES] + [f"files/compose-{values['COMPOSE_SHA256']}"]
+            if values.keys() != {"HOST", *FILES, "COMPOSE_SHA256"} or values["HOST"] != PUBLIC_HOST or not all(name in self.state["objects"] for name in names):
+                self.fail("the machine would not find its release")
+            self.event(f"release {self.state['built'][values['APP']]}")
+        elif key.startswith("orders/"):
+            self.event("order " + key.removeprefix("orders/"))
+        elif not key.startswith("commits/"):
+            self.fail("only the person writes there")
+        self.state["objects"][key] = text
+
+    def read(self, key):
+        """The machine answers at once: the order that waits, or the release that it runs. None if there is nothing."""
+        if key == "state/healthy":
+            self.event("state healthy")
+            running = self.state["stacks"].get("demo", {}).get("parameters", {}).get("Power") == "on"
+            return self.state["objects"].get("release/wanted") if running else None
+        if key.startswith("state/"):
+            name = key.removeprefix("state/")
+            order = self.state["objects"].pop("orders/" + name, None)
+            text = {"verify": "Restored copy correct: 9 tables with the same contents", "memory": "urgency-demo-app-1 310MiB / 768MiB",
+                    "restart": "Urgencia restarted"}[name]
+            return order and f"ORDER={order.strip()}\n{text}\nRESULT={os.environ.get('SIMULATED_ORDER', 'ok')}\n"
+        return self.state["objects"].get(key)
 
     def query(self, options, expected, answer):
         if options.get("query") != expected:
@@ -233,7 +313,7 @@ class Simulation:
         resolved = {key: evaluate(item.get("Properties") or item.get("Value"), values, conditions) for key, item in wanted.items()}
         self.state["changes"][options["change-set-name"]] = {
             "stack": name, "kind": kind, "parameters": parameters, "resources": [key for key in template["Resources"] if key in wanted],
-            "repositories": [resolved[key]["RepositoryName"] for key, item in template["Resources"].items() if item["Type"] == "AWS::ECR::Repository"],
+            "keys": [key for key, item in template["Resources"].items() if item["Type"] == "AWS::KMS::Key"],
             "outputs": {key: resolved[key] for key in template["Outputs"] if key in wanted},
             "exports": {item["Export"]["Name"]: resolved[key] for key, item in template["Outputs"].items() if "Export" in item}}
 
@@ -245,19 +325,9 @@ class Simulation:
         change = self.state["changes"].pop(options["change-set-name"])
         name, parameters = change["stack"], change["parameters"]
         self.state["stacks"][name], self.state["posts"] = change, 0
-        for repository in change["repositories"]:
-            self.state["images"].setdefault(repository, {})
-        detail = ([parameters["MonthlyLimitUsd"], parameters["BudgetScope"]] if name == "foundation"
-                  else [parameters["Power"], parameters["PublicAccess"], self.commit(parameters)])
+        self.state["keys"].update({"simulated-" + key: "Enabled" for key in change["keys"]})
+        detail = [parameters["MonthlyLimitUsd"], parameters["BudgetScope"]] if name == "foundation" else [parameters["Power"], parameters["PublicAccess"]]
         self.event(" ".join([name, change["kind"], *detail]))
-
-    def commit(self, parameters):
-        """The commit of the images that a machine would start. All of them must have been uploaded."""
-        found = {tag for name in ("web", "app", "assignments", "beds", "deploy") for tag, digest in self.state["images"]["urgency-" + name].items()
-                 if digest == parameters[name.capitalize() + "Digest"]}
-        if len(found) != 1:
-            self.fail("the machine would not find its images")
-        return found.pop()[:7]
 
     def cloudformation_wait_change_set_create_complete(self, options):
         if options["change-set-name"] not in self.state["changes"]:
@@ -277,6 +347,11 @@ class Simulation:
             self.fail("its exports are in use")
         if name == "demo" and self.state["plan"] and "scheduledChange" not in self.state["plan"]:
             self.fail("the plan of the distribution must be cancelled first")
+        if name == "foundation" and [key for key in self.state["objects"] if not key.startswith("state/")]:
+            self.fail("the store is not empty")
+        # The key waits a week, without use, before the provider deletes it.
+        for key in self.state["stacks"][name]["keys"]:
+            self.state["keys"]["simulated-" + key] = "PendingDeletion"
         del self.state["stacks"][name]
         self.event(f"{name} DELETE")
 
@@ -284,49 +359,33 @@ class Simulation:
         if options["stack-name"].removeprefix("urgency-demo-") in self.state["stacks"]:
             self.fail("the stack still exists")
 
-    def ecr_get_login_password(self, options):
-        return "simulated"
-
-    def ecr_list_images(self, options):
-        return self.query(options, "imageIds[].imageTag", list(self.state["images"][options["repository-name"]]))
-
-    def ecr_describe_images(self, options):
-        tag = options["image-ids"].removeprefix("imageTag=")
-        return self.query(options, "imageDetails[0].imageDigest", self.state["images"][options["repository-name"]][tag])
-
-    def ecr_wait_image_scan_complete(self, options):
-        self.ecr_describe_image_scan_findings(options)
-
-    def ecr_describe_image_scan_findings(self, options):
-        if options["image-id"].removeprefix("imageTag=") not in self.state["images"][options["repository-name"]]:
-            self.fail("there is no such image")
-        return {"imageScanStatus": {"status": "COMPLETE"}, "imageScanFindings": {"findingSeverityCounts": {"LOW": 4}}}
-
     def ssm_get_parameter(self, options):
         if not options["name"].startswith("/aws/service/ami-amazon-linux-latest/al2023-ami-"):
             self.fail("there is no such parameter")
         return self.query(options, "Parameter.Value", "ami-0123abcd")
 
-    def ssm_start_session(self, options):
-        if options["document-name"] != "AWS-StartInteractiveCommand":
-            self.fail("another document was requested")
-        command, = json.loads(options["parameters"])["command"]
-        demo = self.state["stacks"]["demo"]
-        if options["target"] != demo["outputs"]["MachineId"]:
-            self.fail("there is no such machine")
-        if command.startswith("curl "):
-            # The machine goes out through its own address: another network for the limit of openings.
-            if f"https://{PUBLIC_HOST}/api/v1/sessions" not in command.split():
-                self.fail("the machine visited another address")
-            code = 429 if os.environ.get("SIMULATED_LIMIT") == "shared" else 403
-            self.event(f"session visit POST /api/v1/sessions {code}")
-            print(f"Starting session\ncode={code}\nExiting session")
-            return
-        self.event("session " + command)
-        if command == "sudo cat /var/lib/urgency-demo/healthy":
-            print(f"HOST={PUBLIC_HOST}\nAPP={demo['parameters']['AppDigest']}")
-        elif command.startswith("sudo docker stats "):
-            print("urgency-demo-app-1 310MiB / 768MiB")
+    def s3api_list_object_versions(self, options):
+        if options["max-items"] != "1000":
+            self.fail("the store is read in pages")
+        if options["bucket"] == "simulated-Logs":
+            listed = [{"Key": "visits/E2EXAMPLE.2026-12-31-23.gz", "VersionId": "1"}] if os.environ.get("SIMULATED_LOGS") else []
+        elif options["bucket"] == "simulated-Store":
+            listed = [{"Key": key, "VersionId": "1"} for key in self.state["objects"] if not key.startswith("state/")]
+        else:
+            self.fail("there is no such bucket")
+        return self.query(options, "[Versions, DeleteMarkers][].{Key: Key, VersionId: VersionId}", listed)
+
+    def s3api_delete_objects(self, options):
+        if options["bucket"] != "simulated-Store" or "demo" in self.state["stacks"]:
+            self.fail("the machine still reads the store")
+        for item in json.loads(options["delete"])["Objects"]:
+            del self.state["objects"][item["Key"]]
+        self.event("store emptied")
+
+    def kms_describe_key(self, options):
+        key = options["key-id"].rpartition("/")[2]
+        return self.query(options, "KeyMetadata.[KeyState, DeletionDate]",
+                          [self.state["keys"][key], "2027-01-08T12:00:00+00:00" if self.state["keys"][key] == "PendingDeletion" else None])
 
     def sts_get_caller_identity(self, options):
         if not os.environ.get("AWS_PROFILE"):
@@ -344,7 +403,7 @@ class Simulation:
     def guardduty_get_detector(self, options):
         if options["detector-id"] != "simulated-detector":
             self.fail("there is no such detector")
-        features = {"CLOUD_TRAIL": True, "DNS_LOGS": True, "FLOW_LOGS": True, "LAMBDA_NETWORK_LOGS": True, "S3_DATA_EVENTS": False,
+        features = {"CLOUD_TRAIL": True, "DNS_LOGS": True, "FLOW_LOGS": True, "LAMBDA_NETWORK_LOGS": True, "S3_DATA_EVENTS": self.extra("store"),
                     "EBS_MALWARE_PROTECTION": self.extra("disks"), "RUNTIME_MONITORING": self.extra("processes")}
         return {"Status": "ENABLED", "Features": [{"Name": name, "Status": "ENABLED" if on else "DISABLED"} for name, on in features.items()]}
 
@@ -384,9 +443,11 @@ class Simulation:
             self.fail("another label was requested")
         self.event("leftovers")
         label = {"Key": "project", "Value": "urgency-demo"}
+        built = {"foundation": "arn:aws:s3:::simulated-Store", "demo": "arn:aws:ec2:us-east-1:account:vpc/simulated-Network"}
         found = [["arn:aws:s3:::someone-else", [label]]]
-        found += [[f"arn:aws:ecr:us-east-1:account:repository/simulated-{name}",
-                   [label, {"Key": "aws:cloudformation:stack-name", "Value": "urgency-demo-" + name}]] for name in self.state["stacks"]]
+        found += [[built[name], [label, {"Key": "aws:cloudformation:stack-name", "Value": "urgency-demo-" + name}]] for name in self.state["stacks"]]
+        found += [[f"arn:aws:kms:us-east-1:account:key/{key}", [label, {"Key": "aws:cloudformation:stack-name", "Value": "urgency-demo-foundation"}]]
+                  for key in self.state["keys"]]
         return self.query(options, "ResourceTagMappingList[].[ResourceARN, Tags]", found)
 
     def retirement(self):
@@ -409,9 +470,11 @@ class Simulation:
         return self.query(options, "Events[].CloudTrailEvent", events)
 
     def ec2_describe_managed_prefix_lists(self, options):
-        if options["filters"] != "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing":
+        lists = {"com.amazonaws.global.cloudfront.origin-facing": "pl-0123abcd", "com.amazonaws.us-east-1.s3": "pl-0456cdef"}
+        name = options["filters"].removeprefix("Name=prefix-list-name,Values=")
+        if name not in lists:
             self.fail("another list was requested")
-        return self.query(options, "PrefixLists[0].PrefixListId", "pl-0123abcd")
+        return self.query(options, "PrefixLists[0].PrefixListId", lists[name])
 
     def ec2_describe_instance_type_offerings(self, options):
         if options["filters"] != "Name=instance-type,Values=t3a.medium" or options["location-type"] != "availability-zone":
