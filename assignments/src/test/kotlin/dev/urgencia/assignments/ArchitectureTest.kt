@@ -1,23 +1,39 @@
 package dev.urgencia.assignments
 
+import dev.urgencia.fixtures.assignments.BreaksCircuitsOutsideTheAdapter
+import dev.urgencia.fixtures.assignments.CallsCamasOutsideTheGateway
+import dev.urgencia.fixtures.assignments.CircuitAdapter
+import dev.urgencia.fixtures.assignments.ComparesOutsideTheCredentialFilter
 import dev.urgencia.fixtures.assignments.ControllerWithJdbc
+import dev.urgencia.fixtures.assignments.ControllerWithTheStore
 import dev.urgencia.fixtures.assignments.DrawsWithKotlinRandom
 import dev.urgencia.fixtures.assignments.EngineThatReadsTheRequest
-import dev.urgencia.fixtures.assignments.HashesOutsideTheCredentialFilter
+import dev.urgencia.fixtures.assignments.FingerprintsAnOperation
+import dev.urgencia.fixtures.assignments.HttpGateway
 import dev.urgencia.fixtures.assignments.InjectsAField
+import dev.urgencia.fixtures.assignments.InjectsTheClockWithASystemDefault
 import dev.urgencia.fixtures.assignments.PrintsToTheConsole
+import dev.urgencia.fixtures.assignments.PureRule
 import dev.urgencia.fixtures.assignments.QueriesOutsideAnAdapter
+import dev.urgencia.fixtures.assignments.ReachesAnotherService
+import dev.urgencia.fixtures.assignments.ReachesTheJdbcAdapter
+import dev.urgencia.fixtures.assignments.ReadsTheMonotonicClock
 import dev.urgencia.fixtures.assignments.ReadsTheSystemTime
 import dev.urgencia.fixtures.assignments.ReadsTheWallClock
+import dev.urgencia.fixtures.assignments.RuleThatQueriesAnAdapter
 import dev.urgencia.fixtures.assignments.UsesALibraryOutsideTheStack
+import dev.urgencia.fixtures.assignments.UsesASystemClockAfterItIsBuilt
 import dev.urgencia.qa.ServiceRules
+import dev.urgencia.qa.fixtures.cycle.first.First
+import dev.urgencia.qa.fixtures.cycle.second.Second
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
- * Dependency rules of the Asignaciones service. Today it holds the private boundary only (service credential and
- * error document); the rules fix the shape the assignment engine and the Camas connector must keep when they land.
- * Every rule is checked on the production classes and, with a fixture that breaks it, shown to fail.
+ * Dependency rules of the Asignaciones service. The engine decides an operation (admission, the budget of three
+ * sends, reconciliation and the circuit of the run) against its ports; the HTTP gateways speak to Urgencia and Camas,
+ * the JDBC store keeps the operations, Resilience4j decides the circuit behind its adapter and the controller only
+ * translates HTTP. Every rule is checked on the production classes and, with a fixture that breaks it, shown to fail.
  */
 @Tag("architecture")
 class ArchitectureTest {
@@ -27,10 +43,39 @@ class ArchitectureTest {
 
     private fun at(base: String, vararg names: String) = names.map { "$base.$it" }
 
+    /** The engine of operations and of the circuit, which decide R5 and the protection of a run. */
+    private val domain = at(scope, "Assignments", "CircuitBreaker", "RealWait")
+
     @Test
     fun dependsOnNoOtherServiceAndNoLibraryOutsideItsStack() {
-        ServiceRules.independent(scope).check(product)
-        ServiceRules.assertRejects(ServiceRules.independent(fixtures), UsesALibraryOutsideTheStack::class.java)
+        ServiceRules.independent(scope, mapOf("io.github.resilience4j.." to at(scope, "Resilience4jCircuitBreaker"))).check(product)
+        val rule = ServiceRules.independent(fixtures, mapOf("io.github.resilience4j.." to at(fixtures, "CircuitAdapter")))
+        ServiceRules.assertRejects(
+            rule, UsesALibraryOutsideTheStack::class.java, ReachesAnotherService::class.java, BreaksCircuitsOutsideTheAdapter::class.java,
+        )
+        ServiceRules.assertAccepts(rule, CircuitAdapter::class.java)
+    }
+
+    @Test
+    fun onlyTheHttpGatewaysCallUrgenciaAndCamas() {
+        ServiceRules.libraryOnlyIn(scope, "java.net.http..", at(scope, "HttpCaller")).check(product)
+        val rule = ServiceRules.libraryOnlyIn(fixtures, "java.net.http..", at(fixtures, "HttpGateway"))
+        ServiceRules.assertRejects(rule, CallsCamasOutsideTheGateway::class.java)
+        ServiceRules.assertAccepts(rule, HttpGateway::class.java)
+    }
+
+    @Test
+    fun theEngineNeverReachesTheFrameworkOrAnAdapter() {
+        ServiceRules.domainWithoutAdapters(scope, domain).check(product)
+        val rule = ServiceRules.domainWithoutAdapters(fixtures, at(fixtures, "PureRule", "RuleThatQueriesAnAdapter"))
+        ServiceRules.assertRejects(rule, RuleThatQueriesAnAdapter::class.java)
+        ServiceRules.assertAccepts(rule, PureRule::class.java)
+    }
+
+    @Test
+    fun packagesAreFreeOfCycles() {
+        ServiceRules.freeOfCycles(scope).check(product)
+        ServiceRules.assertRejects(ServiceRules.freeOfCycles("dev.urgencia.qa.fixtures.cycle"), First::class.java, Second::class.java)
     }
 
     @Test
@@ -52,9 +97,18 @@ class ArchitectureTest {
     }
 
     @Test
-    fun noClassUsesJdbcOutsideAStorageAdapter() {
-        ServiceRules.jdbcOnlyIn(scope, emptyList()).check(product)
-        ServiceRules.assertRejects(ServiceRules.jdbcOnlyIn(fixtures, emptyList()), QueriesOutsideAnAdapter::class.java)
+    fun onlyTheStoreAdapterUsesJdbc() {
+        ServiceRules.jdbcOnlyIn(scope, at(scope, "JdbcAssignmentStore")).check(product)
+        ServiceRules.assertRejects(
+            ServiceRules.jdbcOnlyIn(fixtures, at(fixtures, "JdbcAssignmentStore")), QueriesOutsideAnAdapter::class.java,
+        )
+    }
+
+    @Test
+    fun theStoreAdapterIsReachedOnlyThroughItsPort() {
+        val adapter = "$scope.JdbcAssignmentStore"
+        ServiceRules.onlyReachedBy(scope, adapter, emptyList()).check(product)
+        ServiceRules.assertRejects(ServiceRules.onlyReachedBy(fixtures, adapter, emptyList()), ReachesTheJdbcAdapter::class.java)
     }
 
     @Test
@@ -64,24 +118,39 @@ class ArchitectureTest {
     }
 
     @Test
+    fun controllersReachOperationsOnlyThroughTheEngine() {
+        val state = at(scope, "AssignmentStore", "JdbcAssignmentStore", "HttpBeds", "HttpUrgency", "Resilience4jCircuitBreaker")
+        ServiceRules.controllersDoNotUse(scope, state).check(product)
+        ServiceRules.assertRejects(ServiceRules.controllersDoNotUse(fixtures, state), ControllerWithTheStore::class.java)
+    }
+
+    @Test
     fun assignmentRulesNeverSeeTheServletRequest() {
         ServiceRules.servletAtTheBoundary(scope, emptyList()).check(product)
         ServiceRules.assertRejects(ServiceRules.servletAtTheBoundary(fixtures, emptyList()), EngineThatReadsTheRequest::class.java)
     }
 
+    /**
+     * The configuration builds the clocks of the engine, the worker and the circuit; the HTTP caller measures the
+     * time a call takes on the monotonic clock. Nothing else reads the time.
+     */
     @Test
-    fun noClassReadsTheWallClock() {
-        ServiceRules.clockOnlyIn(scope, emptyList()).check(product)
+    fun onlyTheWiringReadsTheWallClock() {
+        ServiceRules.clockOnlyIn(scope, at(scope, "AssignmentConfiguration"), at(scope, "HttpCaller")).check(product)
+        val rule = ServiceRules.clockOnlyIn(fixtures, at(fixtures, "AssignmentConfiguration"), at(fixtures, "HttpCaller"))
         ServiceRules.assertRejects(
-            ServiceRules.clockOnlyIn(fixtures, emptyList()), ReadsTheWallClock::class.java, ReadsTheSystemTime::class.java,
+            rule,
+            ReadsTheWallClock::class.java, ReadsTheSystemTime::class.java,
+            UsesASystemClockAfterItIsBuilt::class.java, ReadsTheMonotonicClock::class.java,
         )
+        ServiceRules.assertAccepts(rule, InjectsTheClockWithASystemDefault::class.java)
     }
 
     @Test
-    fun onlyTheCredentialFilterUsesCryptography() {
+    fun onlyTheCredentialFilterHandlesSecrets() {
         ServiceRules.cryptoOnlyIn(scope, at(scope, "ServiceCredentialFilter")).check(product)
-        ServiceRules.assertRejects(
-            ServiceRules.cryptoOnlyIn(fixtures, at(fixtures, "ServiceCredentialFilter")), HashesOutsideTheCredentialFilter::class.java,
-        )
+        val rule = ServiceRules.cryptoOnlyIn(fixtures, at(fixtures, "ServiceCredentialFilter"))
+        ServiceRules.assertRejects(rule, ComparesOutsideTheCredentialFilter::class.java)
+        ServiceRules.assertAccepts(rule, FingerprintsAnOperation::class.java)
     }
 }

@@ -7,6 +7,12 @@ import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import dev.urgencia.fixtures.beds.ComparesOutsideTheCredentialChecks
+import dev.urgencia.fixtures.beds.InjectsTheClockWithASystemDefault
+import dev.urgencia.fixtures.beds.PureRule
+import dev.urgencia.fixtures.beds.ReachesAnotherService
+import dev.urgencia.fixtures.beds.ReachesTheJdbcAdapter
+import dev.urgencia.fixtures.beds.RuleThatQueriesAnAdapter
+import dev.urgencia.fixtures.beds.UsesASystemClockAfterItIsBuilt
 import dev.urgencia.fixtures.beds.ControllerThatEditsTheStoredState
 import dev.urgencia.fixtures.beds.ControllerWithJdbc
 import dev.urgencia.fixtures.beds.DrawsWithJavaUtilRandom
@@ -21,6 +27,8 @@ import dev.urgencia.fixtures.beds.SleepsOutsideThePause
 import dev.urgencia.fixtures.beds.UsesALibraryOutsideTheStack
 import dev.urgencia.fixtures.beds.WritesToSystemErr
 import dev.urgencia.qa.ServiceRules
+import dev.urgencia.qa.fixtures.cycle.first.First
+import dev.urgencia.qa.fixtures.cycle.second.Second
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -66,7 +74,31 @@ class ArchitectureTest {
     @Test
     fun dependsOnNoOtherServiceAndNoLibraryOutsideItsStack() {
         ServiceRules.independent(scope).check(product)
-        ServiceRules.assertRejects(ServiceRules.independent(fixtures), UsesALibraryOutsideTheStack::class.java)
+        ServiceRules.assertRejects(
+            ServiceRules.independent(fixtures), UsesALibraryOutsideTheStack::class.java, ReachesAnotherService::class.java,
+        )
+    }
+
+    /** The simulation (turns, draws and the state of a run) never reaches the store, the web or the framework. */
+    @Test
+    fun theSimulationNeverReachesTheFrameworkOrAnAdapter() {
+        ServiceRules.domainWithoutAdapters(scope, at(scope, "BedSimulator", "Draws", "RunState")).check(product)
+        val rule = ServiceRules.domainWithoutAdapters(fixtures, at(fixtures, "PureRule", "RuleThatQueriesAnAdapter"))
+        ServiceRules.assertRejects(rule, RuleThatQueriesAnAdapter::class.java)
+        ServiceRules.assertAccepts(rule, PureRule::class.java)
+    }
+
+    @Test
+    fun packagesAreFreeOfCycles() {
+        ServiceRules.freeOfCycles(scope).check(product)
+        ServiceRules.assertRejects(ServiceRules.freeOfCycles("dev.urgencia.qa.fixtures.cycle"), First::class.java, Second::class.java)
+    }
+
+    @Test
+    fun theStoreAdapterIsReachedOnlyThroughItsPort() {
+        val adapter = "$scope.JdbcRunStore"
+        ServiceRules.onlyReachedBy(scope, adapter, at(scope, "RunStoreKt")).check(product)
+        ServiceRules.assertRejects(ServiceRules.onlyReachedBy(fixtures, adapter, emptyList()), ReachesTheJdbcAdapter::class.java)
     }
 
     @Test
@@ -110,10 +142,13 @@ class ArchitectureTest {
         ServiceRules.assertRejects(ServiceRules.servletAtTheBoundary(fixtures, emptyList()), SimulatorThatReadsTheRequest::class.java)
     }
 
+    /** The availability check and the memory store only default to the system clock when they are built. */
     @Test
     fun turnsNeverReadTheWallClock() {
         ServiceRules.clockOnlyIn(scope, emptyList()).check(product)
-        ServiceRules.assertRejects(ServiceRules.clockOnlyIn(fixtures, emptyList()), ReadsTheWallClock::class.java)
+        val rule = ServiceRules.clockOnlyIn(fixtures, emptyList())
+        ServiceRules.assertRejects(rule, ReadsTheWallClock::class.java, UsesASystemClockAfterItIsBuilt::class.java)
+        ServiceRules.assertAccepts(rule, InjectsTheClockWithASystemDefault::class.java)
     }
 
     @Test

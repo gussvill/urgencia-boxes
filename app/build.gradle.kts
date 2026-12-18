@@ -181,6 +181,8 @@ tasks.register<Test>("architectureTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("architecture") }
+    // A broken rule lists its violations in the message; the log of a rehearsal is all that comes back.
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 pitest {
     // The minions run the same tests as the test task, so they need the contracts folder too. PIT joins its
