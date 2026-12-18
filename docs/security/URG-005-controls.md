@@ -8,9 +8,12 @@ compartido de `beds`. Las amenazas son THR-002 (una orden enviada dos veces o un
 - **`assignmentTest`**: clases con la etiqueta `assignment` de `app` y `assignments`, con almacenes en memoria,
   servidores HTTP locales y relojes controlados. Cuenta para la cobertura.
 - **`recoveryTest`**: clases con la etiqueta `recovery`, sobre PostgreSQL: carreras reales, reinicios del servicio
-  sobre las filas guardadas y restricciones de la base.
+  sobre las filas guardadas y restricciones de la base. En camas, `PostgresRunStoreTest` lista los turnos guardados
+  con el reloj de la base.
 
-`BedsSessionRunTest` vive en el módulo `beds` y se ejecuta con `bedsContractTest`.
+`BedsSessionRunTest` vive en el módulo `beds` y se ejecuta con `bedsContractTest`. `AssignmentsContractTest` y
+`OrderRoutesContractTest` se ejecutan con `test` y comprueban que los contratos declaran los códigos que responden
+las rutas de órdenes.
 
 ## Envíos
 
@@ -18,7 +21,7 @@ compartido de `beds`. Las amenazas son THR-002 (una orden enviada dos veces o un
 |---|---|---|---|
 | E1 | Una orden tiene como máximo tres envíos, con la misma clave y el mismo paciente; cada consumo se guarda antes de enviar, así que una parada puede perder presupuesto pero nunca repetirlo | `Assignments`, `bed_attempt` con clave primaria por ordinal y `CHECK` de 1 a 3 | las ocho secuencias B7; paradas en el primer y en el tercer intento; la base rechaza un intento repetido o un cuarto |
 | E2 | Un solo trabajador decide sobre una orden: un arrendamiento con época, releído bajo el candado del turno; quien lo perdió ya no decide | `Assignments`, `AssignmentWorker` | varios trabajadores con un presupuesto; respuesta que llega después del arrendamiento |
-| E3 | Un box tiene un solo titular vivo, también entre servicios | índices únicos `bed_operation_holder` y de `bed_order`, `OrderService.free` | dos órdenes para el último box; dos resultados para un box en PostgreSQL |
+| E3 | Un box tiene un solo titular vivo, también entre servicios | `Assignments.free` bajo el candado del turno, índices únicos `bed_operation_holder` y de `bed_order`, `OrderService.free` | dos respuestas simultáneas que nombran el mismo box, en memoria y en PostgreSQL (`scn023_b4_twoAnswersThatNameTheSameBoxAtOnceLeaveOneHolder`): un titular y la otra orden en duda sin box; un box ya tomado que camas vuelve a nombrar; dos resultados para un box en PostgreSQL |
 | E4 | Una pestaña que no vio la última revisión no despacha; la misma clave devuelve la misma orden, también después de que la sesión empiece otro turno, y una clave que la sesión ya usó para otra cosa da 409 | `OrderService.dispatch`, `OrderService.attempt`, `session_action` | ocho pestañas a la vez: un 202 y siete 409; la misma petición ocho veces: el mismo cuerpo; la clave repetida tras un turno nuevo y la de un evento |
 | E5 | El paciente de una orden sale de la visita guardada, nunca del navegador | `OrderService.dispatch`, `OrdersApi` | un cuerpo con `visitId` o campos de más da 422 |
 | E6 | La pausa y el circuito abierto impiden despachar; una orden retenida no envía sin un `resume` posterior a la retención | `OrderService`, `eligibility` | pausa y despacho simultáneos; resume con circuito abierto; reapertura que retira permisos |
@@ -39,7 +42,7 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída. Un 403 o un 503 de camas a un envío es un fallo reparable: gasta ese envío y cuenta para el circuito | `Resilience4jCircuitBreaker` (Resilience4j cuenta la fila y decide el cierre), `bed_circuit`, `HttpBeds.assign` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest`; un camas que responde 403 a los tres envíos |
+| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída. Un 403 o un 503 de camas a un envío es un fallo reparable: gasta ese envío y cuenta para el circuito. Un 403 o un 5xx a una devolución o a un cambio del simulador tampoco es un rechazo: Asignaciones responde 503 `beds_unavailable` y la devolución se repite | `Resilience4jCircuitBreaker` (Resilience4j cuenta la fila y decide el cierre), `bed_circuit`, `HttpBeds.assign`, `HttpBeds.command` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest`; un camas que responde 403 a los tres envíos; `HttpGatewaysTest` con 403 y 503 a las órdenes de camas |
 | P2 | La sonda espera 30 segundos reales. El proceso que abrió el circuito los mide con el reloj monotónico, así que cambiar la hora del equipo no los acorta. Tras un reinicio, o en otra réplica, el plazo sale del vencimiento guardado y de la hora del equipo en ese momento: nunca supera 30 segundos, pero una hora adelantada mientras el servicio estaba parado, o una réplica con la hora adelantada, lo acorta | `RealWait`, fuera de Resilience4j | reloj de pared adelantado dentro del mismo proceso; reinicio con el vencimiento guardado |
 | P3 | Una sola sonda por turno entre réplicas, sin reservar nada. `reconcile` decide con la orden leída bajo el candado del turno; si el circuito se abrió durante una lectura ordinaria responde 409 `circuit_open`, y `probe_in_progress` solo con una sonda en curso | `bed_circuit` bajo candado, `Assignments.reconcile` | una segunda sonda mientras la primera sigue, también desde otra instancia; sonda abandonada que se recupera; un envío que termina mientras `reconcile` espera el candado; un circuito que se abre durante la lectura |
 
@@ -51,7 +54,7 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 | F2 | Las rutas privadas exigen la credencial de su servicio antes de resolver la ruta | `ServiceCredentialFilter` (SEC-001) | `ServiceCredentialTest` de cada módulo |
 | F3 | Los conectores esperan la respuesta completa dentro de un plazo, no siguen redirecciones, acotan el cuerpo (64 KiB en Urgencia, 256 KiB en Asignaciones) y no repiten nada por su cuenta | `HttpAssignments`, `HttpCaller` | servidores locales lentos, sin fin, enormes o que redirigen |
 | F4 | Un fallo de la base responde 503 `storage_unavailable` y el registro guarda solo el tipo de la excepción | `OrdersApi`, `OperationsApi`, `AssignmentsApi` | excepciones con texto sensible que no aparece en la respuesta |
-| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403. Una instancia sirve a la vez como máximo `beds.session-runs` turnos de sesión (1000 por defecto) y cuenta solo los usados o guardados en las últimas `beds.session-idle-minutes` (360 por defecto). Uno nuevo por encima del máximo da el mismo 403; los guardados dentro de esa ventana conservan su plaza tras un reinicio, y uno ocioso que vuelve se sirve si hay plaza. La lista guardada se vuelve a leer como mucho una vez por minuto. Si el almacén no puede listar los turnos, responde 503, no 403 | `BedsAvailability`, `RunStore.recent` | `BedsSessionRunTest` |
+| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403. Una instancia sirve a la vez como máximo `beds.session-runs` turnos de sesión (1000 por defecto) y cuenta solo los usados o guardados en las últimas `beds.session-idle-minutes` (360 por defecto). Uno nuevo por encima del máximo da el mismo 403; los guardados dentro de esa ventana conservan su plaza tras un reinicio, y uno ocioso que vuelve se sirve si hay plaza. La base mide con su reloj cuánto hace que guardó cada turno y la instancia lo descuenta del suyo, así que una diferencia de hora entre las dos no cambia la ventana. La lista guardada se vuelve a leer como mucho una vez por minuto. Si el almacén no puede listar los turnos, responde 503, no 403 | `BedsAvailability`, `RunStore.recent` | `BedsSessionRunTest`, también con el reloj del almacén atrasado y adelantado; `PostgresRunStoreTest` sobre PostgreSQL |
 
 ## Pendiente
 
