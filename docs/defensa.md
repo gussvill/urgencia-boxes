@@ -45,7 +45,7 @@ Si piden la caída completa, en un turno nuevo:
 | La consola de punta a punta | `qa/e2e/console.test.mjs` | `./gradlew e2eTest` (con Docker) |
 | El día oficial | `OfficialPackageContrastTest` y `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample` | `./gradlew :app:test --tests dev.urgencia.app.OfficialPackageContrastTest replayTest`, con `URGENCY_OFFICIAL_EVENTS` y `URGENCY_OFFICIAL_EXAMPLES` |
 | La matriz de requisitos y escenarios | `TraceabilityMatrixTest` | `./gradlew :app:test --tests dev.urgencia.app.TraceabilityMatrixTest` |
-| Todo lo de esta revisión | Las suites del catálogo | `./gradlew clean check assemble webCheck integrationTest infrastructureTest moduleEvidence --task-id=WEB-002` |
+| Todo lo de esta revisión | Las suites del catálogo | `./gradlew clean check assemble webCheck componentTest e2eTest acceptanceTest sessionTest infrastructureTest cleanCloneTest imageInventoryTest moduleEvidence --task-id=QA-001` |
 
 `docs/trazabilidad.md` dice qué casos respaldan cada escenario y en qué commit pasaron.
 
