@@ -344,7 +344,7 @@ tasks.register<Exec>("startupTest") {
     description = "Exercise two starts and the isolated service profiles with Docker Compose"
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, "inputContractTest")
     environment("URGENCY_PREBUILT", "true")
-    commandLine("python3", "-B", "-u", "qa/tests/startup.py")
+    commandLine("python3", "-B", "qa/tests/startup.py")
     // Live containers and persisted rows are not reproducible task outputs.
     doNotTrackState("A live Compose startup must run every time")
 }
@@ -357,7 +357,7 @@ tasks.register<Exec>("securityTest") {
     // Both suites publish 127.0.0.1:8080.
     mustRunAfter("startupTest")
     environment("URGENCY_PREBUILT", "true")
-    commandLine("python3", "-B", "-u", "qa/tests/security.py")
+    commandLine("python3", "-B", "qa/tests/security.py")
     doNotTrackState("Live sessions, rows and containers are created on every run")
 }
 
