@@ -153,9 +153,16 @@ function operationOf(api, method, requestPath) {
   return null;
 }
 
+// newmanTest withholds the body of the evidence of the official day, which holds the private day: only its status and
+// media type can be checked, and no other exchange may come without its body.
+const WITHHELD = { collection: 'urgencia-operacion.postman_collection.json', method: 'GET', path: /^\/api\/v1\/runs\/[^/?]+\/evidence$/ };
+
 // The problems of one observed exchange against its document; an empty list means it complies. A gap listed in
 // qa/contracts/reviewed.tsv is waived only for its exact kind, method, route and status.
 function checkExchange(api, schemaAt, exchange, waived = () => false) {
+  if (exchange.withheld && !(exchange.collection === WITHHELD.collection && exchange.method === WITHHELD.method && WITHHELD.path.test(exchange.path))) {
+    return ['a withheld body outside the evidence of the official day'];
+  }
   const found = operationOf(api, exchange.method, exchange.path);
   if (!found) {
     if ([403, 404, 405].includes(exchange.status)) return [];
@@ -176,7 +183,7 @@ function checkExchange(api, schemaAt, exchange, waived = () => false) {
   const media = (exchange.contentType || '').split(';')[0].trim().toLowerCase();
   const type = types.find((t) => t.toLowerCase() === media);
   if (!type) return [`media type ${media || 'none'} is not documented (${types.join(', ')})`];
-  if (!/json/.test(type)) return [];
+  if (!/json/.test(type) || exchange.withheld) return [];
   let value;
   try {
     value = JSON.parse(body);
@@ -359,6 +366,9 @@ record(negative, 'Rechaza un estado HTTP no documentado', observed(() => checkEx
 record(negative, 'Rechaza otro tipo de contenido', observed(() => checkExchange(base.api, base.schemaAt, { ...assigned, contentType: 'text/html' })));
 record(negative, 'Rechaza una ruta no documentada que responde 200', () =>
   rejects(() => checkExchange(base.api, base.schemaAt, { method: 'GET', path: '/qa-unknown', status: 200, body: '{}' })),
+);
+record(negative, 'Rechaza un cuerpo retenido fuera de la evidencia de la jornada', observed(() =>
+  checkExchange(base.api, base.schemaAt, { ...assigned, body: null, withheld: true })),
 );
 record(negative, 'Rechaza un cuerpo en una respuesta documentada sin cuerpo', () =>
   rejects(() => checkExchange(base.api, base.schemaAt, { method: 'GET', path: '/estado', status: 403, body: '{"run":"x"}' })),

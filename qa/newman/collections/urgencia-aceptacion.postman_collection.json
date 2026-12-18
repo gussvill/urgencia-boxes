@@ -1290,7 +1290,16 @@
        "});",
        "const stored = pm.variables.get('metrics');",
        "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
-       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));",
+       "// The transitions of the operation (SCN-035): each one of the operation appears once, and sending the result again or reading again changes none.",
+       "const pairs = operation.map(t => t.operationId + '>' + t.toState);",
+       "pm.test('Transiciones de operación · cada una aparece una vez', () => pm.expect(new Set(pairs).size).to.eql(pairs.length));",
+       "const kept = 'operationTransitions:' + pm.variables.get('operation');",
+       "if (/tras el reenvío|Releer/.test(pm.info.requestName)) pm.test('Transiciones de operación · iguales tras reenviar el resultado o releer', () => {",
+       "    pm.expect(pm.variables.get(kept), 'la lectura anterior').to.be.a('string');",
+       "    pm.expect(operation).to.eql(JSON.parse(pm.variables.get(kept)));",
+       "});",
+       "pm.variables.set(kept, JSON.stringify(operation));"
       ]
      }
     }
@@ -1428,7 +1437,16 @@
        "});",
        "const stored = pm.variables.get('metrics');",
        "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
-       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));",
+       "// The transitions of the operation (SCN-035): each one of the operation appears once, and sending the result again or reading again changes none.",
+       "const pairs = operation.map(t => t.operationId + '>' + t.toState);",
+       "pm.test('Transiciones de operación · cada una aparece una vez', () => pm.expect(new Set(pairs).size).to.eql(pairs.length));",
+       "const kept = 'operationTransitions:' + pm.variables.get('operation');",
+       "if (/tras el reenvío|Releer/.test(pm.info.requestName)) pm.test('Transiciones de operación · iguales tras reenviar el resultado o releer', () => {",
+       "    pm.expect(pm.variables.get(kept), 'la lectura anterior').to.be.a('string');",
+       "    pm.expect(operation).to.eql(JSON.parse(pm.variables.get(kept)));",
+       "});",
+       "pm.variables.set(kept, JSON.stringify(operation));"
       ]
      }
     }
@@ -1856,7 +1874,16 @@
        "});",
        "const stored = pm.variables.get('metrics');",
        "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
-       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));",
+       "// The transitions of the operation (SCN-035): each one of the operation appears once, and sending the result again or reading again changes none.",
+       "const pairs = operation.map(t => t.operationId + '>' + t.toState);",
+       "pm.test('Transiciones de operación · cada una aparece una vez', () => pm.expect(new Set(pairs).size).to.eql(pairs.length));",
+       "const kept = 'operationTransitions:' + pm.variables.get('operation');",
+       "if (/tras el reenvío|Releer/.test(pm.info.requestName)) pm.test('Transiciones de operación · iguales tras reenviar el resultado o releer', () => {",
+       "    pm.expect(pm.variables.get(kept), 'la lectura anterior').to.be.a('string');",
+       "    pm.expect(operation).to.eql(JSON.parse(pm.variables.get(kept)));",
+       "});",
+       "pm.variables.set(kept, JSON.stringify(operation));"
       ]
      }
     }
@@ -1943,7 +1970,16 @@
        "});",
        "const stored = pm.variables.get('metrics');",
        "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
-       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));",
+       "// The transitions of the operation (SCN-035): each one of the operation appears once, and sending the result again or reading again changes none.",
+       "const pairs = operation.map(t => t.operationId + '>' + t.toState);",
+       "pm.test('Transiciones de operación · cada una aparece una vez', () => pm.expect(new Set(pairs).size).to.eql(pairs.length));",
+       "const kept = 'operationTransitions:' + pm.variables.get('operation');",
+       "if (/tras el reenvío|Releer/.test(pm.info.requestName)) pm.test('Transiciones de operación · iguales tras reenviar el resultado o releer', () => {",
+       "    pm.expect(pm.variables.get(kept), 'la lectura anterior').to.be.a('string');",
+       "    pm.expect(operation).to.eql(JSON.parse(pm.variables.get(kept)));",
+       "});",
+       "pm.variables.set(kept, JSON.stringify(operation));"
       ]
      }
     }

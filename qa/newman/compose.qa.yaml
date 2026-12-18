@@ -18,7 +18,7 @@ services:
     pids_limit: 64
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    entrypoint: ["sh", "-c", "mkdir -p /tmp/qa/hold && exec nginx -c /etc/qa/observer.conf -g 'daemon off;'"]
+    entrypoint: ["sh", "-c", "mkdir -p /tmp/qa/hold /tmp/qa/lose && exec nginx -c /etc/qa/observer.conf -g 'daemon off;'"]
     volumes:
       - ./qa/newman/observer.conf:/etc/qa/observer.conf:ro
     networks: [dispatch, simulation]

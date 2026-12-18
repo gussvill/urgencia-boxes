@@ -1,0 +1,3023 @@
+{
+  "info": {
+    "_postman_id": "9bbeb9f0-6e93-5e36-b3e0-1620373fb46b",
+    "name": "Urgencia · Operación y evidencias",
+    "description": "Ejecutar en orden. Salud, sesión, importación, protección histórica, simulación y ocho casos independientes. La jornada exige una referencia privada. Un bloqueo impide certificar.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const state = pm.variables;",
+          "const base = pm.variables.get('baseUrl');",
+          "if (!base || base.endsWith('/')) throw new Error('Set baseUrl without a trailing slash.');",
+          "if (pm.request.method === 'POST') {",
+          "    const csrf = state.get('csrfToken');",
+          "    if (!csrf) throw new Error('Start with the bootstrap request.');",
+          "    pm.variables.set('requestCsrf', csrf);",
+          "    if (!pm.request.url.toString().endsWith('/sessions')) {",
+          "        const fingerprint = JSON.stringify([base, pm.info.requestId, pm.variables.replaceIn(pm.request.body.raw)]);",
+          "        const last = state.get('pendingCommand');",
+          "        const key = last === fingerprint && state.get('pendingKey') || pm.variables.replaceIn('{{$guid}}');",
+          "        state.set('pendingCommand', fingerprint);",
+          "        state.set('pendingKey', key);",
+          "        pm.variables.set('commandKey', key);",
+          "    }",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const state = pm.variables;",
+          "if (pm.response && pm.response.code > 0) {",
+          "    if (pm.response.code < 500 && pm.response.code !== 408) {",
+          "        state.unset('pendingCommand');",
+          "        state.unset('pendingKey');",
+          "    }",
+          "    const refreshed = pm.response.headers.get('X-CSRF-Token');",
+          "    if (refreshed) state.set('csrfToken', refreshed);",
+          "    if (pm.response.text().trim().startsWith('{')) {",
+          "        const value = pm.response.json().csrfToken;",
+          "        if (typeof value === 'string' && value.length) state.set('csrfToken', value);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Servicio",
+      "item": [
+        {
+          "name": "01 · Consultar disponibilidad",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Public health response', () => pm.expect(data).to.eql({status:'ok'}));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Inicio · Sesión anónima",
+      "item": [
+        {
+          "name": "02 · Preparar acceso",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bootstrap",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bootstrap"
+              ]
+            },
+            "description": "Obtiene el token inicial. Este GET no crea la sesión."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const state = pm.variables;",
+                  "['csrfToken','pendingCommand','pendingKey','operationId','runId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Bootstrap supplies a CSRF token', function () {",
+                  "        pm.expect(data.csrfToken).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "03 · Crear sesión",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sessions"
+              ]
+            },
+            "description": "Comienza una ejecución nueva. Mantener activado el gestor automático de cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh session and HttpOnly session cookie', function () {",
+                  "        pm.expect(data.csrfToken).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.revision).to.equal(0);",
+                  "        const cookies = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie');",
+                  "        pm.expect(cookies.some(h => /;\\s*HttpOnly(?:;|$)/i.test(h.value))).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Importación e historial",
+      "item": [
+        {
+          "name": "04 · Importar dos eventos ficticios",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/x-ndjson"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "imports"
+              ]
+            },
+            "description": "NDJSON UTF-8 con dos objetos, un salto de línea después de cada uno y sin archivos externos.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"51c2c87b-75e5-5a31-a45a-3cb9604af52b\",\"paciente_id\":\"PAC-901\",\"tipo\":\"llegada\",\"fecha_hora\":\"2026-12-16T00:00:00-03:00\"}\n{\"event_id\":\"bd391f0a-00a4-58c3-ab87-3b2ddd5f32b5\",\"paciente_id\":\"PAC-901\",\"tipo\":\"triage\",\"fecha_hora\":\"2026-12-16T00:00:00-03:00\",\"categoria\":3}\n",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "    state.set('inputSha256', require('crypto-js').SHA256(pm.request.body.raw).toString());",
+                  "    state.set('importIds', JSON.stringify(pm.request.body.raw.trim().split(/\\r?\\n/).map(row => JSON.parse(row).event_id)));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "05 · Comprobar evidencia · import",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data.source).to.equal('import');",
+                  "        pm.expect(data.mode).to.equal('replay');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('import: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"rows\": \"2\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                if (data[key] === undefined) continue;",
+                  "                pm.expect(data[key]).to.include({runId:data.runId, revision:data.revision});",
+                  "                if (key !== 'history') pm.expect(data[key].mode).to.equal(data.mode);",
+                  "            }",
+                  "            pm.expect(data).to.include({accepted:2,duplicates:0,rejected:0});",
+                  "            const expectedIds = JSON.parse(state.get('importIds'));",
+                  "            pm.expect(data.lines).to.have.lengthOf(2);",
+                  "            data.lines.forEach((row,i) => {",
+                  "                pm.expect(row).to.include({line:i+1,eventId:expectedIds[i],outcome:'accepted',reason:null});",
+                  "            });",
+                  "            state.set('expectedRunId', data.runId);",
+                  "            state.set('expectedRevision', data.revision);",
+                  "            pm.expect(data.inputSha256).to.equal(state.get('inputSha256'));",
+                  "            state.set('replayBefore', JSON.stringify(data));",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06 · Revisar el historial del turno importado",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "history"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    const tx = data.transitions;",
+                  "    const metrics = data.metrics;",
+                  "    pm.test('X1: ordered transitions in this run', function () {",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.kind).to.be.a('string').and.not.empty;",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "        });",
+                  "        pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "        let previous = 0;",
+                  "        tx.forEach(t => {",
+                  "            pm.expect(t.runId).to.equal(data.runId);",
+                  "            pm.expect(Number.isInteger(t.sequence) && t.sequence > previous).to.equal(true);",
+                  "            previous = t.sequence;",
+                  "            pm.expect(t.at).to.match(/(?:Z|[+-][0-9]{2}:[0-9]{2})$/);",
+                  "            pm.expect(Number.isFinite(Date.parse(t.at))).to.equal(true);",
+                  "            pm.expect(t.subject).to.be.oneOf(['visit','operation']);",
+                  "            ['visitId','fromState','toState','reason','correlationId'].forEach(k => pm.expect(t[k]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(t.fromState).not.to.equal(t.toState);",
+                  "            if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+                  "            else pm.expect(t).not.to.have.property('operationId');",
+                  "        });",
+                  "    });",
+                  "    pm.test('X2: nonnegative integer counters', function () {",
+                  "        ['attempts','retries','overdueVisits','excessSeconds'].forEach(k => {",
+                  "            pm.expect(Number.isInteger(metrics[k]) && metrics[k] >= 0).to.equal(true);",
+                  "        });",
+                  "        pm.expect(metrics.retries).to.be.at.most(metrics.attempts);",
+                  "    });",
+                  "    pm.test('X1: the imported arrival and triage each changed state once', function () {",
+                  "        pm.expect(tx.map(t => [t.fromState,t.toState,t.reason])).to.eql([['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']]);",
+                  "        pm.expect(tx.map(t => t.correlationId)).to.eql(JSON.parse(state.get('importIds')));",
+                  "        pm.expect(tx[0].visitId).to.equal(tx[1].visitId);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06a · Impedir despacho histórico",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches"
+              ]
+            },
+            "description": "Impedir despacho histórico",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRunId\": \"{{expectedRunId}}\",\n  \"expectedRevision\": {{expectedRevision}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409 · replay_read_only', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    pm.expect(pm.response.json().code).to.equal('replay_read_only');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06b · Impedir avance histórico",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clock/advance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clock",
+                "advance"
+              ]
+            },
+            "description": "Impedir avance histórico",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"seconds\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409 · replay_read_only', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    pm.expect(pm.response.json().code).to.equal('replay_read_only');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06c · Conservar la reproducción",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            },
+            "description": "Conservar la reproducción"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Replay was not modified', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.variables.get('replayBefore')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06d · Abrir turno en vivo para el simulador",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Abrir turno en vivo para el simulador",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"empty\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Simulador del turno",
+      "item": [
+        {
+          "name": "07 · Activar modo success",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/simulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "simulation"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"success\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Simulation mode is reflected', () => pm.expect(data.mode).to.equal('success'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "08 · Activar modo fail_twice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/simulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "simulation"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"fail_twice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Simulation mode is reflected', () => pm.expect(data.mode).to.equal('fail_twice'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "09 · Activar modo offline",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/simulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "simulation"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"offline\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Simulation mode is reflected', () => pm.expect(data.mode).to.equal('offline'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "10 · Activar modo lost_reply",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/simulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "simulation"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"lost_reply\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Simulation mode is reflected', () => pm.expect(data.mode).to.equal('lost_reply'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "11 · Activar modo normal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/simulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "simulation"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"normal\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Simulation mode is reflected', () => pm.expect(data.mode).to.equal('normal'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Casos independientes",
+      "item": [
+        {
+          "name": "12 · Ejecutar CA1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "13 · Comprobar evidencia · CA1",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA1'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA1: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"order\": \"PAC-103,PAC-104,PAC-101,PAC-102\", \"categories\": \"2,3,3,4\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(now).to.equal(clock('11:05:00'));",
+                  "            pm.expect(queue.map(v => v.patientId)).to.eql(['PAC-103','PAC-104','PAC-101','PAC-102']);",
+                  "            pm.expect(queue.map(v => v.originalCategory)).to.eql([2,4,3,4]);",
+                  "            pm.expect(queue.map(v => v.category)).to.eql([2,3,3,4]);",
+                  "            pm.expect(queue.map(v => v.waitSeconds)).to.eql([2700,14700,3900,3600]);",
+                  "            pm.expect(queue.map(v => v.escalated)).to.eql([false,true,false,false]);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(queue[0].visitId);",
+                  "            pm.expect(visits).to.have.lengthOf(9);",
+                  "            pm.expect(getAlerts('overdue')).to.have.lengthOf(3);",
+                  "            pm.expect(a.items).to.have.lengthOf(3);",
+                  "            const promoted = queue[1];",
+                  "            pm.expect(Date.parse(promoted.escalatedAt)).to.equal(clock('11:00:01'));",
+                  "            pm.expect(promoted.escalationReason).to.equal('wait_above_double_target');",
+                  "            pm.expect(promoted.reason).to.equal('escalada de C4 a C3: espera 245 min > 2 x 120 min');",
+                  "            pm.expect(Date.parse(trace(promoted.visitId)[2].at)).to.equal(clock('11:00:01'));",
+                  "            const promotions = activity('escalation');",
+                  "            pm.expect(promotions).to.have.lengthOf(1);",
+                  "            pm.expect(promotions[0]).to.include({patientId:promoted.patientId,reason:'wait_above_double_target'});",
+                  "            pm.expect(Date.parse(promotions[0].at)).to.equal(clock('11:00:01'));",
+                  "            pm.expect(getAlerts('overdue').map(i => i.patientId).sort()).to.eql(queue.filter(v => v.excessSeconds > 0).map(v => v.patientId).sort());",
+                  "            const observed = {order:queue.map(v => v.patientId).join(','),categories:queue.map(v => v.category).join(',')};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "14 · Ejecutar CA2",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA2"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "15 · Comprobar evidencia · CA2",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA2'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA2: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"patientId\": \"PAC-104\", \"category\": \"3\", \"originalCategory\": \"4\", \"waitSeconds\": \"14700\", \"escalations\": \"1\", \"reason\": \"escalada de C4 a C3: espera 245 min > 2 x 120 min\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(now).to.equal(clock('11:05:00'));",
+                  "            pm.expect(queue.map(v => v.patientId)).to.eql(['PAC-103','PAC-104','PAC-101','PAC-102']);",
+                  "            pm.expect(queue.map(v => v.originalCategory)).to.eql([2,4,3,4]);",
+                  "            pm.expect(queue.map(v => v.category)).to.eql([2,3,3,4]);",
+                  "            pm.expect(queue.map(v => v.waitSeconds)).to.eql([2700,14700,3900,3600]);",
+                  "            pm.expect(queue.map(v => v.escalated)).to.eql([false,true,false,false]);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(queue[0].visitId);",
+                  "            pm.expect(visits).to.have.lengthOf(9);",
+                  "            pm.expect(getAlerts('overdue')).to.have.lengthOf(3);",
+                  "            pm.expect(a.items).to.have.lengthOf(3);",
+                  "            const promoted = queue[1];",
+                  "            pm.expect(Date.parse(promoted.escalatedAt)).to.equal(clock('11:00:01'));",
+                  "            pm.expect(promoted.escalationReason).to.equal('wait_above_double_target');",
+                  "            pm.expect(promoted.reason).to.equal('escalada de C4 a C3: espera 245 min > 2 x 120 min');",
+                  "            pm.expect(Date.parse(trace(promoted.visitId)[2].at)).to.equal(clock('11:00:01'));",
+                  "            const promotions = activity('escalation');",
+                  "            pm.expect(promotions).to.have.lengthOf(1);",
+                  "            pm.expect(promotions[0]).to.include({patientId:promoted.patientId,reason:'wait_above_double_target'});",
+                  "            pm.expect(Date.parse(promotions[0].at)).to.equal(clock('11:00:01'));",
+                  "            pm.expect(getAlerts('overdue').map(i => i.patientId).sort()).to.eql(queue.filter(v => v.excessSeconds > 0).map(v => v.patientId).sort());",
+                  "            const observed = {patientId:promoted.patientId,category:String(promoted.category),originalCategory:String(promoted.originalCategory),",
+                  "                waitSeconds:String(promoted.waitSeconds),escalations:String(promotions.length),reason:promoted.reason};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "16 · Ejecutar CA3",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA3"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "17 · Comprobar evidencia · CA3",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA3'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA3: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"duplicates\": \"1\", \"visits\": \"1\", \"transitions\": \"2\", \"overdueAlerts\": \"1\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(queue).to.have.lengthOf(1);",
+                  "            pm.expect(q.waitingTriage).to.have.lengthOf(0);",
+                  "            pm.expect(queue[0].excessSeconds).to.be.above(0);",
+                  "            pm.expect(activity('duplicate')).to.have.lengthOf(1);",
+                  "            pm.expect(activity('duplicate')[0].eventId).to.equal(trace(queue[0].visitId)[1].correlationId);",
+                  "            pm.expect(activity('rejected')).to.have.lengthOf(0);",
+                  "            pm.expect(a.items).to.have.lengthOf(1);",
+                  "            pm.expect(getAlerts('overdue')).to.have.lengthOf(1);",
+                  "            pm.expect(getAlerts('overdue')[0]).to.include({patientId:queue[0].patientId});",
+                  "            const observed = {duplicates:String(activity('duplicate').length),visits:String(queue.length),",
+                  "                transitions:String(visits.length),overdueAlerts:String(getAlerts('overdue').length)};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "18 · Ejecutar CA4",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA4"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "19 · Comprobar evidencia · CA4",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA4'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA4: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"rejected\": \"1\", \"waitingTriage\": \"1\", \"transitions\": \"1\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(queue).to.have.lengthOf(0);",
+                  "            pm.expect(a.items).to.have.lengthOf(0);",
+                  "            pm.expect(q.waitingTriage).to.have.lengthOf(1);",
+                  "            pm.expect(visits).to.have.lengthOf(1);",
+                  "            pm.expect(visits[0]).to.include({fromState:'none',toState:'waiting_triage',reason:'llegada',visitId:q.waitingTriage[0].visitId});",
+                  "            const rejected = activity('rejected');",
+                  "            pm.expect(rejected).to.have.lengthOf(1);",
+                  "            pm.expect(rejected[0].eventId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(rejected[0].reason).to.be.a('string').and.not.empty;",
+                  "            const observed = {rejected:String(rejected.length),waitingTriage:String(q.waitingTriage.length),transitions:String(visits.length)};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "20 · Ejecutar CA5",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA5"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "21 · Comprobar evidencia · CA5",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA5'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA5: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"attempts\": \"3\", \"retries\": \"2\", \"distinctKeys\": \"1\", \"reservations\": \"1\", \"pendingAlerts\": \"0\", \"status\": \"reserved\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(queue).to.have.lengthOf(1);",
+                  "            const row = queue[0];",
+                  "            pm.expect(row.eligible).to.equal(false);",
+                  "            pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(budget.map(i => i.attempt)).to.eql([1,2,3]);",
+                  "            pm.expect([...keys]).to.eql([row.operationId]);",
+                  "            pm.expect(visits).to.have.lengthOf(2);",
+                  "            pm.expect(operations.map(t => [t.fromState,t.toState])).to.eql([['none','processing'],['processing',oracle.status]]);",
+                  "            pm.expect(operations.every(t => t.visitId === row.visitId && t.operationId === row.operationId)).to.equal(true);",
+                  "            pm.expect(operations[0].sequence).to.be.above(visits[1].sequence);",
+                  "            pm.expect(row.boxStatus).to.equal(operations[1].toState);",
+                  "            const observed = {",
+                  "                attempts:String(budget.length), retries:String(budget.length - keys.size),",
+                  "                distinctKeys:String(keys.size), reservations:String(queue.filter(v => v.boxStatus === 'reserved' && v.box).length),",
+                  "                pendingAlerts:String(getAlerts('pending_box').length), status:row.boxStatus",
+                  "            };",
+                  "            pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            pm.expect(q.pendingOperations).to.have.lengthOf(0);",
+                  "            pm.expect(activity('pending_box_opened')).to.have.lengthOf(0);",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "22 · Ejecutar CA6",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/CA6",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "CA6"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "23 · Comprobar evidencia · CA6",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'CA6'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('CA6: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"attempts\": \"3\", \"retries\": \"2\", \"distinctKeys\": \"1\", \"reservations\": \"0\", \"pendingAlerts\": \"1\", \"status\": \"pending\", \"resolution\": \"uncertain\", \"visible\": \"true\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(queue).to.have.lengthOf(1);",
+                  "            const row = queue[0];",
+                  "            pm.expect(row.eligible).to.equal(false);",
+                  "            pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(budget.map(i => i.attempt)).to.eql([1,2,3]);",
+                  "            pm.expect([...keys]).to.eql([row.operationId]);",
+                  "            pm.expect(visits).to.have.lengthOf(2);",
+                  "            pm.expect(operations.map(t => [t.fromState,t.toState])).to.eql([['none','processing'],['processing',oracle.status]]);",
+                  "            pm.expect(operations.every(t => t.visitId === row.visitId && t.operationId === row.operationId)).to.equal(true);",
+                  "            pm.expect(operations[0].sequence).to.be.above(visits[1].sequence);",
+                  "            pm.expect(row.boxStatus).to.equal(operations[1].toState);",
+                  "            const observed = {",
+                  "                attempts:String(budget.length), retries:String(budget.length - keys.size),",
+                  "                distinctKeys:String(keys.size), reservations:String(queue.filter(v => v.boxStatus === 'reserved' && v.box).length),",
+                  "                pendingAlerts:String(getAlerts('pending_box').length), status:row.boxStatus",
+                  "            };",
+                  "            pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(q.circuitOpen).to.equal(true);",
+                  "            pm.expect(q.pendingOperations).to.have.lengthOf(1);",
+                  "            const pending = q.pendingOperations[0];",
+                  "            pm.expect(pending).to.include({visitId:row.visitId,patientId:row.patientId,operationId:row.operationId,status:'pending',attempts:3});",
+                  "            pm.expect(getAlerts('pending_box')).to.have.lengthOf(1);",
+                  "            pm.expect(getAlerts('pending_box')[0].patientId).to.equal(row.patientId);",
+                  "            pm.expect(activity('pending_box_opened')).to.have.lengthOf(1);",
+                  "            pm.expect(activity('pending_box_opened')[0]).to.include({patientId:row.patientId,visitId:row.visitId,operationId:row.operationId});",
+                  "            observed.resolution = pending.resolution;",
+                  "            observed.visible = String(queue.some(v => v.visitId === pending.visitId));",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "24 · Ejecutar R7",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/R7",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "R7"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "25 · Comprobar evidencia · R7",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'R7'});",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('R7: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"alerts\": \"10:55,11:55\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(now).to.equal(clock('11:55:00'));",
+                  "            pm.expect(queue.filter(v => v.category === 3).length).to.be.at.least(5);",
+                  "            const times = getAlerts('saturation').map(row => Date.parse(row.at));",
+                  "            pm.expect(times).to.eql([clock('10:55:00'),clock('11:55:00')]);",
+                  "            const observed = {alerts:times.map(at => new Date(at - 10800000).toISOString().slice(11,16)).join(',')};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "26 · Ejecutar jornada",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cases/jornada",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cases",
+                "jornada"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh asynchronous run', function () {",
+                  "        pm.expect(data.runId).to.match(/^[A-Za-z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    state.set('pollCount', 0);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "27 · Comprobar evidencia · jornada",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.variables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Evidence belongs to this run', function () {",
+                  "        pm.expect(data).to.include({source:'case', caseId:'jornada'});",
+                  "        pm.expect(data.mode).to.equal('replay');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        pm.expect(data.status).to.be.oneOf(['processing','passed','failed','blocked']);",
+                  "    });",
+                  "    if (data.status === 'processing') {",
+                  "        const n = Number(state.get('pollCount')) + 1;",
+                  "        state.set('pollCount', n);",
+                  "        pm.test('Bounded evidence polling', () => pm.expect(n).to.be.below(21));",
+                  "        if (n < 21) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else { pm.execution.setNextRequest(null); }",
+                  "    } else {",
+                  "        pm.test('jornada: verified business outcomes', function () {",
+                  "            pm.expect(data.status).to.equal('passed');",
+                  "            const oracle = {\"rows\": \"311\", \"noonWaiting\": \"25\", \"alerts\": \"11\"};",
+                  "            pm.expect(data.checks).to.be.an('array').and.not.empty;",
+                  "            pm.expect(data.checks.map(check => check.name).sort()).to.eql(Object.keys(oracle).sort());",
+                  "            for (const check of data.checks) {",
+                  "                pm.expect(check.passed).to.equal(true);",
+                  "                pm.expect(check.expected, check.name + ' expected').to.equal(oracle[check.name]);",
+                  "                pm.expect(check.observed, check.name + ' observed').to.equal(oracle[check.name]);",
+                  "            }",
+                  "            const raw = pm.environment.get('officialReference');",
+                  "            pm.expect(typeof raw === 'string' && raw.length > 0, 'Private reference required').to.equal(true);",
+                  "            const hash = require('crypto-js').SHA256(raw).toString();",
+                  "            pm.expect(hash).to.equal('96b75c75c430c0f2079fed652e9558d5907a473ff77969c4dfb68ac4bd23657f');",
+                  "            const ref = JSON.parse(raw).dia_completo;",
+                  "            const time = value => {",
+                  "                pm.expect(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(Z|[+-]\\d{2}:\\d{2})$/.test(value)).to.equal(true);",
+                  "                return Date.parse(value);",
+                  "            };",
+                  "            const local = value => time(value + ':00-03:00');",
+                  "            const alerts = ref.alertas_saturacion_a_lo_largo_del_dia.map(local);",
+                  "            pm.expect(data.snapshots).to.be.an('object').with.keys('noon','final');",
+                  "            const {noon, final} = data.snapshots;",
+                  "            for (const cut of [noon, final]) {",
+                  "                pm.expect(cut).to.be.an('object');",
+                  "                pm.expect(cut.queue).to.be.an('array');",
+                  "                pm.expect(cut.saturationAlerts).to.be.an('array');",
+                  "            }",
+                  "            pm.expect(time(noon.simulatedAt)).to.equal(local(ref.corte));",
+                  "            pm.expect(time(final.simulatedAt)).to.equal(local('2026-12-16T18:37'));",
+                  "            pm.expect(noon).to.include({rows:161,accepted:152,duplicates:5,rejected:4});",
+                  "            pm.expect(final).to.include({rows:311,accepted:298,duplicates:9,rejected:4});",
+                  "            for (const cut of [noon, final]) {",
+                  "                pm.expect(cut.rejectedIds).to.eql(ref.rechazados);",
+                  "                pm.expect(cut.saturationAlerts.map(time)).to.eql(alerts.filter(at => at <= time(cut.simulatedAt)));",
+                  "                pm.expect(new Set(cut.queue.map(row => row.patientId)).size).to.equal(cut.queue.length);",
+                  "                cut.queue.forEach(row => {",
+                  "                    pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                    pm.expect(row.category).to.be.oneOf([1,2,3,4,5]);",
+                  "                    pm.expect(row.escalated).to.be.a('boolean');",
+                  "                });",
+                  "            }",
+                  "            pm.expect(noon.queue).to.have.lengthOf(25);",
+                  "            pm.expect(final.queue).to.have.lengthOf(46);",
+                  "            ref.cola_esperada.forEach((row,index) => {",
+                  "                pm.expect(noon.queue[index], 'Noon position ' + (index+1)).to.eql({",
+                  "                    patientId:row.paciente_id, category:row.categoria_efectiva, escalated:row.escalada",
+                  "                });",
+                  "            });",
+                  "            const {queue:q, alerts:a, history:h} = data;",
+                  "            for (const key of ['queue','alerts','history']) {",
+                  "                const view = data[key];",
+                  "                pm.expect(view,key).to.be.an('object');",
+                  "                pm.expect(view).to.include({runId:data.runId, revision:data.revision});",
+                  "                pm.expect(view.items,key).to.be.an('array');",
+                  "                if (key !== 'history') pm.expect(view.mode).to.equal(data.mode);",
+                  "                for (const at of ['simulatedAt','serverTime']) {",
+                  "                    pm.expect(view[at]).to.equal(q[at]);",
+                  "                    pm.expect(Number.isFinite(Date.parse(view[at]))).to.equal(true);",
+                  "                }",
+                  "            }",
+                  "            const now = Date.parse(q.simulatedAt);",
+                  "            const clock = time => Date.parse('2026-12-16T' + time + '-03:00');",
+                  "            const queue = q.items;",
+                  "            for (const key of ['waitingTriage','inCare','pendingOperations']) pm.expect(q[key]).to.be.an('array');",
+                  "            for (const key of ['paused','circuitOpen']) pm.expect(q[key]).to.be.a('boolean');",
+                  "            pm.expect(q.simulationMode).to.be.a('string').and.not.empty;",
+                  "            const candidate = data.mode === 'replay' || q.paused || q.circuitOpen ? null : queue.find(v => v.eligible);",
+                  "            pm.expect(q.nextEligibleVisitId).to.equal(candidate ? candidate.visitId : null);",
+                  "            const tx = h.transitions;",
+                  "            pm.expect(tx).to.be.an('array').and.not.empty;",
+                  "            pm.expect(h.metrics).to.be.an('object');",
+                  "            const activity = kind => h.items.filter(i => i.kind === kind);",
+                  "            const getAlerts = type => a.items.filter(i => i.type === type);",
+                  "            const visits = tx.filter(t => t.subject === 'visit');",
+                  "            const operations = tx.filter(t => t.subject === 'operation');",
+                  "            pm.expect(tx.every((t,i) => t.runId === data.runId && t.visitId && t.correlationId &&",
+                  "                Number.isSafeInteger(t.sequence) && t.sequence > (i ? tx[i-1].sequence : 0) &&",
+                  "                t.reason && t.fromState !== t.toState && Date.parse(t.at) <= now)).to.equal(true);",
+                  "            pm.expect(visits.length + operations.length).to.equal(tx.length);",
+                  "            pm.expect(h.items.every(i => i.kind && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => ['saturation','pending_box','overdue','box_conflict'].includes(i.type) && Date.parse(i.at) <= now)).to.equal(true);",
+                  "            pm.expect(a.items.every(i => !['overdue','pending_box'].includes(i.type) || (typeof i.patientId === 'string' && i.patientId.length > 0))).to.equal(true);",
+                  "            const budget = activity('reservation_attempt');",
+                  "            const keys = new Set(budget.map(entry => entry.operationId));",
+                  "            pm.expect(new Set(queue.map(v => v.visitId)).size).to.equal(queue.length);",
+                  "            const trace = id => visits.filter(t => t.visitId === id);",
+                  "            const admitted = v => {",
+                  "                const path = trace(v.visitId);",
+                  "                pm.expect(path.slice(0,2).map(t => [t.fromState,t.toState,t.reason])).to.eql([",
+                  "                    ['none','waiting_triage','llegada'],['waiting_triage','waiting','triage']",
+                  "                ]);",
+                  "                pm.expect(path).to.have.lengthOf(v.escalated ? 3 : 2);",
+                  "                if (v.escalated) pm.expect(path[2]).to.include({reason:'wait_above_double_target',fromState:'C'+v.originalCategory,toState:'C'+v.category});",
+                  "            };",
+                  "            for (const row of queue) {",
+                  "                pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.be.a('boolean');",
+                  "                pm.expect(row.escalated).to.be.a('boolean');",
+                  "                pm.expect(row.originalCategory).to.be.oneOf([1,2,3,4,5]);",
+                  "                pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "                pm.expect(row.waitSeconds).to.equal((now - Date.parse(row.triageAt)) / 1000);",
+                  "                pm.expect(Number.isSafeInteger(row.waitSeconds) && row.waitSeconds >= 0).to.equal(true);",
+                  "                pm.expect(row.excessSeconds).to.equal(Math.max(0,row.waitSeconds-row.targetSeconds));",
+                  "                pm.expect(row.category).to.equal(row.originalCategory - Number(row.escalated));",
+                  "                admitted(row);",
+                  "            }",
+                  "            pm.expect(h.metrics).to.include({",
+                  "                attempts:budget.length, retries:budget.length - keys.size,",
+                  "                overdueVisits:queue.filter(v => v.excessSeconds > 0).length,",
+                  "                excessSeconds:queue.reduce((total,v) => total + v.excessSeconds,0)",
+                  "            });",
+                  "            if (!['CA5','CA6'].includes(data.caseId)) {",
+                  "                pm.expect(budget.length + operations.length + q.pendingOperations.length + getAlerts('pending_box').length).to.equal(0);",
+                  "            }",
+                  "            pm.expect(now).to.equal(time(final.simulatedAt));",
+                  "            pm.expect(queue.map(({patientId,category,escalated}) => ({patientId,category,escalated}))).to.eql(final.queue);",
+                  "            pm.expect(queue.every(v => !v.eligible && v.boxStatus === 'unassigned' && v.box === null)).to.equal(true);",
+                  "            const marks = getAlerts('saturation').map(row => time(row.at));",
+                  "            pm.expect(marks).to.eql(final.saturationAlerts.map(time));",
+                  "            const accepted = visits.filter(t => ['llegada','triage','inicio_atencion','alta','hospitalizacion'].includes(t.reason));",
+                  "            pm.expect(new Set(accepted.map(t => t.correlationId)).size).to.equal(final.accepted);",
+                  "            pm.expect(accepted).to.have.lengthOf(final.accepted);",
+                  "            pm.expect(activity('duplicate')).to.have.lengthOf(final.duplicates);",
+                  "            pm.expect(activity('rejected').map(i => i.eventId)).to.eql(final.rejectedIds);",
+                  "            const observed = {rows:String(accepted.length + activity('duplicate').length + activity('rejected').length),",
+                  "                noonWaiting:String(noon.queue.length),alerts:String(marks.length)};",
+                  "            pm.expect(observed).to.eql(oracle);",
+                  "            state.set('dayResult', JSON.stringify(data));",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "27a · Releer ambos cortes sin reimportar",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/runs/{{runId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "runs",
+                "{{runId}}",
+                "evidence"
+              ]
+            },
+            "description": "Releer ambos cortes sin reimportar"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Both snapshots persist on reread', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.variables.get('dayResult')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

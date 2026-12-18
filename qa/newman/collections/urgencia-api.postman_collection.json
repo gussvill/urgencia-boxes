@@ -1,0 +1,3479 @@
+{
+  "info": {
+    "_postman_id": "ddf62bab-002d-5f2a-af11-cf45db465c55",
+    "name": "Urgencia · API pública",
+    "description": "Exploración manual o ejecución completa en orden. Inicie con la preparación y la sesión. El entorno solo define baseUrl. Use exclusivamente datos ficticios.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const state = pm.collectionVariables;",
+          "const base = pm.variables.get('baseUrl');",
+          "if (!base || base.endsWith('/')) throw new Error('Set baseUrl without a trailing slash.');",
+          "if (pm.request.method === 'POST') {",
+          "    const csrf = state.get('csrfToken');",
+          "    if (!csrf) throw new Error('Start with the bootstrap request.');",
+          "    pm.variables.set('requestCsrf', csrf);",
+          "    if (!pm.request.url.toString().endsWith('/sessions')) {",
+          "        const fingerprint = JSON.stringify([base, pm.info.requestId, pm.variables.replaceIn(pm.request.body.raw)]);",
+          "        const last = state.get('pendingCommand');",
+          "        const key = last === fingerprint && state.get('pendingKey') || pm.variables.replaceIn('{{$guid}}');",
+          "        state.set('pendingCommand', fingerprint);",
+          "        state.set('pendingKey', key);",
+          "        pm.variables.set('commandKey', key);",
+          "    }",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const state = pm.collectionVariables;",
+          "if (pm.response && pm.response.code > 0) {",
+          "    let completedProbe = false;",
+          "    if (pm.response.code === 503 && pm.request.method === 'POST' &&",
+          "        pm.request.url.toString().endsWith('/control') && JSON.parse(pm.request.body.raw).action === 'reconcile') {",
+          "        try {",
+          "            const failure = pm.response.json();",
+          "            completedProbe = failure.code === 'probe_failed' && failure.probePerformed === true &&",
+          "                failure.operationId === state.get('operationId');",
+          "        } catch (_) { /* Keep the key when delivery is uncertain. */ }",
+          "    }",
+          "    if (completedProbe || (pm.response.code < 500 && pm.response.code !== 408)) {",
+          "        if (completedProbe) {",
+          "            state.set('probeControlCount', 0);",
+          "            state.set('probeWaitSeconds', 0);",
+          "            state.unset('verifiedProbeOp');",
+          "        }",
+          "        state.unset('pendingCommand');",
+          "        state.unset('pendingKey');",
+          "    }",
+          "    const refreshed = pm.response.headers.get('X-CSRF-Token');",
+          "    if (refreshed) state.set('csrfToken', refreshed);",
+          "    if (pm.response.text().trim().startsWith('{')) {",
+          "        const value = pm.response.json().csrfToken;",
+          "        if (typeof value === 'string' && value.length) state.set('csrfToken', value);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Inicio · Sesión anónima",
+      "item": [
+        {
+          "name": "01 · Preparar acceso",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bootstrap",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bootstrap"
+              ]
+            },
+            "description": "Obtiene el token inicial. Este GET no crea la sesión."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const state = pm.collectionVariables;",
+                  "['csrfToken','pendingCommand','pendingKey','operationId','runId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Bootstrap supplies a CSRF token', function () {",
+                  "        pm.expect(data.csrfToken).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "02 · Crear sesión",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sessions"
+              ]
+            },
+            "description": "Comienza una ejecución nueva. Mantener activado el gestor automático de cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Fresh session and HttpOnly session cookie', function () {",
+                  "        pm.expect(data.csrfToken).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.revision).to.equal(0);",
+                  "        const cookies = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie');",
+                  "        pm.expect(cookies.some(h => /;\\s*HttpOnly(?:;|$)/i.test(h.value))).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "CA1 y CA2 · Orden de la cola y escalamiento",
+      "item": [
+        {
+          "name": "03 · Preparar cola de las 11:05",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Cambia la ejecución activa de esta sesión. Mantiene aislados los demás navegadores.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"queue\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['expectedRunId','expectedRevision','expectedVisit','outageStart','outageWait','operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "04 · Verificar orden, tiempos y ascenso",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('CA1: priority and wait time at 11:05', function () {",
+                  "        pm.expect(data.items.map(row => row.patientId)).to.eql(['PAC-103','PAC-104','PAC-101','PAC-102']);",
+                  "        pm.expect(data.items.map(row => row.waitSeconds)).to.eql([2700,14700,3900,3600]);",
+                  "        pm.expect(data.items.map(row => row.excessSeconds)).to.eql([2100,7500,300,0]);",
+                  "    });",
+                  "    pm.test('CA2: C4 to C3 after 245 minutes', function () {",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(data.items[0].visitId);",
+                  "        pm.expect(Date.parse(data.simulatedAt)).to.equal(Date.parse('2026-12-16T11:05:00-03:00'));",
+                  "        pm.expect(data.items[1].reason).to.equal('escalada de C4 a C3: espera 245 min > 2 x 120 min');",
+                  "        pm.expect(Date.parse(data.items[1].escalatedAt)).to.equal(Date.parse('2026-12-16T11:00:01-03:00'));",
+                  "        pm.expect(data.items.map(row => row.originalCategory)).to.eql([2,4,3,4]);",
+                  "        pm.expect(data.items.map(row => row.category)).to.eql([2,3,3,4]);",
+                  "        pm.expect(data.items.map(row => row.escalated)).to.eql([false,true,false,false]);",
+                  "    });",
+                  "    state.set('queueSnapshot', JSON.stringify(data));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "CA3 y CA4 · Eventos y rechazos",
+      "item": [
+        {
+          "name": "05 · Iniciar turno vacío",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Cambia la ejecución activa de esta sesión. Mantiene aislados los demás navegadores.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"empty\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['expectedRunId','expectedRevision','expectedVisit','outageStart','outageWait','operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "06 · Registrar llegada de PAC-901",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"51c2c87b-75e5-5a31-a45a-3cb9604af52b\",\n  \"paciente_id\": \"PAC-901\",\n  \"tipo\": \"llegada\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "07 · Clasificar PAC-901 en C3",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"bd391f0a-00a4-58c3-ab87-3b2ddd5f32b5\",\n  \"paciente_id\": \"PAC-901\",\n  \"tipo\": \"triage\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\",\n  \"categoria\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "    state.set('triageKey', pm.variables.get('commandKey'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "08 · Capturar la visita antes de repetir el evento",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('Exactly one waiting C3 visit', function () {",
+                  "        pm.expect(data.items.map(row => [row.patientId,row.category])).to.eql([['PAC-901',3]]);",
+                  "    });",
+                  "    state.set('queueSnapshot', JSON.stringify(data.items));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "09 · Repetir el triage con otra clave HTTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"bd391f0a-00a4-58c3-ab87-3b2ddd5f32b5\",\n  \"paciente_id\": \"PAC-901\",\n  \"tipo\": \"triage\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\",\n  \"categoria\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: duplicate', function () {",
+                  "        pm.expect(data.outcome).to.equal('duplicate');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "",
+                  "    pm.test('CA3: same event, different transport key', function () {",
+                  "        pm.expect(state.get('triageKey')).to.be.a('string').and.not.empty;",
+                  "        pm.expect(pm.variables.get('commandKey')).not.to.equal(state.get('triageKey'));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "10 · Verificar que no hay otra visita",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('Business state stays unchanged', function () {",
+                  "        pm.expect(data.items).to.eql(JSON.parse(state.get('queueSnapshot')));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "11 · Registrar llegada de PAC-902",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"6ce19814-c714-5b16-9382-980ab1af4c9e\",\n  \"paciente_id\": \"PAC-902\",\n  \"tipo\": \"llegada\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "12 · Intentar alta sin triage",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"8a98a15b-7fd8-58c5-91a3-4d7b4a7c7b9c\",\n  \"paciente_id\": \"PAC-902\",\n  \"tipo\": \"alta\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: rejected', function () {",
+                  "        pm.expect(data.outcome).to.equal('rejected');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "13 · Verificar la cola tras el rechazo",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('Business state stays unchanged', function () {",
+                  "        pm.expect(data.items).to.eql(JSON.parse(state.get('queueSnapshot')));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "14 · Iniciar atención de PAC-901",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"1d43ef2e-af19-50fa-abbb-6753d88e4511\",\n  \"paciente_id\": \"PAC-901\",\n  \"tipo\": \"inicio_atencion\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\",\n  \"box\": \"BOX-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "15 · Cerrar atención de PAC-901",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"f1b4b53c-1cdd-5ed7-8bd0-b4a77b1eed07\",\n  \"paciente_id\": \"PAC-901\",\n  \"tipo\": \"alta\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "16 · Clasificar a PAC-902 tras el rechazo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"a14e6095-45da-5cc5-897d-22a5fd8b638c\",\n  \"paciente_id\": \"PAC-902\",\n  \"tipo\": \"triage\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\",\n  \"categoria\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "17 · Iniciar atención de PAC-902",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"fc3ce0f2-78fd-559c-bdc8-f5c33b664afb\",\n  \"paciente_id\": \"PAC-902\",\n  \"tipo\": \"inicio_atencion\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\",\n  \"box\": \"BOX-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "18 · Hospitalizar a PAC-902",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "description": "Enviar con una clave HTTP nueva. El identificador del evento representa el hecho de negocio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"872ad6c1-d12a-5d63-8ba8-a373c00fdf1c\",\n  \"paciente_id\": \"PAC-902\",\n  \"tipo\": \"hospitalizacion\",\n  \"fecha_hora\": \"2026-12-16T00:00:00-03:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Event outcome: accepted', function () {",
+                  "        pm.expect(data.outcome).to.equal('accepted');",
+                  "        pm.expect(data).to.have.property('reason');",
+                  "        pm.expect(data.reason === null || typeof data.reason === 'string').to.equal(true);",
+                  "        if (data.outcome === 'rejected') pm.expect(data.reason).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "19 · Verificar cierre de ambas visitas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "    pm.test('No waiting visits', function () { pm.expect(data.items).to.eql([]); });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "CA5 · Dos fallos y una reserva",
+      "item": [
+        {
+          "name": "20 · Preparar dos fallos y éxito",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Cambia la ejecución activa de esta sesión. Mantiene aislados los demás navegadores.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"retry\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['expectedRunId','expectedRevision','expectedVisit','outageStart','outageWait','operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "20a · Leer turno y revisión de CA5",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            },
+            "description": "Leer turno y revisión de CA5"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('One eligible visit', function () {",
+                  "        pm.expect(data.items).to.have.lengthOf(1);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(data.items[0].visitId);",
+                  "        pm.expect(data.runId).to.match(/^[a-zA-Z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.revision).to.satisfy(Number.isSafeInteger);",
+                  "        state.set('expectedRunId', data.runId);",
+                  "        state.set('expectedRevision', data.revision);",
+                  "        state.set('expectedVisit', data.items[0].visitId);",
+                  "    });",
+                  "    state.set('pendingPatient', data.items[0].patientId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "21 · Solicitar box en CA5",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches"
+              ]
+            },
+            "description": "Se envía una sola solicitud. El conector del servicio administra la secuencia de intentos.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRunId\": \"{{expectedRunId}}\",\n  \"expectedRevision\": {{expectedRevision}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Asynchronous operation accepted', function () {",
+                  "        pm.expect(data.operationId).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "    state.set('operationId', data.operationId);",
+                  "    state.set('pollCount', 0);",
+                  "    state.set('startedAt', Date.now());",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "22 · Esperar resultado de CA5",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches/{{operationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches",
+                "{{operationId}}"
+              ]
+            },
+            "description": "El ejecutor repite solo la lectura mientras el estado sea processing. Máximo de 16 consultas, separadas por un segundo y con corte adicional según el tiempo transcurrido."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Operation status and bounds', function () {",
+                  "        pm.expect(data.operationId).to.equal(state.get('operationId'));",
+                  "        pm.expect(data.status).to.be.oneOf(['transport_pending','processing','reserved','pending']);",
+                  "        pm.expect(data.resolution).to.equal({transport_pending:'processing',processing:'processing',reserved:'confirmed',pending:'uncertain'}[data.status]);",
+                  "        pm.expect(Number.isSafeInteger(data.resultVersion)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.resultVersion).to.equal(0);",
+                  "        else pm.expect(data.resultVersion).to.be.above(0);",
+                  "    });",
+                  "    pm.test('Consistent operation and reservation', function () {",
+                  "        pm.expect(Number.isInteger(data.attempts)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.attempts).to.equal(0);",
+                  "        else pm.expect(data.attempts).to.be.within(data.status === 'processing' ? 0 : 1,3);",
+                  "        pm.expect(data.reservations).to.equal(data.status === 'reserved' ? 1 : 0);",
+                  "        if (data.status === 'reserved') pm.expect(data.box).to.be.a('string').and.match(/\\S/);",
+                  "        else pm.expect(data.box).to.equal(null);",
+                  "    });",
+                  "    const polls = Number(state.get('pollCount')) + 1;",
+                  "    state.set('pollCount', polls);",
+                  "    if (['transport_pending','processing'].includes(data.status)) {",
+                  "        const inBudget = polls < 16 && Date.now() - Number(state.get('startedAt')) < 20000;",
+                  "        pm.test('Dispatch finishes within polling budget', function () {",
+                  "            pm.expect(inBudget, 'Operation is still processing').to.equal(true);",
+                  "        });",
+                  "        if (inBudget) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else {",
+                  "            pm.execution.setNextRequest(null);",
+                  "        }",
+                  "    } else {",
+                  "        pm.test('CA5: reserved after three attempts', function () {",
+                  "            pm.expect(data.status).to.equal('reserved');",
+                  "            pm.expect(data.attempts).to.equal(3);",
+                  "            if (data.status === 'reserved') {",
+                  "                pm.expect(data.box).to.be.a('string').and.not.empty;",
+                  "                pm.expect(data.reservations).to.equal(1);",
+                  "            } else {",
+                  "                pm.expect(data.box).to.equal(null);",
+                  "                pm.expect(data.reservations).to.equal(0);",
+                  "            }",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "23 · Descartar alerta de pendiente tras el éxito",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Alert history: 0 pending_box', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.type).to.be.oneOf(['overdue','saturation','pending_box','box_conflict']);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "            if (['pending_box','overdue'].includes(row.type)) pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            if (row.type === 'pending_box') pm.expect(row.patientId).to.equal(state.get('pendingPatient'));",
+                  "            if (row.type === 'box_conflict') {",
+                  "                ['box','visitId','conflictingVisitId','reason'].forEach(key => pm.expect(row[key]).to.be.a('string').and.not.empty);",
+                  "                pm.expect(row.visitId).not.to.equal(row.conflictingVisitId);",
+                  "            } else {",
+                  "                pm.expect(row).not.to.have.property('conflictingVisitId');",
+                  "            }",
+                  "        });",
+                  "        pm.expect(data.items.filter(row => row.type === 'pending_box')).to.have.lengthOf(0);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "CA6 · Caída de dos horas y conciliación",
+      "item": [
+        {
+          "name": "24 · Preparar caída de camas",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Cambia la ejecución activa de esta sesión. Mantiene aislados los demás navegadores.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"outage\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['expectedRunId','expectedRevision','expectedVisit','outageStart','outageWait','operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "25 · Identificar la visita antes del despacho",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('One eligible visit', function () {",
+                  "        pm.expect(data.items).to.have.lengthOf(1);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(data.items[0].visitId);",
+                  "        pm.expect(data.runId).to.match(/^[a-zA-Z0-9_-]{1,128}$/);",
+                  "        pm.expect(data.revision).to.satisfy(Number.isSafeInteger);",
+                  "        state.set('expectedRunId', data.runId);",
+                  "        state.set('expectedRevision', data.revision);",
+                  "        state.set('expectedVisit', data.items[0].visitId);",
+                  "    });",
+                  "    pm.test('D1 starts at 01:00 with PAC-103', function () {",
+                  "        pm.expect(Date.parse(data.simulatedAt)).to.equal(Date.parse('2026-12-16T01:00:00-03:00'));",
+                  "        pm.expect(data.items[0]).to.include({patientId:'PAC-103',category:2,waitSeconds:0});",
+                  "    });",
+                  "    state.set('pendingPatient', data.items[0].patientId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "26 · Solicitar box en CA6",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches"
+              ]
+            },
+            "description": "Se envía una sola solicitud. El conector del servicio administra la secuencia de intentos.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRunId\": \"{{expectedRunId}}\",\n  \"expectedRevision\": {{expectedRevision}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const probeState = pm.collectionVariables;",
+                  "probeState.set('outageDispatchAt', Date.now());",
+                  "probeState.set('probeControlCount', 0);",
+                  "probeState.set('probeWaitSeconds', 0);",
+                  "probeState.unset('verifiedProbeOp');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', function () { pm.response.to.have.status(202); });",
+                  "if (pm.response.code !== 202) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Asynchronous operation accepted', function () {",
+                  "        pm.expect(data.operationId).to.be.a('string').and.not.empty;",
+                  "    });",
+                  "    state.set('operationId', data.operationId);",
+                  "    state.set('pollCount', 0);",
+                  "    state.set('startedAt', Date.now());",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "27 · Esperar resultado de CA6",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches/{{operationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches",
+                "{{operationId}}"
+              ]
+            },
+            "description": "El ejecutor repite solo la lectura mientras el estado sea processing. Máximo de 16 consultas, separadas por un segundo y con corte adicional según el tiempo transcurrido."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Operation status and bounds', function () {",
+                  "        pm.expect(data.operationId).to.equal(state.get('operationId'));",
+                  "        pm.expect(data.status).to.be.oneOf(['transport_pending','processing','reserved','pending']);",
+                  "        pm.expect(data.resolution).to.equal({transport_pending:'processing',processing:'processing',reserved:'confirmed',pending:'uncertain'}[data.status]);",
+                  "        pm.expect(Number.isSafeInteger(data.resultVersion)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.resultVersion).to.equal(0);",
+                  "        else pm.expect(data.resultVersion).to.be.above(0);",
+                  "    });",
+                  "    pm.test('Consistent operation and reservation', function () {",
+                  "        pm.expect(Number.isInteger(data.attempts)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.attempts).to.equal(0);",
+                  "        else pm.expect(data.attempts).to.be.within(data.status === 'processing' ? 0 : 1,3);",
+                  "        pm.expect(data.reservations).to.equal(data.status === 'reserved' ? 1 : 0);",
+                  "        if (data.status === 'reserved') pm.expect(data.box).to.be.a('string').and.match(/\\S/);",
+                  "        else pm.expect(data.box).to.equal(null);",
+                  "    });",
+                  "    const polls = Number(state.get('pollCount')) + 1;",
+                  "    state.set('pollCount', polls);",
+                  "    if (['transport_pending','processing'].includes(data.status)) {",
+                  "        const inBudget = polls < 16 && Date.now() - Number(state.get('startedAt')) < 20000;",
+                  "        pm.test('Dispatch finishes within polling budget', function () {",
+                  "            pm.expect(inBudget, 'Operation is still processing').to.equal(true);",
+                  "        });",
+                  "        if (inBudget) {",
+                  "            pm.execution.setNextRequest(pm.info.requestId);",
+                  "            setTimeout(function () {}, 1000);",
+                  "        } else {",
+                  "            pm.execution.setNextRequest(null);",
+                  "        }",
+                  "    } else {",
+                  "        pm.test('CA6: pending after three attempts', function () {",
+                  "            pm.expect(data.status).to.equal('pending');",
+                  "            pm.expect(data.attempts).to.equal(3);",
+                  "            if (data.status === 'reserved') {",
+                  "                pm.expect(data.box).to.be.a('string').and.not.empty;",
+                  "                pm.expect(data.reservations).to.equal(1);",
+                  "            } else {",
+                  "                pm.expect(data.box).to.equal(null);",
+                  "                pm.expect(data.reservations).to.equal(0);",
+                  "            }",
+                  "        });",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "28 · Comprobar que la visita permanece en cola",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('CA6: same patient remains visible', function () {",
+                  "        pm.expect(data.items.map(row => row.patientId)).to.eql([state.get('pendingPatient')]);",
+                  "        pm.expect(data.items[0].visitId).to.equal(state.get('expectedVisit'));",
+                  "        pm.expect(data.items[0].boxStatus).to.equal('pending');",
+                  "        pm.expect(data.items[0].operationId).to.equal(state.get('operationId'));",
+                  "        pm.expect(data.items[0].eligible).to.equal(false);",
+                  "        pm.expect(data.circuitOpen).to.equal(true);",
+                  "        pm.expect(Date.parse(data.simulatedAt)).to.equal(Date.parse('2026-12-16T01:00:00-03:00'));",
+                  "        pm.expect(data.items[0].waitSeconds).to.equal(0);",
+                  "        state.set('outageStart', Date.parse(data.simulatedAt));",
+                  "        state.set('outageWait', data.items[0].waitSeconds);",
+                  "        const pending = data.pendingOperations.find(op => op.operationId === state.get('operationId'));",
+                  "        pm.expect(pending).to.include({visitId:state.get('expectedVisit'),patientId:state.get('pendingPatient'), attempts:3, resolution:'uncertain', status:'pending'});",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "29 · Comprobar un aviso de pendiente",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Alert history: 1 pending_box', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.type).to.be.oneOf(['overdue','saturation','pending_box','box_conflict']);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "            if (['pending_box','overdue'].includes(row.type)) pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            if (row.type === 'pending_box') pm.expect(row.patientId).to.equal(state.get('pendingPatient'));",
+                  "            if (row.type === 'box_conflict') {",
+                  "                ['box','visitId','conflictingVisitId','reason'].forEach(key => pm.expect(row[key]).to.be.a('string').and.not.empty);",
+                  "                pm.expect(row.visitId).not.to.equal(row.conflictingVisitId);",
+                  "            } else {",
+                  "                pm.expect(row).not.to.have.property('conflictingVisitId');",
+                  "            }",
+                  "        });",
+                  "        pm.expect(data.items.filter(row => row.type === 'pending_box')).to.have.lengthOf(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "30 · Pausar nuevos despachos",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "control"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"pause\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Dispatch pause state after pause', function () {",
+                  "        pm.expect(data.paused).to.equal(true);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "31 · Simular dos horas sin servicio",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clock/advance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clock",
+                "advance"
+              ]
+            },
+            "description": "Avance explícito del reloj de la sesión. La espera asíncrona de camas se mide por separado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"seconds\": 7200\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const clock = pm.response.json();",
+                  "    pm.expect(Number.isInteger(clock.revision) && clock.revision >= 0).to.equal(true);",
+                  "    pm.expect(Date.parse(clock.now) - Number(pm.collectionVariables.get('outageStart'))).to.equal(7200 * 1000);",
+                  "});",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "32 · Recuperar la conexión sin reanudar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "control"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"restore\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Dispatch pause state after restore', function () {",
+                  "        pm.expect(data.paused).to.equal(true);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "33 · Conciliar la operación incierta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "control"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"reconcile\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Esperar el plazo real de CB1. Ante 409 probe_not_due, repetir solo la conciliación. Exigir la sonda efectiva de la misma operación antes de continuar."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const state = pm.collectionVariables;",
+                  "const operationId = state.get('operationId');",
+                  "const count = Number(state.get('probeControlCount')) + 1;",
+                  "const waited = Number(state.get('probeWaitSeconds'));",
+                  "state.set('probeControlCount', count);",
+                  "state.unset('verifiedProbeOp');",
+                  "let verified = false;",
+                  "let wait = 0;",
+                  "if (pm.response.code === 409) {",
+                  "    pm.test('CB1: retry only a deferred read-only probe within budget', function () {",
+                  "        pm.response.to.have.status(409);",
+                  "        const data = pm.response.json();",
+                  "        pm.expect(data.code).to.equal('probe_not_due');",
+                  "        pm.expect(data).not.to.have.property('probePerformed', true);",
+                  "        pm.expect(Number.isInteger(data.retryAfterSeconds)).to.equal(true);",
+                  "        pm.expect(data.retryAfterSeconds).to.be.within(1, 30);",
+                  "        pm.expect(count).to.be.within(1, 2);",
+                  "        pm.expect(waited + data.retryAfterSeconds).to.be.at.most(30);",
+                  "        wait = data.retryAfterSeconds;",
+                  "    });",
+                  "} else {",
+                  "    pm.test('CB1: a successful probe must verify the same operation', function () {",
+                  "        pm.response.to.have.status(200);",
+                  "        const data = pm.response.json();",
+                  "        pm.expect(operationId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.operationId).to.equal(operationId);",
+                  "        pm.expect(data.probePerformed).to.equal(true);",
+                  "        pm.expect(count).to.be.within(1, 3);",
+                  "        const elapsed = Date.now() - Number(state.get('outageDispatchAt'));",
+                  "        pm.expect(elapsed, 'Probe before the 30 second circuit interval').to.be.at.least(30000);",
+                  "        pm.expect(data.paused).to.equal(true);",
+                  "        verified = true;",
+                  "    });",
+                  "}",
+                  "if (wait > 0) {",
+                  "    state.set('probeWaitSeconds', waited + wait);",
+                  "    pm.execution.setNextRequest(pm.info.requestId);",
+                  "    setTimeout(function () {}, wait * 1000);",
+                  "} else if (verified) {",
+                  "    state.set('verifiedProbeOp', operationId);",
+                  "} else {",
+                  "    pm.execution.setNextRequest(null);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "34 · Reanudar sin autorizar otro intento",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "control"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"resume\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const probeState = pm.collectionVariables;",
+                  "const verifiedOp = probeState.get('verifiedProbeOp');",
+                  "if (!verifiedOp || verifiedOp !== probeState.get('operationId')) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "    pm.execution.skipRequest();",
+                  "    throw new Error('CB1 probe evidence is required before continuing.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Dispatch pause state after resume', function () {",
+                  "        pm.expect(data.paused).to.equal(false);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "35 · Confirmar tres intentos y estado incierto",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/dispatches/{{operationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dispatches",
+                "{{operationId}}"
+              ]
+            },
+            "description": "El simulador de caída conserva el resultado incierto después de la conciliación. No se crea una nueva operación."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Operation status and bounds', function () {",
+                  "        pm.expect(data.operationId).to.equal(state.get('operationId'));",
+                  "        pm.expect(data.status).to.be.oneOf(['transport_pending','processing','reserved','pending']);",
+                  "        pm.expect(data.resolution).to.equal({transport_pending:'processing',processing:'processing',reserved:'confirmed',pending:'uncertain'}[data.status]);",
+                  "        pm.expect(Number.isSafeInteger(data.resultVersion)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.resultVersion).to.equal(0);",
+                  "        else pm.expect(data.resultVersion).to.be.above(0);",
+                  "    });",
+                  "    pm.test('Consistent operation and reservation', function () {",
+                  "        pm.expect(Number.isInteger(data.attempts)).to.equal(true);",
+                  "        if (data.status === 'transport_pending') pm.expect(data.attempts).to.equal(0);",
+                  "        else pm.expect(data.attempts).to.be.within(data.status === 'processing' ? 0 : 1,3);",
+                  "        pm.expect(data.reservations).to.equal(data.status === 'reserved' ? 1 : 0);",
+                  "        if (data.status === 'reserved') pm.expect(data.box).to.be.a('string').and.match(/\\S/);",
+                  "        else pm.expect(data.box).to.equal(null);",
+                  "    });",
+                  "    pm.test('CA6: pending after three attempts', function () {",
+                  "        pm.expect(data.status).to.equal('pending');",
+                  "        pm.expect(data.attempts).to.equal(3);",
+                  "        if (data.status === 'reserved') {",
+                  "            pm.expect(data.box).to.be.a('string').and.not.empty;",
+                  "            pm.expect(data.reservations).to.equal(1);",
+                  "        } else {",
+                  "            pm.expect(data.box).to.equal(null);",
+                  "            pm.expect(data.reservations).to.equal(0);",
+                  "        }",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "36 · Verificar permanencia de la visita tras dos horas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "queue"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Queue has a revision and typed rows', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.paused).to.be.a('boolean');",
+                  "        pm.expect(data.simulationMode).to.be.oneOf(['success','fail_twice','offline','lost_reply','normal','no_capacity','sealed_absent']);",
+                  "        ['waitingTriage','inCare','pendingOperations'].forEach(key => pm.expect(data[key]).to.be.an('array'));",
+                  "        data.pendingOperations.forEach(op => {",
+                  "            ['operationId','visitId','patientId','resolution','status'].forEach(key => pm.expect(op[key]).to.be.a('string').and.not.empty);",
+                  "            pm.expect(Number.isInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 3).to.equal(true);",
+                  "            pm.expect(Number.isInteger(op.resultVersion) && op.resultVersion >= 0).to.equal(true);",
+                  "            if (op.resolution === 'permanent_error') {",
+                  "                pm.expect(op.status).to.equal('pending');",
+                  "                pm.expect(op.errorCode).to.be.a('string').and.match(/\\S/);",
+                  "            }",
+                  "            if (op.resolution === 'sealed_absent') pm.expect(op.closureId).to.be.a('string').and.not.empty;",
+                  "        });",
+                  "        pm.expect(data.circuitOpen).to.be.a('boolean');",
+                  "        const next = data.paused || data.circuitOpen ? undefined : data.items.find(row => row.eligible);",
+                  "        pm.expect(data.nextEligibleVisitId).to.equal(next ? next.visitId : null);",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            ['originalCategory','category'].forEach(k => pm.expect(row[k]).to.be.oneOf([1,2,3,4,5]));",
+                  "            ['waitSeconds','excessSeconds'].forEach(k => pm.expect(Number.isInteger(row[k]) && row[k] >= 0).to.equal(true));",
+                  "            pm.expect(row.escalated).to.be.a('boolean');",
+                  "            pm.expect(row.visitId).to.be.a('string').and.not.empty;",
+                  "            pm.expect(row.boxStatus).to.be.oneOf(['unassigned','transport_pending','processing','reserved','pending','conflict','no_capacity']);",
+                  "            pm.expect(row.box === null || typeof row.box === 'string' && row.box.length > 0).to.equal(true);",
+                  "            pm.expect(row.eligible).to.be.a('boolean');",
+                  "            if (['processing','transport_pending','reserved','pending'].includes(row.boxStatus)) {",
+                  "                pm.expect(row.operationId).to.be.a('string').and.not.empty;",
+                  "                pm.expect(row.eligible).to.equal(false);",
+                  "            }",
+                  "            if (row.boxStatus === 'reserved') pm.expect(row.box).to.be.a('string').and.not.empty;",
+                  "            else if (row.boxStatus !== 'conflict') pm.expect(row.box).to.equal(null);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.triageAt))).to.equal(true);",
+                  "            pm.expect(row.targetSeconds).to.equal([0,0,600,3600,7200,14400][row.originalCategory]);",
+                  "            pm.expect(row.excessSeconds).to.equal(Math.max(0, row.waitSeconds - row.targetSeconds));",
+                  "            pm.expect(row.escalationReason).to.equal(row.escalated ? 'wait_above_double_target' : null);",
+                  "            if (row.escalated) {",
+                  "                pm.expect(Number.isFinite(Date.parse(row.escalatedAt))).to.equal(true);",
+                  "                pm.expect(row.reason).to.be.a('string').and.not.empty;",
+                  "            }",
+                  "            else pm.expect(row.escalatedAt).to.equal(null);",
+                  "        });",
+                  "    });",
+                  "",
+                  "",
+                  "    pm.test('CA6: same patient remains visible', function () {",
+                  "        pm.expect(data.items.map(row => row.patientId)).to.eql([state.get('pendingPatient')]);",
+                  "        pm.expect(data.items[0].visitId).to.equal(state.get('expectedVisit'));",
+                  "        pm.expect(data.items[0].boxStatus).to.equal('pending');",
+                  "        pm.expect(data.items[0].operationId).to.equal(state.get('operationId'));",
+                  "        pm.expect(data.items[0].eligible).to.equal(false);",
+                  "        const pending = data.pendingOperations.find(op => op.operationId === state.get('operationId'));",
+                  "        pm.expect(pending).to.include({visitId:state.get('expectedVisit'),patientId:state.get('pendingPatient'), attempts:3, resolution:'uncertain', status:'pending'});",
+                  "    });",
+                  "",
+                  "    pm.test('Wait continues while service is down', function () {",
+                  "        pm.expect(data.paused).to.equal(false);",
+                  "        pm.expect(data.circuitOpen).to.equal(false);",
+                  "        pm.expect(Date.parse(data.simulatedAt) - Number(state.get('outageStart'))).to.equal(7200 * 1000);",
+                  "        pm.expect(data.items[0].waitSeconds - Number(state.get('outageWait'))).to.equal(7200);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "37 · Descartar otro aviso de pendiente",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Alert history: 1 pending_box', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        pm.expect(data.items.filter(row => row.type === 'overdue')).to.have.lengthOf(1);",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.type).to.be.oneOf(['overdue','saturation','pending_box','box_conflict']);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "            if (['pending_box','overdue'].includes(row.type)) pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            if (row.type === 'pending_box') pm.expect(row.patientId).to.equal(state.get('pendingPatient'));",
+                  "            if (row.type === 'box_conflict') {",
+                  "                ['box','visitId','conflictingVisitId','reason'].forEach(key => pm.expect(row[key]).to.be.a('string').and.not.empty);",
+                  "                pm.expect(row.visitId).not.to.equal(row.conflictingVisitId);",
+                  "            } else {",
+                  "                pm.expect(row).not.to.have.property('conflictingVisitId');",
+                  "            }",
+                  "        });",
+                  "        pm.expect(data.items.filter(row => row.type === 'pending_box')).to.have.lengthOf(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "R7 · Saturación horaria",
+      "item": [
+        {
+          "name": "38 · Cargar cinco C3 a las 10:55",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/scenarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scenarios"
+              ]
+            },
+            "description": "Cambia la ejecución activa de esta sesión. Mantiene aislados los demás navegadores.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scenario\": \"saturation\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code !== 201) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Scenario starts a new run', function () {",
+                  "        pm.expect(data.runId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(data.runId).not.to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "    });",
+                  "    state.set('runId', data.runId);",
+                  "    ['expectedRunId','expectedRevision','expectedVisit','outageStart','outageWait','operationId','pollCount','startedAt','queueSnapshot','triageKey','pendingPatient'].forEach(k => state.unset(k));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "39 · Confirmar un aviso inicial",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Alert history: 1 saturation', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.type).to.be.oneOf(['overdue','saturation','pending_box','box_conflict']);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "            if (['pending_box','overdue'].includes(row.type)) pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            if (row.type === 'pending_box') pm.expect(row.patientId).to.equal(state.get('pendingPatient'));",
+                  "            if (row.type === 'box_conflict') {",
+                  "                ['box','visitId','conflictingVisitId','reason'].forEach(key => pm.expect(row[key]).to.be.a('string').and.not.empty);",
+                  "                pm.expect(row.visitId).not.to.equal(row.conflictingVisitId);",
+                  "            } else {",
+                  "                pm.expect(row).not.to.have.property('conflictingVisitId');",
+                  "            }",
+                  "        });",
+                  "        const times = data.items.filter(row => row.type === 'saturation').map(row => Date.parse(row.at));",
+                  "        pm.expect(times).to.eql(['10:55','11:55'].slice(0,1).map(at => Date.parse('2026-12-16T' + at + ':00-03:00')));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "40 · Avanzar una hora",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{requestCsrf}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{commandKey}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clock/advance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clock",
+                "advance"
+              ]
+            },
+            "description": "Avance explícito del reloj de la sesión. La espera asíncrona de camas se mide por separado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"seconds\": 3600\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const clock = pm.response.json();",
+                  "    pm.expect(Number.isInteger(clock.revision) && clock.revision >= 0).to.equal(true);",
+                  "    pm.expect(Number.isFinite(Date.parse(clock.now))).to.equal(true);",
+                  "});",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "41 · Confirmar dos avisos acumulados a las 11:55",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code !== 200) {",
+                  "    pm.execution.setNextRequest(null);",
+                  "} else {",
+                  "    const state = pm.collectionVariables;",
+                  "    const data = pm.response.json();",
+                  "    pm.test('Alert history: 2 saturation', function () {",
+                  "        pm.expect(data.mode).to.equal('live');",
+                  "        pm.expect(data.runId).to.equal(state.get('runId'));",
+                  "        pm.expect(Number.isInteger(data.revision) && data.revision >= 0).to.equal(true);",
+                  "        ['serverTime','simulatedAt'].forEach(key => pm.expect(Number.isFinite(Date.parse(data[key]))).to.equal(true));",
+                  "        pm.expect(data.items).to.be.an('array');",
+                  "        data.items.forEach(row => {",
+                  "            pm.expect(row.type).to.be.oneOf(['overdue','saturation','pending_box','box_conflict']);",
+                  "            pm.expect(Number.isFinite(Date.parse(row.at))).to.equal(true);",
+                  "            if (['pending_box','overdue'].includes(row.type)) pm.expect(row.patientId).to.be.a('string').and.not.empty;",
+                  "            if (row.type === 'pending_box') pm.expect(row.patientId).to.equal(state.get('pendingPatient'));",
+                  "            if (row.type === 'box_conflict') {",
+                  "                ['box','visitId','conflictingVisitId','reason'].forEach(key => pm.expect(row[key]).to.be.a('string').and.not.empty);",
+                  "                pm.expect(row.visitId).not.to.equal(row.conflictingVisitId);",
+                  "            } else {",
+                  "                pm.expect(row).not.to.have.property('conflictingVisitId');",
+                  "            }",
+                  "        });",
+                  "        const times = data.items.filter(row => row.type === 'saturation').map(row => Date.parse(row.at));",
+                  "        pm.expect(times).to.eql(['10:55','11:55'].slice(0,2).map(at => Date.parse('2026-12-16T' + at + ':00-03:00')));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,36 +1,40 @@
-"""newmanTest: the seven Postman collections of qa/newman/collections against the services of this build.
+"""newmanTest: the Postman collections of qa/newman/collections against the services of this build.
 
-Brings up a disposable Compose stack in one start: the shared simulator in fast mode with three test turns, the
-isolated Camas instance of the official-qa profile and the Kafka broker. The three services of the stack talk to each
-other through an observer (compose.qa.yaml): it records every call of Asignaciones to Camas, can pause the automatic
-delivery of Urgencia to Asignaciones and can hold the result of one operation. The private networks stay internal: a
-relay container joins them and publishes each service port on the loopback address only, so Newman runs on this host.
+The directory holds the seven collections of the plan (plan/postman: urgencia-api, urgencia-e2e, urgencia-operacion and
+internal/assignments, beds, camas-oficial and operations), copied byte for byte and checked by their SHA-256, and four
+collections of this task. Brings up a disposable Compose stack in one start: the shared simulator in fast mode with
+three test turns, the isolated Camas instance of the official-qa profile and the Kafka broker. The three services of the
+stack talk to each other through an observer (compose.qa.yaml): it records every call of Asignaciones to Camas, can
+pause the automatic delivery of Urgencia to Asignaciones, can hold the result of one operation and can lose the replies
+of Camas to one turn. The private networks stay internal: a relay container joins them and publishes each service port
+on the loopback address only, so Newman runs on this host. When the measurement hands the files of the official
+package (URGENCY_OFFICIAL_EVENTS and URGENCY_OFFICIAL_EXAMPLES), the day is mounted read-only in Urgencia for the case
+jornada and the private reference reaches the operation collection in memory, as plan/postman/run-operation.cjs does.
+Without them the operation collection is blocked and the suite fails: a blocked or incomplete day never passes.
 
 The collections run once each, in stages:
-  1. with the delivery of Urgencia on: the shared and official Camas, the service credentials and the acceptance of X1
-     and X2 through the public API (CA1, CA5 and CA6 in their own turns); then the isolation of two new sessions
-     (SCN-008): both load PAC-103, B takes its turn of Camas offline and orders a box that never comes, A orders one
-     and gets it, and each one reads what belongs to the other;
+  1. with the delivery of Urgencia on, side by side: the own live collections and the simulator of the plan (shared
+     and official Camas, the service credentials and X1 and X2 through the public API), urgencia-api, urgencia-operacion
+     and urgencia-e2e, which stops after 01:30 of its outage; then the isolation of two new sessions (SCN-008), the
+     first reads of Kafka real and X1, one restart of Urgencia (the restart of SCN-011 at 01:30, of X1 and of SCN-008),
+     the reads after it, and urgencia-e2e goes on to 03:00 while one turn loses the replies of Camas (SCN-011);
   2. with the delivery paused: Asignaciones alone, on two operations prepared in Urgencia beforehand (one turn with
      fail_twice, another offline) and one that Urgencia does not know;
   3. the operations between Urgencia and Asignaciones, on a third operation that Asignaciones reserved while its
      results were held, so Urgencia has not been told;
-  4. Kafka real and X1: one day of events over HTTP and the same day over the topic of the Kafka broker of the stack, in
-     two runs; their history, queue and alerts must match, then Urgencia restarts and both histories are read again,
-     and a repeated event and a later one are sent once more; the two sessions of the isolation read each other again
-     after that restart;
-  5. the public flow, last, because it spends the openings of the client.
-The record of the observer, read before the restart, is the oracle of the connector: at most three sends with one key,
-the same patient and turn on each, no call for the unknown operation or the other patient, both routes of Camas, the
-pause and the hold.
+  4. the public flow, last, because it spends the openings of the client.
+The record of the observer is the oracle of the connector: at most three sends with one key, the same patient and turn
+on each, no call for the unknown operation or the other patient, both routes of Camas, the pause and the hold.
 
 The JUnit report holds one case per assertion, the checks of each collection (all requests ran and were answered,
-each one with its checks, no script error, no exposed credential), the oracle of the connector, the oracle of Kafka
-and X1, the oracle of the isolation of two sessions, the set of seven collections, the integrity of the collections
-copied from the challenge, and the negative proofs of these checks. Two cases name their scenario: SCN-008 gathers
-the isolation, SCN-013 the seven collections (each one complete, checked and unblocked against the services of this
-build, the references intact, the negative proofs met and nothing exported with a secret). The exchanges are kept for
-contractTest. Both are sanitized: no credential, session token or local path.
+each one with its checks, no script error, no exposed credential), the oracle of the connector, of Kafka and X1, of
+the isolation of two sessions, of the day, of SCN-011 and of SCN-035, the set of collections, the integrity of the
+seven collections of the plan, and the negative proofs of these checks. Four cases name their scenario: SCN-008 the
+isolation, SCN-011 the outage of two hours with its restart and its lost reply, SCN-013 the seven collections of the
+plan (each one complete, checked and unblocked against the services of this build, the day passed, the copies intact,
+the negative proofs met and nothing exported with a secret) and SCN-035 the transitions of the operations. The
+exchanges are kept for contractTest. Both are sanitized: no credential, session token or local path, and nothing of
+the official day.
 """
 
 from collections import Counter
@@ -57,6 +61,8 @@ import startup  # noqa: E402
 
 COLLECTIONS = ROOT / "qa" / "newman" / "collections"
 COMPOSE = (ROOT / "compose.yaml", ROOT / "qa" / "newman" / "compose.qa.yaml")
+# Where Urgencia finds the day of the official package, when the measurement hands it.
+DAY_TARGET = "/run/urgency-day/eventos.jsonl"
 REPORT = ROOT / "build" / "suite-reports" / "newmanTest.xml"
 EXCHANGES = ROOT / "build" / "qa" / "newman" / "exchanges.json"
 MODULES = os.environ.get("QA_NODE_MODULES", "/opt/qa/node_modules")
@@ -64,19 +70,36 @@ PUBLIC = "http://127.0.0.1:8080"
 # Relay port inside the container, the service behind it and the name of that service in the record.
 ROUTES = {18080: ("app:8080", "app"), 18082: ("assignments:8082", "assignments"),
           18081: ("beds:8081", "beds"), 18091: ("beds-official:8081", "official")}
-# The seven collections, by stage. The files of the directory must be exactly these.
-LIVE = ("camas-compartido.postman_collection.json", "credenciales-servicio.postman_collection.json",
-        "camas-oficial.postman_collection.json", "urgencia-aceptacion.postman_collection.json")
+# The seven collections of the plan (plan/postman), copied byte for byte: the name of the copy, the file in the plan and
+# its SHA-256. An altered copy is an altered reference.
+API = "urgencia-api.postman_collection.json"
+E2E = "urgencia-e2e.postman_collection.json"
+OPERATION = "urgencia-operacion.postman_collection.json"
 ASSIGNMENTS = "asignaciones.postman_collection.json"
+BEDS = "beds.postman_collection.json"
+OFFICIAL = "camas-oficial.postman_collection.json"
 OPERATIONS = "operaciones.postman_collection.json"
-PUBLIC_FLOW = "urgencia-publica.postman_collection.json"
-SEVEN = LIVE + (ASSIGNMENTS, OPERATIONS, PUBLIC_FLOW)
-# Collections copied byte for byte from the challenge (postman/internal): an altered copy is an altered reference.
-REFERENCES = {
-    "camas-oficial.postman_collection.json": "fa96adf39eb8550a3876d7c63cb2c8d470c54f1e0bca2e9ef72c5102d2cca8c2",
-    ASSIGNMENTS: "0c8279f261110928382aa907b656890f7d4f91debc9dcf7cf586769f902815f6",
-    OPERATIONS: "abdc4939bd7ea0279f1dc47f82e3b5039d1b06a3109675381a6774d3bdffece1",
+PLAN = {
+    API: ("urgencia-api.postman_collection.json", "fdccb2d4639acdec61a64b9356a5c0e90c7dec2a5156a53a1e05265b8881cbd7"),
+    E2E: ("urgencia-e2e.postman_collection.json", "ca1406e5e149bd7d4c65b6333320aa73d19fab2b065afefddffdf397252c3565"),
+    OPERATION: ("urgencia-operacion.postman_collection.json", "b946fec93f954ff1d606389ebbc95489a315e503393079881b6761d6d17976e9"),
+    ASSIGNMENTS: ("internal/assignments.postman_collection.json", "0c8279f261110928382aa907b656890f7d4f91debc9dcf7cf586769f902815f6"),
+    BEDS: ("internal/beds.postman_collection.json", "005d167625a98a9aa918fbaf02774e76d1d9c37bbb89c333f0c092e3df1ebf91"),
+    OFFICIAL: ("internal/camas-oficial.postman_collection.json", "fa96adf39eb8550a3876d7c63cb2c8d470c54f1e0bca2e9ef72c5102d2cca8c2"),
+    OPERATIONS: ("internal/operations.postman_collection.json", "abdc4939bd7ea0279f1dc47f82e3b5039d1b06a3109675381a6774d3bdffece1"),
 }
+SEVEN = tuple(PLAN)
+# The collections of this task, beside those of the plan.
+ACCEPTANCE = "urgencia-aceptacion.postman_collection.json"
+PUBLIC_FLOW = "urgencia-publica.postman_collection.json"
+OWN = ("camas-compartido.postman_collection.json", "credenciales-servicio.postman_collection.json", ACCEPTANCE, PUBLIC_FLOW)
+COLLECTED = SEVEN + OWN
+# The first stage, in one Newman process: the simulator of the plan and the shared Camas both use the turn simRun.
+LIVE = ("camas-compartido.postman_collection.json", "credenciales-servicio.postman_collection.json", OFFICIAL, ACCEPTANCE, BEDS)
+# SCN-011: urgencia-e2e stops after this item, at 01:30 of its outage, until Urgencia has restarted.
+HOLD_AFTER = "44 · Avanzar a la 01:30"
+# The item of urgencia-operacion that reads the evidence of the day, and the one that reads it again.
+DAY_ITEMS = ("26 · Ejecutar jornada", "27 · Comprobar evidencia · jornada", "27a · Releer ambos cortes sin reimportar")
 PATIENT = "PAC-103"
 STRANGER = "PAC-104"
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -108,15 +131,27 @@ SHARED_DAY = (event("qa-iso-1", PATIENT, "llegada", "09:00"), event("qa-iso-2", 
 UNSETTLED = ("transport_pending", "processing")
 SCN008 = ("SCN-008: A y B contienen PAC-103, la caída de B no afecta a A, la reserva de A no aparece en B aunque "
           "Urgencia se reinicie y un recurso ajeno es indistinguible de uno inexistente")
-SCN013 = ("SCN-013: las siete colecciones corrieron una vez contra los servicios de este build, completas, comprobadas "
-          "y sin bloqueo, con las referencias intactas, las pruebas negativas cumplidas y sin secretos exportados")
+SCN013 = ("SCN-013: las siete colecciones del plan corrieron una vez contra los servicios de este build, completas, "
+          "comprobadas y sin bloqueo, con la jornada aprobada, las copias intactas, las pruebas negativas cumplidas y sin "
+          "secretos exportados")
+SCN011 = ("SCN-011: PAC-103 C2 de las 01:00 sigue visible tras reiniciar a las 01:30 y recibir PAC-902 C5 a las 02:00, a "
+          "las 03:00 pasaron 7200 s, GET /estado vacío mantiene duda, aviso y pausa, y tras perder una respuesta solo se "
+          "reconoce al titular inequívoco, sin cuarto envío")
+SCN035 = ("SCN-035: CA5 y CA6 en turnos propios, con transiciones de operación sin duplicados e iguales tras reenviar "
+          "el resultado y recargar")
 TOPIC = "urgency.events"
 CHANGE = ("runId", "visitId", "sequence", "at", "subject", "fromState", "toState", "reason", "correlationId")
 # ./dev up with the observer and the isolated Camas of the official-qa profile in the same start: the launcher of the
-# product, given both Compose files of the QA stack.
-LAUNCH = ("import sys; sys.path.insert(0, 'scripts'); import runtime; "
-          "runtime.COMPOSE += ['-f', 'compose.yaml', '-f', 'qa/newman/compose.qa.yaml', '--profile', 'official-qa']; "
-          "runtime.main()")
+# product, given the Compose files of the QA stack.
+
+
+def launch(files):
+    named = [arg for path in files for arg in ("-f", str(path))]
+    return ("import sys; sys.path.insert(0, 'scripts'); import runtime; "
+            f"runtime.COMPOSE += {named!r} + ['--profile', 'official-qa']; runtime.main()")
+
+
+
 RELAY_CONF = ("worker_processes 1; pid /tmp/relay.pid; error_log stderr warn; events { worker_connections 128; } "
               "stream { " + " ".join(f"server {{ listen {port}; proxy_pass {target}; }}"
                                      for port, (target, _) in ROUTES.items()) + " }")
@@ -143,13 +178,33 @@ class Suite:
         self.streamed = {}
         self.isolation = {}
         self.isolated = {}
+        self.files = list(COMPOSE)
+        self.hold = {}
+        self.restarted = {}
+        self.lost = {}
+        self.outage = {}
+        # One session that turn() opened and one that stream() opened: the real leaks of the oracle of the outputs.
+        self.witness = {}
 
     def compose(self, *args, timeout=60):
-        files = [arg for path in COMPOSE for arg in ("-f", str(path))]
+        files = [arg for path in self.files for arg in ("-f", str(path))]
         return self.stack.command("docker", "compose", *files, *args, timeout=timeout)
 
+    def day(self):
+        """The day of the official package, mounted read-only in Urgencia for the case jornada, when the measurement
+        hands it. The override lives in the private directory of this run, so the path never reaches the repository."""
+        events = os.environ.get("URGENCY_OFFICIAL_EVENTS", "")
+        if not events or not Path(events).is_file():
+            return
+        override = self.private / "compose.day.yaml"
+        mount = {"type": "bind", "source": str(Path(events).resolve()), "target": DAY_TARGET, "read_only": True}
+        override.write_text(json.dumps({"services": {"app": {"environment": {"URGENCY_JORNADA_FILE": DAY_TARGET},
+                                                             "volumes": [mount]}}}), encoding="utf-8")
+        self.files.append(override)
+
     def up(self):
-        result = self.stack.command("python3", "-I", "-B", "-c", LAUNCH, "up", timeout=300)
+        self.day()
+        result = self.stack.command("python3", "-I", "-B", "-c", launch(self.files), "up", timeout=300)
         self.stack.start_log = result.stdout + result.stderr
         self.stack.check_keys()
         self.observer = self.stack.command(
@@ -187,11 +242,29 @@ class Suite:
         def lap(label):
             laps.append((label, time.monotonic()))
 
-        results = self.newman(LIVE)
+        # Stage 1, side by side while the delivery of Urgencia is on. urgencia-e2e stops at 01:30 of its outage.
+        marker, resume = self.private / "e2e.held", self.private / "e2e.resume"
+        group = [self.launch(LIVE), self.launch((API,)), self.launch((OPERATION,))]
+        self.hold = {"marker": marker, "resume": resume,
+                     "handle": self.launch((E2E,), hold={E2E: {"after": HOLD_AFTER, "marker": str(marker), "resume": str(resume)}})}
+        results = [record for handle in group for record in self.collect(handle)]
         lap("live")
         # SCN-008 while Urgencia still delivers its orders; the two sessions read each other again after the restart.
         self.isolate()
         lap("isolation")
+        self.stream()
+        self.isolation["after"] = self.cross_reads()
+        resume.touch()
+        lap("stream")
+        # SCN-011: one turn loses the replies of Camas while urgencia-e2e goes on from 01:30 to 03:00.
+        try:
+            self.lose()
+        except (AssertionError, OSError, KeyError, TypeError) as error:
+            # The oracle of SCN-011 fails on it; the other stages still run and report.
+            self.lost = {"error": self.clean(str(error))[:200]}
+        results += self.collect(self.hold["handle"])
+        self.outage = self.outage_reads(results)
+        lap("e2e")
         # Stage 2: Asignaciones alone. The automatic delivery of Urgencia waits, so the operations that Urgencia
         # creates now reach Asignaciones only through the collection.
         self.pause()
@@ -207,7 +280,7 @@ class Suite:
         lap("assignments")
         # Stage 3: an operation that Asignaciones reserved after three sends while its results were held.
         held = self.turn()
-        self.hold(held["operationId"])
+        self.hold_result(held["operationId"])
         self.simulate(held, "fail_twice")
         box = self.reserve(held)
         self.prepared.update(held=held)
@@ -215,20 +288,29 @@ class Suite:
             "runId": held["runId"], "visitId": held["visitId"], "patientId": PATIENT, "operationId": held["operationId"],
             "box": box, "otherBox": "QA-OTHER-BOX"})
         lap("operations")
-        # The record of the observer is read before the restart of Urgencia, which ends what the stages above began.
         self.calls = {name: self.observed(name) for name in ("beds.log", "assignments.log", "app.log")}
-        self.stream()
-        self.isolation["after"] = self.cross_reads()
-        lap("stream")
         results += self.newman((PUBLIC_FLOW,))
         lap("public")
         print("newmanTest: stages " + ", ".join(f"{label} {now - before:.1f} s" for (_, before), (label, now) in zip(laps, laps[1:])))
         return results
 
+    def restart(self):
+        """The one restart of Urgencia in the run, once urgencia-e2e stands at 01:30 of its outage (SCN-011): the
+        stream reads its histories again after it (X1) and the two sessions of SCN-008 read each other after it."""
+        process = self.hold["handle"]["process"]
+        self.wait(lambda: self.hold["marker"].exists() or process.poll() is not None, 240,
+                  "urgencia-e2e did not stop at 01:30")
+        started = time.time()
+        self.compose("restart", "app", timeout=150)
+        self.wait(lambda: healthy(PUBLIC + "/api/v1/health"), 150, "Urgencia did not come back after its restart")
+        self.restarted = {"started": started * 1000, "ended": time.time() * 1000}
+        print(f"newmanTest: Urgencia restarted in {time.time() - started:.1f} s")
+
     def stream(self):
         """Kafka real and X1 through the public API: the same day over HTTP and over the topic of the stack, both
-        histories read again after a restart of Urgencia, and a repeated event and a later one after it."""
+        histories read again after the restart of Urgencia, and a repeated event and a later one after it."""
         sessions = {"http": Public(PUBLIC), "kafka": Public(PUBLIC)}
+        self.witness.setdefault("stream()", sessions["kafka"])
         runs = {name: session.write("/scenarios", {"scenario": "empty"}, 201)["runId"] for name, session in sessions.items()}
         for _, body in STREAM:
             sessions["http"].write("/events", body, 200)
@@ -237,10 +319,7 @@ class Suite:
         self.wait(lambda: len(sessions["kafka"].read("/history")["transitions"]) >= target)
         first = {name: {path: text(session.read(path)) for path in ("/history", "/queue", "/alerts")}
                  for name, session in sessions.items()}
-        stopped = time.monotonic()
-        self.compose("restart", "app", timeout=150)
-        self.wait(lambda: healthy(PUBLIC + "/api/v1/health"), 150, "Urgencia did not come back after its restart")
-        print(f"newmanTest: Urgencia restarted in {time.monotonic() - stopped:.1f} s")
+        self.restart()
         restarted = {name: text(session.read("/history")) for name, session in sessions.items()}
         # Again: the repeated arrival under a new receipt over HTTP, under its own receipt over the topic.
         sessions["http"].write("/events", STREAM[0][1], 200)
@@ -250,6 +329,44 @@ class Suite:
                                                   sessions["kafka"].read("/history")["transitions"]])
         again = {name: text(session.read("/history")) for name, session in sessions.items()}
         self.streamed = {"runs": runs, "first": first, "restarted": restarted, "again": again}
+
+    def lose(self):
+        """SCN-011, the reply that Camas loses: a turn of its own with PAC-103 in C2 and Camas in lost_reply, whose
+        replies to /asignar the observer drops after Camas has them. Asignaciones has to read /estado and recognize
+        the holder of its key without a fourth send."""
+        session = Public(PUBLIC)
+        run = session.write("/scenarios", {"scenario": "empty"}, 201)["runId"]
+        self.stack.assertTrue(IDENTIFIER.match(run), "unexpected run")
+        for body in (event("qa-lost-1", PATIENT, "llegada", "00:55"), event("qa-lost-2", PATIENT, "triage", "01:00", categoria=2)):
+            self.stack.assertEqual(session.write("/events", body, 200)["outcome"], "accepted")
+        self.stack.command("docker", "exec", self.observer, "touch", "/tmp/qa/lose/" + run)
+        self.stack.assertEqual(session.write("/simulation", {"mode": "lost_reply"}, 200)["mode"], "lost_reply")
+        revision = session.read("/queue")["revision"]
+        operation = session.write("/dispatches", {"expectedRunId": run, "expectedRevision": revision}, 202)["operationId"]
+        self.stack.assertTrue(IDENTIFIER.match(operation), "unexpected operation")
+        self.settle(session, operation)
+        self.lost = {"runId": run, "operationId": operation, "order": session.read("/dispatches/" + operation),
+                     "estado": self.estado(run)}
+
+    def estado(self, run):
+        """What the shared Camas lists for [run] on GET /estado, read directly. The normal mode fails one call in five,
+        so a 503 is read again."""
+        headers = {"X-Run-Id": run, "X-Service-Token": self.stack.keys["beds-token"]}
+        for _ in range(10):
+            status, document, _ = exchange("GET", self.url("beds") + "/estado", None, headers)
+            if status == 200:
+                return document
+            time.sleep(0.3)
+        return None
+
+    def outage_reads(self, results):
+        """The turn and the order of CA6 in urgencia-e2e, and what Camas lists for that turn once it is over."""
+        record = next((record for record in results if record["collection"] == E2E), None)
+        run = answer(record, "35 · Preparar caída de camas", "runId")
+        operation = answer(record, "37 · Solicitar box en CA6", "operationId")
+        if not (run and operation and IDENTIFIER.match(run) and IDENTIFIER.match(operation)):
+            return {}
+        return {"runId": run, "operationId": operation, "estado": self.estado(run)}
 
     def produce(self, run, lines):
         """Sends the events to the topic of the stack as a producer would: the run is the key, the receipt a header."""
@@ -319,21 +436,36 @@ class Suite:
         }
 
     def newman(self, files, values=None):
+        return self.collect(self.launch(files, values))
+
+    def launch(self, files, values=None, hold=None):
+        """Starts one Newman process for [files], in order. The private reference of the day goes to it by its path,
+        and only the operation collection reads it."""
         targets = dict(self.runs, unknownRun="qa-unknown-" + uuid.uuid4().hex[:12], origin=PUBLIC, api=PUBLIC + "/api/v1",
-                       appUrl=self.url("app"), assignmentsUrl=self.url("assignments"), bedsUrl=self.url("beds"),
-                       bedsOfficialUrl=self.url("official"))
-        output = self.private / "results.json"
-        if output.exists():
-            output.unlink()
+                       baseUrl=PUBLIC, appUrl=self.url("app"), assignmentsUrl=self.url("assignments"),
+                       bedsUrl=self.url("beds"), bedsOfficialUrl=self.url("official"))
+        output = self.private / f"results-{uuid.uuid4().hex[:12]}.json"
+        reference = os.environ.get("URGENCY_OFFICIAL_EXAMPLES", "")
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.private), "NODE_PATH": MODULES,
                "QA_NEWMAN_TARGETS": json.dumps(targets), "QA_NEWMAN_ORDER": json.dumps(list(files)),
                "QA_NEWMAN_VALUES": json.dumps({files[0]: values} if values else {}),
+               "QA_NEWMAN_HOLD": json.dumps(hold or {}),
+               "QA_OFFICIAL_REFERENCE": reference if reference and Path(reference).is_file() else "",
                "QA_APP_TOKEN": self.stack.keys["app-token"], "QA_ASSIGNMENTS_TOKEN": self.stack.keys["assignments-token"],
                "QA_BEDS_TOKEN": self.stack.keys["beds-token"]}
-        result = subprocess.run(["node", str(ROOT / "qa" / "newman" / "run.cjs"), str(COLLECTIONS), str(output)],
-                                env=env, capture_output=True, text=True, timeout=600, cwd=self.private)
-        if result.returncode != 0 or not output.is_file():
-            raise AssertionError(f"newman runner exit {result.returncode}: {self.clean(result.stderr)[-400:]}")
+        process = subprocess.Popen(["node", str(ROOT / "qa" / "newman" / "run.cjs"), str(COLLECTIONS), str(output)],
+                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.private)
+        return {"process": process, "output": output}
+
+    def collect(self, handle):
+        try:
+            _, errors = handle["process"].communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            handle["process"].kill()
+            raise AssertionError("newman runner did not end in 600 s")
+        output = handle["output"]
+        if handle["process"].returncode != 0 or not output.is_file():
+            raise AssertionError(f"newman runner exit {handle['process'].returncode}: {self.clean(errors)[-400:]}")
         return json.loads(output.read_text())
 
     # The preparation of the private collections, through the same routes a browser and the services use.
@@ -341,6 +473,7 @@ class Suite:
     def turn(self):
         """A new turn of a new public session with PAC-103 waiting and one dispatch, which Urgencia keeps."""
         session = Public(PUBLIC)
+        self.witness.setdefault("turn()", session)
         run = session.write("/scenarios", {"scenario": "empty"}, 201)["runId"]
         for event in ({"event_id": "qa-arrival", "paciente_id": PATIENT, "tipo": "llegada", "fecha_hora": "2026-12-16T10:00:00-03:00"},
                       {"event_id": "qa-triage", "paciente_id": PATIENT, "tipo": "triage", "fecha_hora": "2026-12-16T10:05:00-03:00",
@@ -379,7 +512,7 @@ class Suite:
         self.paused_at = len(self.observed("assignments.log"))
         self.stack.command("docker", "exec", self.observer, "touch", "/tmp/qa/pause")
 
-    def hold(self, operation):
+    def hold_result(self, operation):
         self.stack.assertTrue(IDENTIFIER.match(operation), "unexpected operation")
         self.stack.command("docker", "exec", self.observer, "touch", "/tmp/qa/hold/" + operation)
 
@@ -402,7 +535,9 @@ class Suite:
         return sanitize(text, self.secrets([]))
 
     def secrets(self, results):
-        values = set(self.stack.keys.values())
+        """Every credential and session token of the run: the service keys, the cookie and CSRF token of every public
+        session this suite opened, and the CSRF tokens that the collections received."""
+        values = set(self.stack.keys.values()) | {value for session in Public.opened for value in (session.cookie, session.csrf)}
         for record in results:
             for exchange in record["exchanges"]:
                 for token in re.findall(r'"csrfToken"\s*:\s*"([^"]+)"', exchange.get("body") or ""):
@@ -430,6 +565,9 @@ def exchange(method, address, body=None, headers=None):
 class Public:
     """A session of the public API, opened through the published proxy as a browser opens it."""
 
+    # Every session the suite opened: their cookies and tokens are secrets of the run.
+    opened = []
+
     def __init__(self, origin):
         self.origin = origin
         self.keys = 0
@@ -443,6 +581,7 @@ class Public:
             raise AssertionError(f"opening a session answered {status}")
         self.cookie = cookie.group(1)
         self.csrf = document["csrfToken"]
+        Public.opened.append(self)
 
     def read(self, route):
         address = self.origin + "/api/v1" + route
@@ -500,16 +639,30 @@ def mask(body):
     return re.sub(r'("csrfToken"\s*:\s*")([^"]+)(")', lambda m: m.group(1) + "x" * len(m.group(2)) + m.group(3), body)
 
 
-def items(file):
-    def walk(entries):
+def items(file, folder=None):
+    """The names of the requests of a collection, in order; with [folder], only those of the folder whose name starts
+    with it."""
+    def walk(entries, inside):
         for entry in entries:
-            yield from walk(entry["item"]) if "item" in entry else [entry["name"]]
-    return list(walk(json.loads((COLLECTIONS / file).read_text(encoding="utf-8"))["item"]))
+            if "item" in entry:
+                yield from walk(entry["item"], inside or folder is None or entry["name"].startswith(folder))
+            elif inside:
+                yield entry["name"]
+    return list(walk(json.loads((COLLECTIONS / file).read_text(encoding="utf-8"))["item"], folder is None))
+
+
+def answer(record, item, field):
+    """A field of the last answer to [item] in the record of a run, or None."""
+    found = [exchange for exchange in (record or {}).get("exchanges", []) if exchange["item"] == item]
+    return ((found[-1].get("fields") or {}).get(field)) if found else None
 
 
 def collection_cases(record, credentials):
     """The checks of one run of a collection besides its assertions. A run that a collection blocked, cut short or
-    left without checks fails here even when every assertion it made passed."""
+    left without checks fails here even when every assertion it made passed, and so does one that the runner did not
+    start because its private reference was missing (the exit code 2 of run-operation.cjs)."""
+    if record.get("blocked"):
+        return [("La colección corrió", f"bloqueada: {record['blocked']}")]
     executed = {exchange["item"] for exchange in record["exchanges"]}
     missing = [name for name in items(record["collection"]) if name not in executed]
     unanswered = [exchange["item"] for exchange in record["exchanges"] if exchange["status"] is None]
@@ -529,22 +682,47 @@ def collection_cases(record, credentials):
 
 
 def set_cases(present, ran):
-    """The seven collections are the files of the directory, and each one ran once."""
-    expected = sorted(SEVEN)
+    """The seven collections of the plan and the four of this task are the files of the directory, and each one ran
+    once."""
+    expected = sorted(COLLECTED)
+    missing = sorted(set(SEVEN) - set(ran))
     return [
-        ("Las siete colecciones están en el directorio", None if sorted(present) == expected else f"encontradas: {sorted(present)}"),
+        ("Las siete colecciones del plan y las cuatro propias están en el directorio",
+         None if sorted(present) == expected else f"encontradas: {sorted(present)}"),
+        ("Las siete colecciones del plan corrieron", f"sin correr: {missing}" if missing else None),
         ("Cada colección corrió una vez", None if sorted(ran) == expected else f"corridas: {sorted(ran)}"),
     ]
 
 
 def reference_cases(directory):
-    """The collections copied from the challenge are still byte for byte the originals."""
+    """The seven collections of the plan are still byte for byte the files of plan/postman."""
     cases = []
-    for name, digest in sorted(REFERENCES.items()):
+    for name, (origin, digest) in sorted(PLAN.items()):
         path = directory / name
         actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-        cases.append((f"Referencia intacta: {name}", None if actual == digest else "la copia no es el original del desafío"))
+        cases.append((f"Copia intacta de plan/postman/{origin}", None if actual == digest else "la copia no es el original del plan"))
     return cases
+
+
+def day_cases(results):
+    """The day of urgencia-operacion, as run-operation.cjs requires it: the collection ran with its private reference,
+    reached the three items of the day, and the evidence it read is passed. A blocked day fails with its reason, also
+    when the collection could not even start."""
+    record = next((record for record in results if record["collection"] == OPERATION), None)
+    if record is None:
+        return [("Jornada: urgencia-operacion corrió", "sin ejecución")]
+    if record.get("blocked"):
+        return [("Jornada: urgencia-operacion corrió", f"bloqueada: {record['blocked']}")]
+    reached = {exchange["item"] for exchange in record["exchanges"]}
+    missing = [item for item in DAY_ITEMS if item not in reached]
+    status = answer(record, DAY_ITEMS[1], "status")
+    problem = (f"jornada incompleta, sin: {missing}" if missing else
+               f"jornada bloqueada: {answer(record, DAY_ITEMS[1], 'reason')}" if status == "blocked" else
+               f"jornada {status}" if status != "passed" else None)
+    failed = sorted({assertion["item"] for assertion in record["assertions"] if assertion["error"] and assertion["item"] in DAY_ITEMS})
+    return [("Jornada: urgencia-operacion corrió", None),
+            ("Jornada: la evidencia del día es passed, completa y releída", problem),
+            ("Jornada: las comprobaciones de la colección contra la referencia privada", f"fallidas en {failed}" if failed else None)]
 
 
 def sends(calls):
@@ -596,6 +774,101 @@ def connector_cases(calls, prepared, paused_at, official):
     paths = {exchange["path"].split("?")[0] for exchange in (official or {}).get("exchanges", [])}
     absent = [path for path in ("/asignar", "/estado") if path not in paths]
     cases.append(("Camas oficial en escenario privado vacío: se recorrieron /asignar y /estado", f"faltan: {absent}" if absent else None))
+    return cases
+
+
+def outage_cases(results, calls, outage, lost, restarted):
+    """The oracle of SCN-011. The outage of two hours is the CA6 folder of urgencia-e2e: PAC-103 in C2 at 01:00, Camas
+    down, the pause, 01:30, PAC-902 in C5 at 02:00, 03:00 with 7200 s of wait, the restore and the reconciliation
+    that keeps the doubt, the alert and the pause. The suite restarts Urgencia while the collection stands at 01:30,
+    reads in the record of the observer the sends and the reading of /estado of that order, and asks Camas what it
+    holds for that turn. The lost reply is a turn of its own whose replies the observer dropped after Camas had
+    them. The last case is the scenario: it fails when any other one does."""
+    record = next((record for record in results if record["collection"] == E2E), None)
+    if record is None or record.get("blocked"):
+        return [(SCN011, "urgencia-e2e no corrió")]
+    beds = calls.get("beds.log", [])
+    sent = sends(calls)
+    names = items(E2E, "CA6")
+    reached = {exchange["item"] for exchange in record["exchanges"]}
+    missing = [name for name in names if name not in reached]
+    failed = sorted({assertion["item"] for assertion in record["assertions"] if assertion["error"] and assertion["item"] in names})
+    cases = [("Caída: la de dos horas de urgencia-e2e, completa y comprobada de 01:00 a 03:00",
+              f"sin ejecutar: {missing}" if missing else f"comprobaciones fallidas en {failed}" if failed else None)]
+    held = record.get("held") or {}
+    problem = ("no se detuvo a las 01:30" if held.get("after") != HOLD_AFTER else
+               "Urgencia no se reinició" if not restarted else
+               "el reinicio no ocurrió mientras esperaba a las 01:30"
+               if not held.get("at", 0) <= restarted["started"] <= restarted["ended"] <= (held.get("resumed") or 0) else None)
+    cases.append(("Caída: Urgencia se reinició a las 01:30, antes de avanzar a las 02:00", problem))
+    run, operation = outage.get("runId"), outage.get("operationId")
+    mine = [(patient, turn) for key, patient, turn in sent if operation and key == operation]
+    problem = ("sin la orden de la caída" if not operation else f"{len(mine)} envíos" if len(mine) != 3 else
+               "otro paciente u otro turno" if any(item != (PATIENT, run) for item in mine) else None)
+    cases.append(("Caída: la orden usó tres envíos con su clave y PAC-103, sin un cuarto", problem))
+    reads = [line for line in beds if (line.get("method"), line.get("path")) == ("GET", "/estado") and run and line.get("run") == run]
+    problem = ("sin el turno de la caída" if not run else "nadie leyó /estado para el turno" if not reads else
+               f"Camas lista {len(outage.get('estado') or [])} reservas" if outage.get("estado") != [] else None)
+    cases.append(("Caída: GET /estado vacío en la conciliación de su turno", problem))
+    order, key, turn = lost.get("order") or {}, lost.get("operationId"), lost.get("runId")
+    mine = [(patient, run) for k, patient, run in sent if key and k == key]
+    dropped = [line for line in beds if (line.get("method"), line.get("path"), line.get("status")) == ("POST", "/asignar", "502")
+               and turn and line.get("run") == turn]
+    reads = [line for line in beds if (line.get("method"), line.get("path")) == ("GET", "/estado") and turn and line.get("run") == turn]
+    problem = (f"la preparación falló: {lost['error']}" if lost.get("error") else
+               "sin el turno de la respuesta perdida" if not key else
+               "ninguna respuesta se perdió" if not dropped else
+               f"la orden terminó {order.get('status')} con {order.get('resolution')}"
+               if (order.get("status"), order.get("resolution")) != ("reserved", "confirmed") else
+               f"{len(mine)} envíos para {order.get('attempts')} intentos"
+               if not (1 <= len(mine) <= 3 and len(mine) == order.get("attempts")) else
+               "otro paciente u otro turno" if any(item != (PATIENT, turn) for item in mine) else
+               "nadie leyó /estado para el turno" if not reads else
+               "el box no es el del titular que lista Camas"
+               if lost.get("estado") != [{"paciente_id": PATIENT, "box": order.get("box")}] else None)
+    cases.append(("Respuesta perdida: solo se reconoce al titular inequívoco de la clave, sin cuarto envío", problem))
+    unmet = [f"{name}: {problem}" for name, problem in cases if problem]
+    cases.append((SCN011, "; ".join(unmet) if unmet else None))
+    return cases
+
+
+# SCN-035: the reads of the history of CA5 and CA6 in the acceptance collection, each pair before and after the result
+# was sent again (CA5) or the history was read again (CA6).
+OPERATION_READS = (("CA5", "26 · X2b · Métricas de CA5", "29 · X2b · Métricas de CA5 tras el reenvío"),
+                   ("CA6", "38 · X2b · Métricas de CA6", "40 · X2b · Releer CA6"))
+
+
+def operation_cases(results):
+    """The oracle of SCN-035 on the transitions of the operations that the acceptance collection read: each turn has
+    its operation, no pair (operationId, toState) appears twice, and sending the result again or reading again changes
+    none of them. The last case is the scenario."""
+    record = next((record for record in results if record["collection"] == ACCEPTANCE), None)
+    if record is None:
+        return [(SCN035, "urgencia-aceptacion no corrió")]
+
+    def changes(item):
+        found = [exchange for exchange in record["exchanges"] if exchange["item"] == item and exchange["status"] == 200]
+        try:
+            document = json.loads(found[-1]["body"]) if found else None
+        except ValueError:
+            document = None
+        if not isinstance(document, dict):
+            return None
+        return [change for change in document.get("transitions", []) if change.get("subject") == "operation"]
+
+    cases = []
+    for case, before, after in OPERATION_READS:
+        first, second = changes(before), changes(after)
+        pairs = Counter((change.get("operationId"), change.get("toState")) for change in first or [])
+        twice = sorted(f"{operation}>{state}" for (operation, state), count in pairs.items() if count > 1)
+        problem = ("sin lecturas del historial" if first is None or second is None else
+                   "sin transiciones de operación" if not first else
+                   f"transiciones repetidas: {twice}" if twice else
+                   f"{len({change.get('operationId') for change in first})} operaciones" if len({change.get("operationId") for change in first}) != 1 else
+                   "las transiciones cambiaron al releer" if second != first else None)
+        cases.append((f"Operaciones: {case} tiene transiciones de operación sin duplicados e iguales al releer", problem))
+    unmet = [f"{name}: {problem}" for name, problem in cases if problem]
+    cases.append((SCN035, "; ".join(unmet) if unmet else None))
     return cases
 
 
@@ -708,13 +981,34 @@ def isolation_cases(isolation):
     return cases
 
 
-def collections_case(results, inventory, credentials, targets, proven, exported):
-    """The case of SCN-013. Fails unless the seven collections and the references of the challenge are intact
+def withhold(results):
+    """Nothing of the official day leaves the run: the evidence that urgencia-operacion read of it keeps its status and
+    media type without its body, and a failed check of it keeps its name without what it compared."""
+    for record in results:
+        if record["collection"] != OPERATION:
+            continue
+        for exchange in record["exchanges"]:
+            if exchange["item"] in DAY_ITEMS[1:]:
+                exchange.update(body=None, withheld=True)
+        for assertion in record["assertions"]:
+            if assertion["item"] in DAY_ITEMS[1:] and assertion["error"]:
+                assertion["error"] = "no coincide con la referencia privada de la jornada"
+        for error in record["errors"]:
+            if error["item"] in DAY_ITEMS[1:]:
+                error["error"] = "error de script en la jornada"
+    return results
+
+
+def collections_case(results, inventory, credentials, targets, proven, exported, day=()):
+    """The case of SCN-013. Fails unless the seven collections of the plan ran and their copies are intact
     (inventory: the cases of set_cases and reference_cases), every run is complete, answered, checked, free of
-    blocks and of exposed credentials, every check passed, every exchange went to a service of this build (targets:
-    the service of each exchange), every negative proof held and no output carries a secret (exported: the outputs
-    that do)."""
+    blocks and of exposed credentials, every check passed, the day passed (day: the cases of day_cases), every
+    exchange went to a service of this build (targets: the service of each exchange), every negative proof held and
+    no output carries a secret (exported: the outputs that do)."""
     problems = [f"{name}: {problem}" for name, problem in inventory if problem]
+    problems += [f"{name}: {problem}" for name, problem in day if problem]
+    ran = {record["collection"] for record in results}
+    problems += [f"sin correr: {sorted(set(SEVEN) - ran)}"] if set(SEVEN) - ran else []
     for record in results:
         label = record["collection"]
         problems += [f"{label}: {name}: {problem}" for name, problem in collection_cases(record, credentials) if problem]
@@ -728,11 +1022,36 @@ def collections_case(results, inventory, credentials, targets, proven, exported)
     return SCN013, "; ".join(problems) if problems else None
 
 
+# What a credential or a session looks like wherever it comes from, so the oracle of the outputs does not depend on the
+# list of values that sanitize() replaces: a cookie or a header with its value, and a CSRF token that is not masked.
+LEAKS = (re.compile(r"URGENCY_SESSION=(?!\[redacted\])[^;\s\"'<]+"), re.compile(r"(?i)\bset-cookie\s*:"),
+         re.compile(r"(?i)\bx-service-token\s*[:=]\s*(?!\[redacted\])\S"), re.compile(r'"csrfToken"\s*:\s*"(?!x+")[^"]+"'),
+         re.compile(r"\\\"csrfToken\\\"\s*:\s*\\\"(?!x+\\\")[^\\\"]+"))
+
+
 def exposed(outputs, values, private):
-    """The outputs that hold a credential, a session token or a local path."""
+    """The outputs that hold a credential, a session token or a local path: one of the values of the run, or anything
+    that looks like a session or a credential (LEAKS), whether the run knew its value or not."""
     return [label for label, text in outputs
             if any(value and value in text for value in values)
-            or any(local in text for local in (str(ROOT), str(Path.home()), str(private)))]
+            or any(pattern.search(text) for pattern in LEAKS)
+            or any(local in text for local in (str(ROOT), str(Path.home()), str(private)) if local != "/")]
+
+
+def leak_cases(witness, values, private):
+    """The oracle of the outputs against real leaks of this run: the cookie and the CSRF token of a session that turn()
+    and one that stream() opened are caught by their value and, without the list of values, by their form."""
+    if set(witness) != {"turn()", "stream()"}:
+        return [("Detecta las credenciales reales de las sesiones de turn() y stream()", "sin sesiones de ambas")]
+    cases = []
+    for origin, session in sorted(witness.items()):
+        for label, value, text in (("la cookie", session.cookie, f"Cookie: URGENCY_SESSION={session.cookie}"),
+                                   ("el token CSRF", session.csrf, json.dumps({"csrfToken": session.csrf}))):
+            by_value = exposed([("salida", f"antes {value} después")], values, private)
+            by_form = exposed([("salida", text)], set(), private)
+            cases.append((f"Detecta {label} real de la sesión de {origin} por su valor y por su forma",
+                          None if by_value and by_form else "una fuga real pasó"))
+    return cases
 
 
 def proofs():
@@ -751,26 +1070,46 @@ def proofs():
                            for i, name in enumerate(names)],
              "assertions": [{"item": name, "name": "HTTP 200", "error": None} for name in names]}
     expect("acepta una colección completa y comprobada", collection_cases(sound, {"credencial-de-prueba"}), rejected=False)
-    expect("rechaza una jornada bloqueada", collection_cases(dict(
+    expect("rechaza una colección cortada por un error del ejecutor", collection_cases(dict(
         sound, exchanges=sound["exchanges"][:1], assertions=sound["assertions"][:1],
         errors=[{"item": names[1], "error": "Destino de QA fuera de la red permitida."}]), set()))
-    expect("rechaza una jornada incompleta", collection_cases(dict(
+    expect("rechaza una colección incompleta", collection_cases(dict(
         sound, exchanges=sound["exchanges"][:-1], assertions=sound["assertions"][:-1]), set()))
+    expect("rechaza una colección que el ejecutor bloqueó sin la referencia privada",
+           collection_cases(dict(sound, blocked="private reference of the day missing or not the original"), set()))
     expect("rechaza una evidencia vacía", collection_cases(dict(sound, assertions=[]), set()))
     expect("rechaza una solicitud sin comprobaciones", collection_cases(dict(sound, assertions=sound["assertions"][1:]), set()))
     expect("rechaza una respuesta que expone una credencial", collection_cases(dict(
         sound, exchanges=[dict(sound["exchanges"][0], body="credencial-de-prueba")] + sound["exchanges"][1:]),
         {"credencial-de-prueba"}))
-    expect("acepta las siete colecciones", set_cases(SEVEN, SEVEN), rejected=False)
-    expect("rechaza el conjunto sin una de las siete colecciones", set_cases(SEVEN[:-1], SEVEN[:-1]))
+    expect("acepta las siete colecciones del plan y las propias", set_cases(COLLECTED, COLLECTED), rejected=False)
+    without = tuple(name for name in COLLECTED if name != OPERATION)
+    expect("rechaza el conjunto sin una de las siete colecciones del plan", set_cases(without, without))
+    expect("rechaza una colección del plan que no corrió", set_cases(COLLECTED, without))
     with tempfile.TemporaryDirectory() as directory:
         copies = Path(directory)
-        for name in REFERENCES:
+        for name in PLAN:
             shutil.copyfile(COLLECTIONS / name, copies / name)
-        expect("acepta las referencias originales", reference_cases(copies), rejected=False)
+        expect("acepta las copias originales del plan", reference_cases(copies), rejected=False)
         altered = copies / ASSIGNMENTS
         altered.write_text(altered.read_text(encoding="utf-8").replace("PAC-103", "PAC-113", 1), encoding="utf-8")
-        expect("rechaza una referencia alterada", reference_cases(copies))
+        expect("rechaza una copia alterada del plan", reference_cases(copies))
+
+    # The day of urgencia-operacion: passed, then blocked by the service, cut short, failed and not started.
+    def operation(status="passed", reached=DAY_ITEMS, error=None, **changed):
+        exchanges = [{"item": item, "status": 200, "body": None,
+                      "fields": {"status": status, "reason": "Falta el archivo de jornada."} if item == DAY_ITEMS[1] else {}}
+                     for item in reached]
+        assertions = [{"item": item, "name": "check", "error": error if item == DAY_ITEMS[1] else None} for item in reached]
+        return [dict({"collection": OPERATION, "name": "", "errors": [], "exchanges": exchanges, "assertions": assertions}, **changed)]
+
+    expect("acepta una jornada aprobada", day_cases(operation()), rejected=False)
+    expect("rechaza una jornada bloqueada por el servicio", day_cases(operation("blocked")))
+    expect("rechaza una jornada incompleta", day_cases(operation(reached=DAY_ITEMS[:2])))
+    expect("rechaza una jornada fallida", day_cases(operation("failed")))
+    expect("rechaza una jornada que no coincide con la referencia privada", day_cases(operation(error="Noon position 1")))
+    expect("rechaza una jornada sin la referencia privada", day_cases(operation(blocked="private reference missing")))
+    expect("rechaza una jornada que no corrió", day_cases([]))
 
     def send(key, patient="PAC-103", run="run-a"):
         return {"method": "POST", "path": "/asignar", "run": run, "status": "200",
@@ -866,30 +1205,107 @@ def proofs():
         after=reads(foreign={"A lee el turno de B": (403, {"code": "forbidden"}, "application/json")}))))
 
     # The seven collections as one proof: a sound run, then one fault each.
-    inventory = set_cases(SEVEN, SEVEN) + [("Referencia intacta: copia", None)]
-    blocked = dict(sound, exchanges=sound["exchanges"][:1], assertions=sound["assertions"][:1],
-                   errors=[{"item": names[1], "error": "Destino de QA fuera de la red permitida."}])
-    failing = dict(sound, assertions=[dict(sound["assertions"][0], error="esperado 200")] + sound["assertions"][1:])
+    # The seven collections of the plan as one proof: a sound run, then one fault each.
+    def complete(name):
+        steps = items(name)
+        return {"collection": name, "name": "", "errors": [], "exchanges": [{"item": step, "status": 200, "body": ""} for step in steps],
+                "assertions": [{"item": step, "name": "HTTP 200", "error": None} for step in steps]}
+
+    seven = [complete(name) for name in SEVEN]
+    inventory = set_cases(COLLECTED, COLLECTED) + [("Copia intacta", None)]
+    stopped = dict(seven[0], exchanges=seven[0]["exchanges"][:1], assertions=seven[0]["assertions"][:1],
+                   errors=[{"item": seven[0]["exchanges"][1]["item"], "error": "Destino de QA fuera de la red permitida."}])
+    failing = dict(seven[0], assertions=[dict(seven[0]["assertions"][0], error="esperado 200")] + seven[0]["assertions"][1:])
 
     def collections(**changed):
-        given = {"results": [sound], "inventory": inventory, "credentials": {"credencial-de-prueba"},
-                 "targets": ["beds", "public"], "proven": [("prueba", None)], "exported": [], **changed}
+        given = {"results": seven, "inventory": inventory, "credentials": {"credencial-de-prueba"},
+                 "targets": ["beds", "public"], "proven": [("prueba", None)], "exported": [], "day": day_cases(operation()),
+                 **changed}
         return [collections_case(**given)]
 
-    expect("acepta las siete colecciones completas contra este build", collections(), rejected=False)
-    expect("rechaza las colecciones sin una de las siete", collections(inventory=set_cases(SEVEN[:-1], SEVEN[:-1])))
-    expect("rechaza las colecciones con una jornada bloqueada", collections(results=[blocked]))
-    expect("rechaza las colecciones con evidencia vacía", collections(results=[dict(sound, assertions=[])]))
-    expect("rechaza las colecciones con una comprobación fallida", collections(results=[failing]))
-    expect("rechaza las colecciones con una referencia alterada",
-           collections(inventory=inventory + [("Referencia intacta: otra", "la copia no es el original del desafío")]))
+    expect("acepta las siete colecciones del plan completas contra este build", collections(), rejected=False)
+    expect("rechaza las colecciones sin una de las siete", collections(inventory=set_cases(without, without)))
+    expect("rechaza las colecciones si una de las siete no corrió", collections(results=seven[1:]))
+    expect("rechaza las colecciones con una corrida cortada", collections(results=[stopped] + seven[1:]))
+    expect("rechaza las colecciones con la jornada bloqueada", collections(day=day_cases(operation("blocked"))))
+    expect("rechaza las colecciones con la jornada sin referencia privada",
+           collections(results=seven[:2] + [dict(seven[2], blocked="private reference missing")] + seven[3:]))
+    expect("rechaza las colecciones con evidencia vacía", collections(results=[dict(seven[0], assertions=[])] + seven[1:]))
+    expect("rechaza las colecciones con una comprobación fallida", collections(results=[failing] + seven[1:]))
+    expect("rechaza las colecciones con una copia alterada",
+           collections(inventory=inventory + [("Copia intacta: otra", "la copia no es el original del plan")]))
     expect("rechaza las colecciones con un destino ajeno al stack", collections(targets=["beds", "unknown"]))
     expect("rechaza las colecciones con una prueba negativa incumplida", collections(proven=[("prueba", "aceptó")]))
     expect("rechaza las colecciones con un secreto exportado", collections(exported=["exchanges"]))
+
+    # SCN-011: a sound outage and a sound lost reply, then one fault each.
+    ca6 = items(E2E, "CA6")
+    e2e = {"collection": E2E, "name": "", "errors": [], "held": {"after": HOLD_AFTER, "at": 1000, "resumed": 5000},
+           "exchanges": [{"item": step, "status": 200, "body": ""} for step in ca6],
+           "assertions": [{"item": step, "name": "check", "error": None} for step in ca6]}
+    restart = {"started": 2000, "ended": 4000}
+    down = {"runId": "run-d", "operationId": "op-d", "estado": []}
+    box = {"paciente_id": PATIENT, "box": "BOX-1"}
+    lost = {"runId": "run-l", "operationId": "op-l", "estado": [box],
+            "order": {"status": "reserved", "resolution": "confirmed", "attempts": 1, "box": "BOX-1"}}
+
+    def lines(down_sends=3, lost_sends=1, dropped="502", reads=("run-d", "run-l")):
+        found = [send("op-d", run="run-d")] * down_sends + [dict(send("op-l", run="run-l"), status=dropped)] * lost_sends
+        return {"beds.log": found + [{"method": "GET", "path": "/estado", "run": run, "body": "", "status": "200"} for run in reads]}
+
+    expect("acepta la caída de dos horas y la respuesta perdida", outage_cases([e2e], lines(), down, lost, restart), rejected=False)
+    expect("rechaza urgencia-e2e sin correr", outage_cases([], lines(), down, lost, restart))
+    expect("rechaza la caída con una comprobación fallida", outage_cases(
+        [dict(e2e, assertions=[dict(e2e["assertions"][0], error="7200")] + e2e["assertions"][1:])], lines(), down, lost, restart))
+    expect("rechaza la caída sin el reinicio a las 01:30", outage_cases([e2e], lines(), down, lost, {}))
+    expect("rechaza un reinicio fuera de la espera de las 01:30",
+           outage_cases([e2e], lines(), down, lost, {"started": 6000, "ended": 7000}))
+    expect("rechaza un cuarto envío en la caída", outage_cases([e2e], lines(down_sends=4), down, lost, restart))
+    expect("rechaza una conciliación sin GET /estado", outage_cases([e2e], lines(reads=("run-l",)), down, lost, restart))
+    expect("rechaza un GET /estado con reservas en la caída", outage_cases([e2e], lines(), dict(down, estado=[box]), lost, restart))
+    expect("rechaza una respuesta que no se perdió", outage_cases([e2e], lines(dropped="200"), down, lost, restart))
+    expect("rechaza un cuarto envío tras perder la respuesta", outage_cases(
+        [e2e], lines(lost_sends=4), down, dict(lost, order=dict(lost["order"], attempts=4)), restart))
+    expect("rechaza una duda sin titular reconocido", outage_cases(
+        [e2e], lines(), down, dict(lost, order={"status": "pending", "resolution": "uncertain", "attempts": 1, "box": None}), restart))
+    expect("rechaza un titular ambiguo", outage_cases([e2e], lines(), down, dict(lost, estado=[box, dict(box, box="BOX-2")]), restart))
+
+    # SCN-035: the history of CA5 and CA6 before and after, sound and then with a duplicated or a changed transition.
+    def history(*steps):
+        return json.dumps({"transitions": [{"subject": "operation", "operationId": operation, "toState": state, "sequence": n}
+                                           for n, (operation, state) in enumerate(steps, 1)]})
+
+    ca5 = (("op-5", "processing"), ("op-5", "reserved"))
+    ca6 = (("op-6", "processing"), ("op-6", "pending"))
+
+    def accepted(reads):
+        return [{"collection": ACCEPTANCE, "name": "", "errors": [], "assertions": [],
+                 "exchanges": [{"item": item, "status": 200, "body": body} for item, body in reads]}]
+
+    sound_reads = [(OPERATION_READS[0][1], history(*ca5)), (OPERATION_READS[0][2], history(*ca5)),
+                   (OPERATION_READS[1][1], history(*ca6)), (OPERATION_READS[1][2], history(*ca6))]
+    expect("acepta CA5 y CA6 con transiciones únicas y estables", operation_cases(accepted(sound_reads)), rejected=False)
+    expect("rechaza una transición de operación duplicada",
+           operation_cases(accepted([(OPERATION_READS[0][1], history(*ca5, ca5[1]))] + sound_reads[1:])))
+    expect("rechaza una transición añadida por el reenvío del resultado",
+           operation_cases(accepted(sound_reads[:1] + [(OPERATION_READS[0][2], history(*ca5, ("op-5", "released")))] + sound_reads[2:])))
+    expect("rechaza un historial sin la lectura posterior", operation_cases(accepted(sound_reads[:3])))
+
+    # The oracle of the outputs: a value of the run, and a session or a credential it never knew, both caught.
+    clean = '{"csrfToken": "xxxx", "note": "URGENCY_SESSION=[redacted]"}'
+    expect("acepta una salida sanitizada", [("salida", None if not exposed([("salida", clean)], {"valor"}, ROOT) else "expuesta")],
+           rejected=False)
+    for label, leak in (("un valor conocido", "valor"), ("una cookie de sesión desconocida", "Cookie: URGENCY_SESSION=c2VjcmV0bw"),
+                        ("una cabecera Set-Cookie", "Set-Cookie: otra"), ("un token CSRF sin máscara", '{"csrfToken": "Zm9vYmFy"}'),
+                        ("una credencial de servicio", "X-Service-Token: Zm9vYmFy")):
+        expect(f"rechaza una salida con {label}", [("salida", "expuesta" if exposed([("salida", clean + leak)], {"valor"}, ROOT) else None)])
     return found
 
 
-def report(results, values, service_of, groups=()):
+def report(results, values, service_of, groups=(), scrub=None):
+    """The JUnit report. Every name and problem goes through sanitize(), unless [scrub] replaces it: the oracle of the
+    outputs reads the report as it would be without that, so a secret that sanitize() hides still fails the run."""
+    scrub = scrub or sanitize
     root = ET.Element("testsuites", name="newmanTest")
     failures = []
 
@@ -909,7 +1325,7 @@ def report(results, values, service_of, groups=()):
         def case(name, problem, seconds=0.0):
             seen[name] = seen.get(name, 0) + 1
             unique = name if seen[name] == 1 else f"{name} ({seen[name]})"
-            cases.append((sanitize(unique, values), sanitize(problem, values) if problem else None, seconds))
+            cases.append((scrub(unique, values), scrub(problem, values) if problem else None, seconds))
 
         for assertion in record["assertions"]:
             case(f"{assertion['item']} · {assertion['name']}", assertion["error"], assertion.get("seconds", 0.0))
@@ -917,7 +1333,7 @@ def report(results, values, service_of, groups=()):
             case(name, problem)
         add(record["name"] or owner, owner, cases, record["collection"])
     for title, owner, checks in groups:
-        add(title, "newmanTest." + owner, [(sanitize(n, values), sanitize(p, values) if p else None, 0.0) for n, p in checks], owner)
+        add(title, "newmanTest." + owner, [(scrub(n, values), scrub(p, values) if p else None, 0.0) for n, p in checks], owner)
     return root, failures
 
 
@@ -938,24 +1354,30 @@ def main():
         try:
             suite.up()
             clock.append(time.monotonic())
-            results = suite.run()
+            results = withhold(suite.run())
         finally:
             clock.append(time.monotonic())
             suite.down()
             clock.append(time.monotonic())
             steps = ", ".join(f"{label} {after - before:.1f} s" for label, before, after in zip(("start", "run", "teardown"), clock, clock[1:]))
             print(f"newmanTest: {steps}")
-        values = suite.secrets(results) | {value for session in suite.isolated.values() for value in (session.cookie, session.csrf)}
+        values = suite.secrets(results)
+        proven += leak_cases(suite.witness, values, private)
         service_of = {"credentials": set(suite.stack.keys.values())}
-        official = next((record for record in results if record["collection"] == "camas-oficial.postman_collection.json"), None)
-        inventory = (set_cases([path.name for path in COLLECTIONS.glob("*.json")], [record["collection"] for record in results])
-                     + reference_cases(COLLECTIONS))
+        official = next((record for record in results if record["collection"] == OFFICIAL), None)
+        ran = [record["collection"] for record in results if not record.get("blocked")]
+        inventory = set_cases([path.name for path in COLLECTIONS.glob("*.json")], ran) + reference_cases(COLLECTIONS)
+        day = day_cases(results)
         groups = [
-            ("Siete colecciones y referencias del desafío", "colecciones", inventory),
+            ("Siete colecciones del plan, colecciones propias y copias intactas", "colecciones", inventory),
+            ("Jornada oficial de urgencia-operacion", "jornada", day),
             ("Conector de Asignaciones con Camas y entrega de Urgencia", "conector",
              connector_cases(suite.calls, suite.prepared, suite.paused_at, official)),
             ("Kafka real y X1 por la API pública", "flujo", stream_cases(suite.streamed)),
             ("Aislamiento de dos sesiones por la API pública", "aislamiento", isolation_cases(suite.isolation)),
+            ("Caída de dos horas, reinicio y respuesta perdida", "caida",
+             outage_cases(results, suite.calls, suite.outage, suite.lost, suite.restarted)),
+            ("Transiciones de las operaciones de CA5 y CA6", "operaciones", operation_cases(results)),
             ("Pruebas negativas de las comprobaciones", "pruebas", proven),
         ]
         ports = {port: name for name, port in suite.ports.items()}
@@ -966,14 +1388,17 @@ def main():
                 exchanges.append({"collection": record["collection"], "service": service, "item": exchange["item"],
                                   "method": exchange["method"], "path": exchange["path"], "status": exchange["status"],
                                   "contentType": exchange["contentType"], "cacheControl": exchange["cacheControl"],
-                                  "retryAfter": exchange["retryAfter"], "body": mask(exchange["body"] or "")})
-        exchanges_text = sanitize(json.dumps(exchanges, ensure_ascii=False, indent=1), values)
-        # SCN-013 judges the outputs as they stand without its own case, then joins the group of the collections.
-        draft, _ = report(results, values, service_of, groups)
+                                  "retryAfter": exchange["retryAfter"],
+                                  **({"body": None, "withheld": True} if exchange.get("withheld") else {"body": mask(exchange["body"] or "")})})
+        raw_exchanges = json.dumps(exchanges, ensure_ascii=False, indent=1)
+        exchanges_text = sanitize(raw_exchanges, values)
+        # SCN-013 judges the outputs before sanitize(), without its own case: anything that sanitize() would have to hide
+        # is a leak. Then the case joins the group of the collections.
+        draft, _ = report(results, values, service_of, groups, scrub=lambda text, _: text)
         drafted = ET.tostring(draft, encoding="utf-8", xml_declaration=True).decode("utf-8")
         groups[0] = groups[0][:2] + (inventory + [collections_case(
             results, inventory, service_of["credentials"], [exchange["service"] for exchange in exchanges], proven,
-            exposed((("report", drafted), ("exchanges", exchanges_text)), values, private))],)
+            exposed((("report", drafted), ("exchanges", raw_exchanges)), values, private), day)],)
         root, failures = report(results, values, service_of, groups)
         body = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
         # The oracle of the sanitization: neither output may hold a credential, a session token or a local path.
