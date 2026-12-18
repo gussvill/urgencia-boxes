@@ -83,7 +83,7 @@
       "confirmed": false,
       "source": "https://aws.amazon.com/s3/pricing/",
       "units": {"ENT-00": {"usual": 1, "worst": 2}, "ENT-04": {"usual": 3, "worst": 6}},
-      "control": "A whole month of the files of each published commit, about 1 GB, and of the logs, which expire after a day"
+      "control": "A whole month of the files of each published commit, about 1 GB, and of the logs, which the provider deletes three or four days after they arrive"
     },
     {
       "item": "store-requests-thousand",

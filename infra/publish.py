@@ -22,6 +22,7 @@ python3 infra/publish.py machines                        stop if a machine of th
 python3 infra/publish.py retired FOLDER                  show which of the two ways retired the machine
 python3 infra/publish.py empty                           delete every file of the store, once demo is removed
 python3 infra/publish.py leftovers                       list what the stacks of the demo left behind
+python3 infra/publish.py logs                            stop if the bucket of the logs keeps anything older than four days
 python3 infra/publish.py output STACK NAME               print an output of a stack
 python3 infra/publish.py remove STACK                    delete a stack. foundation waits until its buckets are empty
 """
@@ -394,6 +395,18 @@ def versions(bucket):
                "--query", "[Versions, DeleteMarkers][].{Key: Key, VersionId: VersionId}") or []
 
 
+def logs():
+    """The records keep the address of each visitor. Every version and marker is read, because the oldest may be on any page."""
+    listed = aws("s3api", "list-object-versions", "--bucket", output("foundation", "Logs"), "--query", "[Versions, DeleteMarkers][].LastModified") or []
+    now = datetime.now(timezone.utc)
+    ages = [now - datetime.fromisoformat(stamp.replace("Z", "+00:00")) for stamp in listed]
+    print(f"Records, versions and markers in the bucket of the logs: {len(ages)}")
+    if ages:
+        print(f"The oldest arrived {max(ages) // timedelta(hours=1)} hours ago")
+    report([("Nothing older than four days", max(ages, default=timedelta(0)) <= timedelta(days=4))],
+           "The logs are kept longer than the guide says: see E7 in docs/security/OPS-002-controls.md")
+
+
 def empty():
     """Every version of every file. The machine must be gone: it reads the store."""
     if exists("demo"):
@@ -620,6 +633,8 @@ def main(arguments):
             empty()
         case ["leftovers"]:
             leftovers()
+        case ["logs"]:
+            logs()
         case ["output", ("foundation" | "demo") as name, key]:
             print(output(name, key))
         case ["remove", ("foundation" | "demo") as name]:

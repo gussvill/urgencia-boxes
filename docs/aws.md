@@ -38,13 +38,13 @@ Entre CloudFront y la máquina el tráfico va en HTTP, sin cifrar, por la red de
 
 ### Registros
 
-Las visitas de CloudFront, sin cookies, y todas las conexiones de la red de la máquina se guardan en un bucket propio de `foundation`, cifrado, sin acceso público y con una regla de caducidad: cada registro se borra un día después de llegar. El almacén anota además cada solicitud que recibe en ese mismo bucket. Los registros incluyen la dirección IP de cada visitante, por eso no se guardan más de un día.
+Las visitas de CloudFront, sin cookies, y todas las conexiones de la red de la máquina se guardan en un bucket propio de `foundation`, cifrado, sin acceso público y con reglas de caducidad. El almacén anota además cada solicitud que recibe en ese mismo bucket. Los registros incluyen la dirección IP de cada visitante y se guardan hasta tres o cuatro días después de llegar: la regla los vence a las 24 horas, pero el proveedor redondea cada vencimiento a la medianoche UTC siguiente; como el bucket guarda versiones, el registro vencido queda como versión anterior, que se borra 24 horas después, también redondeado, y las reglas se aplican con algo de retraso. El paso 12 de [ENT-00](#ent-00-prueba-corta) lo comprueba con un listado de las versiones del bucket.
 
 ## Archivos
 
 | Archivo | Contenido |
 |---|---|
-| `infra/foundation.json` | Presupuesto con alarmas, almacén cifrado con su propia clave y bucket de registros que caducan al día |
+| `infra/foundation.json` | Presupuesto con alarmas, almacén cifrado con su propia clave y bucket de registros que se borran a los tres o cuatro días |
 | `infra/demo.json` | Red con su registro de conexiones, punto de acceso al almacén, máquina, dirección pública con su registro de visitas, permisos y retiro automático |
 | `infra/compose.cloud.yaml` | Lo que cambia respecto de `compose.yaml` |
 | `infra/machine.py` | Carga de las imágenes, actualización, vuelta atrás, reparación, órdenes, reinicio diario y prueba de restauración |
@@ -133,7 +133,7 @@ Las cantidades de cada fila de `infra/plan.json`, como horas, gigabytes, solicit
 - **Procesador.** Los créditos `standard` frenan la máquina en vez de cobrar. El modo `unlimited` podría añadir miles de pesos.
 - **Visitas.** El plan gratuito de tarifa plana cubre 1 millón de solicitudes y 100 GB al mes. Lo que pase de ahí no se cobra, sea cual sea la ruta pedida, pero el proveedor puede empeorar la entrega si el exceso se mantiene. `publish.py` se niega a abrir la dirección si el plan no figura activo.
 - **Salida.** La máquina solo abre conexiones hacia el almacén, por un punto de acceso sin costo y sin pasar por Internet. Los contenedores no pueden iniciar conexiones hacia fuera.
-- **Almacén y registros.** Los archivos de cada commit se suben una vez. Los registros caducan al día siguiente, y el almacén se vacía con `publish.py empty` en el desmontaje.
+- **Almacén y registros.** Los archivos de cada commit se suben una vez. Los registros se borran a los tres o cuatro días de llegar, y el almacén se vacía con `publish.py empty` en el desmontaje.
 - **Clave.** Una sola clave, que el proveedor borra una semana después de retirar `foundation`. ENT-00 cuenta como máximo esa semana, la anterior a su ventana y su día de retiro tardío.
 
 La última fila supone el mismo tráfico que cubre el plan, cobrado con los precios de Sudamérica, de donde vendrían las visitas. Esos precios están **por comprobar** y la fila **no cabe en el límite**: ver [Cuenta en el plan gratuito de AWS](#cuenta-en-el-plan-gratuito-de-aws).
@@ -193,7 +193,7 @@ GuardDuty estaba activo en la cuenta revisada. Una máquina que solo habla con C
 11. Que el registro de visitas de CloudFront hacia un bucket funcione bajo el plan gratuito sin cobro aparte, y que el bucket de registros lo acepte con la propiedad `BucketOwnerPreferred` y el permiso de escritura de registros.
 12. Que la programación deje su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
 13. Que el presupuesto acepte el filtro por etiqueta `CostFilters`, y qué partidas atribuye el proveedor a la etiqueta en una cuenta compartida.
-14. Que la caducidad deje vacío el bucket de registros tres o cuatro días después de la última solicitud al almacén. Si no, `remove foundation` espera.
+14. Que la caducidad borre cada registro, su versión anterior y su marca de borrado tres o cuatro días después de llegar. El paso 12 de ENT-00 lo comprueba; si no se cumple, `remove foundation` espera.
 
 Los puntos 3 a 5, 9 a 12 y 14 se resuelven en ENT-00. El 13, con la primera factura de una cuenta compartida.
 
@@ -361,6 +361,13 @@ python3 infra/publish.py change ENT-00 "$PRIVADO" demo
 . infra/session.sh
 python3 infra/publish.py leave
 python3 infra/publish.py plan
+```
+
+12. Al menos cinco días después de cerrar la dirección, comprobar que el bucket de registros no guarda nada de más de cuatro días. La orden lista todas las versiones y marcas de borrado del bucket, muestra cuántas hay y la edad de la más antigua, y termina con error si alguna pasa de cuatro días. Si ENT-04 empieza antes, hacerlo durante ENT-04; si ENT-04 no se va a hacer, antes del paso 4 del desmontaje. Si falla, los registros con la dirección IP de los visitantes duran más de lo que dice E7 de los [controles](security/OPS-002-controls.md): anotarlo y revisar la caducidad del bucket:
+
+```sh
+. infra/session.sh
+python3 infra/publish.py logs
 ```
 
 El borrado de la distribución no se prueba aquí: un borrado rechazado a medias dejaría el conjunto inservible para ENT-04. Se comprueba en el desmontaje.

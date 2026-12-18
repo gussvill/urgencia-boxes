@@ -397,6 +397,11 @@ class Simulation:
         return self.query(options, "Parameter.Value", "ami-0123abcd")
 
     def s3api_list_object_versions(self, options):
+        if options.get("query") == "[Versions, DeleteMarkers][].LastModified":
+            # The oldest record may be on any page, so every page is read.
+            if options["bucket"] != "simulated-Logs" or "max-items" in options:
+                self.fail("the logs are read whole")
+            return [item["at"] for item in self.delivered()]
         if options["max-items"] != "1000":
             self.fail("the store is read in pages")
         if options["bucket"] == "simulated-Logs":

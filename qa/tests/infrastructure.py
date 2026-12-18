@@ -142,7 +142,7 @@ class DefinitionTest(InfrastructureCase):
         visits = "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
         key = "foundation: the key of the store must be its own, rotate and go a week after its removal"
         store = "foundation: the store must be private, encrypted with its key, versioned and logged"
-        logs = "foundation: the logs must be private, encrypted and gone after a day, so that the bucket is empty before the removal"
+        logs = "foundation: the logs must be private, encrypted and expire at the shortest term with their versions and markers, so that none stays more than four days"
         started = "demo: the machine must read its date and its release from the store, check each file and retire without them"
         deploy = "plan: deploy must not run anything, nor as root"
         bucket = {"Type": "AWS::S3::Bucket", "Properties": copy.deepcopy(self.resource("Store", "foundation"))}
@@ -283,7 +283,7 @@ class DefinitionTest(InfrastructureCase):
             ("foundation", resource("Budget", "Budget|CostFilters"), REMOVED, shared),
             ("foundation", resource("Budget", "Budget|CostFilters"), {"TagKeyValue": ["user:project$urgency-demo"]}, shared),
             ("foundation", resource("Budget", "Budget|CostFilters|Fn::If|1|TagKeyValue"), ["user:project$"], shared),
-            # The store and its logs: private, encrypted, versioned and, for the logs, gone after a day.
+            # The store and its logs: private, encrypted, versioned and, for the logs, gone three or four days after they arrive.
             ("foundation", resource("Key", "EnableKeyRotation"), False, key),
             ("foundation", resource("Key", "KeyPolicy|Statement|0|Principal"), "*", key),
             ("foundation", resource("Store", "BucketEncryption|ServerSideEncryptionConfiguration|0|ServerSideEncryptionByDefault"), {"SSEAlgorithm": "AES256"}, store),
@@ -1414,6 +1414,11 @@ class GuideTest(InfrastructureCase):
         state = json.loads(path.read_text())
         self.assertIn("foundation", state["stacks"])
         self.assertEqual(len(state["logs"]), records, "A refusal must not use the store")
+        # Every record, version and marker of the bucket is listed: none may be older than four days.
+        for age, code in ((timedelta(days=3, hours=23), 0), (timedelta(days=4, hours=1), 1)):
+            state["logs"].append({"at": (datetime.now(timezone.utc) - age).isoformat(timespec="seconds"), "order": 0})
+            path.write_text(json.dumps(state))
+            self.assertEqual(check("logs"), (code, "The logs are kept longer than the guide says: see E7 in docs/security/OPS-002-controls.md" if code else ""))
 
     def test_documents_lead_to_the_guide(self):
         example, = [json.loads(text) for _, language, text in self.blocks if language == "json"]

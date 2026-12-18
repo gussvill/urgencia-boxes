@@ -244,7 +244,7 @@ def exposure_problems(bundle):
         yield "demo: the public address must be the one of the provider, with its certificate"
     if config.get("WebACLId") != attribute("Firewall", "Arn") or get(resources, "Firewall", "Properties", "Scope") != "CLOUDFRONT":
         yield "demo: the free plan requires the access list of the address"
-    # The log keeps the address of each visitor, so it lives a day in a private bucket and leaves the cookies out.
+    # The log keeps the address of each visitor, so it lives three or four days at most in a private bucket and leaves the cookies out.
     if config.get("Logging") != {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": False, "Prefix": "visits/"}:
         yield "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
     everything = get(config, "DefaultCacheBehavior") or {}
@@ -333,7 +333,7 @@ def storage_problems(bundle):
                  "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}},
                 {"Id": "markers", "Status": "Enabled", "ExpiredObjectDeleteMarker": True}]}}
     if get(resources, "Logs", "Properties") != logs:
-        yield "foundation: the logs must be private, encrypted and gone after a day, so that the bucket is empty before the removal"
+        yield "foundation: the logs must be private, encrypted and expire at the shortest term with their versions and markers, so that none stays more than four days"
     delivery = {"Service": "delivery.logs.amazonaws.com"}
     source = {"aws:SourceAccount": ref("AWS::AccountId")}
     policies = {
