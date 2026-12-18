@@ -3,6 +3,14 @@ val testSources = extensions.getByType<SourceSetContainer>().named("test")
 // The circuit of a run decides with Resilience4j. The platform of Spring Boot does not manage its version.
 dependencies {
     "implementation"("io.github.resilience4j:resilience4j-circuitbreaker:2.4.0")
+    "testImplementation"("org.yaml:snakeyaml")
+}
+
+// The contract tests read the private contract of the service.
+tasks.withType<Test>().configureEach {
+    val contracts = rootProject.layout.projectDirectory.dir("contracts")
+    inputs.dir(contracts).withPropertyName("contracts").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("publicContracts", contracts.asFile.absolutePath)
 }
 
 // The two suites of the orders run by name. Outside them, test runs the rest of the module.
