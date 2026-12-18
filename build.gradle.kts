@@ -133,6 +133,18 @@ tasks.register("integrationTest") {
     dependsOn(":app:integrationTest")
 }
 
+tasks.register("acceptanceTest") {
+    group = "verification"
+    description = "Run the cases CA1 to CA6, R7 and the day of the package in turns of their own"
+    dependsOn(":app:acceptanceTest")
+}
+
+tasks.register("sessionTest") {
+    group = "verification"
+    description = "Check that each session keeps its own turns, evidence and keys when it runs the cases"
+    dependsOn(":app:sessionTest")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>

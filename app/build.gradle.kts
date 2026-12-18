@@ -55,10 +55,10 @@ val officialInputsCheck = tasks.register("officialInputsCheck") {
 tasks.named("check") { dependsOn(officialInputsCheck) }
 
 // Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test. The queue, the
-// replay, the orders and the Kafka delivery have their own tasks below, so each of their classes runs in exactly one
-// task.
+// replay, the orders, the Kafka delivery and the cases of the console have their own tasks below, so each of their
+// classes runs in exactly one task.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery", "integration") }
+    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery", "integration", "acceptance", "session") }
     // OfficialPackageContrastTest reads the two files.
     readsTheOfficialPackage()
 }
@@ -113,6 +113,24 @@ tasks.register<Test>("assignmentTest") {
     testClassesDirs = testSources.get().output.classesDirs
     classpath = testSources.get().runtimeClasspath
     useJUnitPlatform { includeTags("assignment") }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("acceptanceTest") {
+    group = "verification"
+    description = "Run the explicit cases of the criteria in turns of their own and check their evidence"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("acceptance") }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("sessionTest") {
+    group = "verification"
+    description = "Run the cases over HTTP with several sessions and check that each one keeps its own turn"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("session") }
     shouldRunAfter(tasks.named("test"))
 }
 

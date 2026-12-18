@@ -54,7 +54,8 @@ class SessionApi(private val sessions: Sessions, private val evidence: ObjectPro
         @PathVariable runId: String,
     ): Map<String, Any?> {
         val run = sessions.ownedRun(session, runId)
-        return evidence.getIfAvailable()?.of(run.runId)
+        // Each service that keeps evidence answers for its own runs and the others answer null.
+        return evidence.orderedStream().map { it.of(run.runId) }.filter { it != null }.findFirst().orElse(null)
             ?: (document(run) + mapOf("status" to "processing", "mode" to "live", "source" to "scenario"))
     }
 
