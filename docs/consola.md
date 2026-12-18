@@ -95,6 +95,7 @@ La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un pr
 | Reproducción | Misma evidencia después de recargar, y rechazo de un evento que llega a una reproducción abierta en otra página |
 | Borrador | Texto, foco y cursor conservados mientras el turno cambia |
 | Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados en las ocho vistas |
+| SCN-010 | Dos recorridos completos: uno solo con teclado (Tab, Mayús+Tab, Enter, Escape, flechas y tipeo, sin ningún clic) y otro con toques en una pantalla de 320 px. Cada uno abre el turno, registra una llegada y un triage escribiendo sus campos, mueve el reloj por segundos, por paso y hasta una hora, activa la caída y el modo «Sin conexión» del simulador, pausa, restaura, concilia y reanuda con su confirmación, y ejecuta CA1 a CA6. Después de cada acción compara la pantalla con la API y con los valores que dan los criterios, escritos en la prueba |
 
 Cada caso comprueba además que la página no viole la política de contenido, no falle en un script y no pida nada a otro servidor.
 

@@ -75,7 +75,7 @@ Tres vistas de la consola operan lo anterior. Ninguna calcula un resultado: mues
 - `CaseRunAcceptanceTest` (suite `acceptanceTest`) ejecuta cada caso sobre almacenes en memoria y valida cada documento contra el contrato.
 - `CaseSessionHttpTest` (suite `sessionTest`) llama a la ruta por HTTP con varias sesiones: rechazos, repetición de clave, aislamiento de la evidencia entre sesiones y cuota de turnos.
 - `w5_boxes`, `w6_recovery` y `w7_cases` (suite `componentTest`, en `web/tests/component`) operan las tres vistas contra un servicio simulado en la frontera HTTP, y `dispatch` y `cases` (en `web/tests`) prueban sus funciones de apoyo.
-- `qa/e2e/console.test.mjs` (suite `e2eTest`) opera las tres vistas en un navegador contra el producto levantado: CA1 a CA4 y R7 desde Casos, CA5 y CA6 contra el simulador de Camas, tres clics sobre una sola solicitud de box y el recorrido de la caída, la pausa, las dos horas, la restauración, la conciliación y la reanudación.
+- `qa/e2e/console.test.mjs` (suite `e2eTest`) opera las tres vistas en un navegador contra el producto levantado: CA1 a CA4 y R7 desde Casos, CA5 y CA6 contra el simulador de Camas, tres clics sobre una sola solicitud de box y el recorrido de la caída, la pausa, las dos horas, la restauración, la conciliación y la reanudación. Dos recorridos de SCN-010, uno solo con teclado y otro con toques a 320 px, repiten ese recorrido con eventos y reloj y ejecutan CA1 a CA6 desde la consola.
 
 ## Límites declarados
 
