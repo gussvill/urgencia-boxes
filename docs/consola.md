@@ -86,14 +86,19 @@ La suite está en `qa/e2e`. Levanta el producto completo con `./dev up` en un pr
 | Ejemplos | Escenario `queue`: la cola y las alertas de las 11:05 tal como las carga el servicio, y una atención iniciada desde el detalle. Escenario `saturation`: su alerta de las 10:55 y la siguiente a las 11:55 |
 | SCN-032 | Otra página abre un turno: la consola lo avisa, detiene las acciones y lo muestra cuando la persona lo pide. Una lectura del turno anterior que llega después no cambia el turno visible. Un evento sin respuesta no se reenvía al turno que abrió la otra página |
 | Visita completa | Alta y hospitalización desde las acciones preparadas en la cola |
+| W5 | Con el simulador en «Éxito», tres clics seguidos sobre «Solicitar el siguiente box» envían una sola solicitud, con un intento, y la visita queda con su reserva |
+| W5 y W7, CA5 | El caso CA5 desde la consola contra el simulador del producto: tres intentos, dos reintentos, reserva confirmada con su titular y sin aviso de pendiente. La vista Camas, la Actividad y el historial del servicio dicen lo mismo |
+| W5 y W7, CA6 | El caso CA6 desde la consola: tres intentos, duda pendiente con un solo aviso, sin cierre ofrecido y con las mismas cifras en pantalla y en el servicio |
+| W6 | Caída, pausa, avance de dos horas con su aviso, llegada durante la pausa, restauración, conciliación y reanudación explícita. Los tres indicadores cambian por separado y coinciden con lo que informa el servicio |
+| W7 | CA1 a CA4 y R7 desde la vista Casos, cada uno con sus comprobaciones iguales a la evidencia del servicio. La jornada queda bloqueada con su motivo. Repetir CA1 abre otra ejecución y la primera se sigue leyendo con su evidencia. Comparación de ejecuciones y exportación |
 | Importación | Archivo inválido sin cambio de turno, corrección y envío, y archivo con exactamente 2 MiB y 5000 líneas |
 | Reproducción | Misma evidencia después de recargar, y rechazo de un evento que llega a una reproducción abierta en otra página |
 | Borrador | Texto, foco y cursor conservados mientras el turno cambia |
-| Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados |
+| Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados en las ocho vistas |
 
 Cada caso comprueba además que la página no viole la política de contenido, no falle en un script y no pida nada a otro servidor.
 
-La consola no ofrece los escenarios `retry` ni `outage`, que dependen de la asignación de boxes. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
+La consola no ofrece los escenarios `retry` ni `outage` al iniciar un turno. Los fallos del simulador se configuran en la vista Camas, la caída en la vista Recuperación y los casos CA5 y CA6 en la vista Casos. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
 
 ## Límites conocidos
 

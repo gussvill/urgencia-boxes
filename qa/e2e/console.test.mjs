@@ -653,6 +653,10 @@ describe('Console over the running product', () => {
     await record(page, { type: 'Llegada', patient: 'PAC-103', time: '00:50:00' })
     await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
     await goTo(page, 'Camas')
+    // The normal mode of the simulator draws its failures, so the number of attempts is fixed by choosing the mode of the success.
+    await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
+    await button(page, 'Aplicar el modo').click()
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Éxito'))
     const sent = []
     page.on('request', (request) => {
       if (request.method() === 'POST' && request.url().endsWith('/api/v1/dispatches')) sent.push(request.headers()['idempotency-key'])

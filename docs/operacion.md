@@ -73,11 +73,12 @@ Tres vistas de la consola operan lo anterior. Ninguna calcula un resultado: mues
 - `CaseRunAcceptanceTest` (suite `acceptanceTest`) ejecuta cada caso sobre almacenes en memoria y valida cada documento contra el contrato.
 - `CaseSessionHttpTest` (suite `sessionTest`) llama a la ruta por HTTP con varias sesiones: rechazos, repetición de clave, aislamiento de la evidencia entre sesiones y cuota de turnos.
 - `w5_boxes`, `w6_recovery` y `w7_cases` (suite `componentTest`, en `web/tests/component`) operan las tres vistas contra un servicio simulado en la frontera HTTP, y `dispatch` y `cases` (en `web/tests`) prueban sus funciones de apoyo.
+- `qa/e2e/console.test.mjs` (suite `e2eTest`) opera las tres vistas en un navegador contra el producto levantado: CA1 a CA4 y R7 desde Casos, CA5 y CA6 contra el simulador de Camas, tres clics sobre una sola solicitud de box y el recorrido de la caída, la pausa, las dos horas, la restauración, la conciliación y la reanudación.
 
 ## Límites declarados
 
 - La rama positiva de D1 (cierre `sealed_absent`, `reauthorize`, autorización de un solo uso) no se prueba ni se ofrece, por decisión del propietario. Camas no la implementa: URG-005 responde `409 closure_unavailable` y `409 closure_not_proven`.
-- CA5 y CA6 se prueban con un doble de Asignaciones que contesta lo que dice la prueba.
+- CA5 y CA6 se prueban en Kotlin con un doble de Asignaciones que contesta lo que dice la prueba, y de punta a punta en `e2eTest` con el simulador de Camas. En el modo normal el simulador sortea sus fallos, así que una solicitud puede necesitar más de un intento: la prueba de punta a punta fija el modo «Éxito» cuando cuenta intentos.
 - El paquete oficial de la jornada no se usa: ningún archivo suyo ni su ruta entra al repositorio.
 - La consola no ofrece el cierre definitivo, la ausencia definitiva ni la reautorización, aunque el contrato las nombre.
 - El contrato no permite indicar el turno al que va el modo del simulador ni el control de despachos, así que llegan al turno activo del servicio. Si otra pestaña lo cambió, la consola lo avisa al leer después del envío, pero no lo evita.
