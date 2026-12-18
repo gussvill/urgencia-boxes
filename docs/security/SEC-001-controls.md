@@ -32,7 +32,7 @@ SCN-029 (falta el token CSRF o el turno es de otra sesión) corresponde a los ca
 |---|---|---|---|
 | T1 | `GET /api/v1/runs/{runId}/evidence` responde solo a la sesión dueña. Un turno ajeno y uno inexistente dan el mismo 404 | `Sessions`, `SessionApi` | cuerpos idénticos; el dueño obtiene 200 |
 | T2 | La identidad interna recibida desde fuera (`X-Run-Id`, `X-Session-Id`, `X-Service-Token`) no cambia la sesión ni el turno | `SessionGuard` | las cabeceras falsas no cambian ninguna respuesta |
-| T3 | Repetir una acción con la misma `Idempotency-Key` devuelve su primer resultado; otro contenido da 409. La clave pertenece a la sesión | `Sessions`, tabla `session_action` | repetición, conflicto, la misma clave en dos sesiones y peticiones simultáneas |
+| T3 | Repetir una acción (evento, escenario, avance del reloj o importación) con la misma `Idempotency-Key` devuelve su primer resultado; otro contenido da 409, también si la clave se usó para otra acción. La clave pertenece a la sesión | `Sessions`, tabla `session_action` | repetición, conflicto, la misma clave en dos sesiones y peticiones simultáneas |
 | T4 | Una ruta nueva bajo `/api/v1` exige sesión salvo que se exceptúe de forma explícita | `PublicApiBoundary` | una ruta todavía no publicada da 401 sin sesión |
 
 ## Credenciales de servicio
@@ -90,12 +90,17 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
 - Las escrituras se limitan por sesión y no por dirección: quien abre varias sesiones suma sus límites.
 - Las lecturas no tienen límite por dirección. Una cookie con forma válida, aunque no corresponda a ninguna
   sesión, cuesta una transacción en `bootstrap` y en cada ruta que exige sesión.
-- Solo existe el escenario `empty`; los demás dan 422 mientras ningún escenario cargue eventos al iniciar
-  el turno. El procesador de eventos y el historial por turno ya existen (`docs/eventos.md`).
-- El aislamiento entre sesiones ya se prueba con turnos que reciben eventos por `POST /api/v1/events`: dos
-  sesiones con el mismo paciente y el mismo `event_id` no comparten turno ni clave
-  (`aSessionKnowsNothingOfAnotherSession` en `EventScenariosTest`, que también corre sobre PostgreSQL). Las
-  pruebas con turnos cargados por un escenario o con la cola y las asignaciones se hacen después de
-  integrar los módulos, porque todavía no existen.
+- Existen los escenarios `empty`, `queue` y `saturation`. Los dos últimos cargan sus eventos en la misma
+  transacción que abre el turno (`docs/cola.md`), así que si algo falla no queda turno, clave ni cuota
+  gastada. `retry` y `outage` dan 422 `scenario_unavailable` mientras quien posee las camas no los cargue,
+  sin gastar un turno de la cuota. El procesador de eventos, la cola, las alertas, la importación y el
+  historial por turno ya existen (`docs/eventos.md`, `docs/cola.md`); las asignaciones, no.
+- El aislamiento entre sesiones se prueba con turnos que reciben eventos por `POST /api/v1/events` (dos
+  sesiones con el mismo paciente y el mismo `event_id` no comparten turno ni clave:
+  `aSessionKnowsNothingOfAnotherSession` en `EventScenariosTest`, que también corre sobre PostgreSQL) y con
+  turnos importados o cargados por un escenario: la evidencia de un turno de otra sesión da el mismo 404
+  que un turno inexistente (`QueueHttpTest`, y `PostgresApplicationTest` sobre PostgreSQL). Las pruebas que
+  mezclan la cola con las asignaciones se hacen después de integrar los módulos, porque las asignaciones
+  todavía no existen.
 - La autenticación del broker no forma parte de estos controles.
 - Publicar con HTTPS exige declarar el origen en `urgency.allowed-origins`.
