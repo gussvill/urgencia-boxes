@@ -61,10 +61,13 @@ class BedsAvailability @Autowired constructor(
 
     /**
      * Whether the shared profile serves [run]: a listed turn, or the turn of a session, which Urgencia names when the
-     * session opens it and no deployment can list. Callers check the service credential before, so only a caller with
-     * it can take one of the [sessionRuns] places.
+     * session opens it and no deployment can list, or a bare canonical UUID, the name the collection of Camas gives to
+     * its turn. Callers check the service credential before, so only a caller with it can take one of the
+     * [sessionRuns] places.
      */
-    private fun served(run: String): Boolean = run in turns || SESSION_RUN.matches(run) && admits(run)
+    private fun served(run: String): Boolean = run in turns || unlisted(run) && admits(run)
+
+    private fun unlisted(run: String): Boolean = SESSION_RUN.matches(run) || BARE_RUN.matches(run)
 
     /**
      * A session turn used within the idle time keeps its place and is served without asking the store. Any other one
@@ -79,7 +82,7 @@ class BedsAvailability @Autowired constructor(
         if ((places[run] ?: Instant.MIN) < since) {
             if (listedAt.let { it == null || now >= it + RELIST }) {
                 simulator.recent(idle).forEach { (stored, age) ->
-                    if (SESSION_RUN.matches(stored)) places.merge(stored, now - age) { known, listed -> maxOf(known, listed) }
+                    if (unlisted(stored)) places.merge(stored, now - age) { known, listed -> maxOf(known, listed) }
                 }
                 listedAt = now
             }
@@ -208,5 +211,8 @@ class BedsAvailability @Autowired constructor(
 
         /** The name a session gives to its turn: `run-` and a random UUID in its canonical lowercase form. */
         val SESSION_RUN = Regex("^run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+        /** A random UUID alone, in its canonical lowercase form, as the collection of Camas names a turn. */
+        val BARE_RUN = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     }
 }

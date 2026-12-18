@@ -114,6 +114,69 @@ class BedsSessionRunTest {
         }
     }
 
+    // The collection of Camas in the plan names its turn with a bare canonical UUID, without the prefix of a session.
+
+    @Test
+    @Tag("SCN-020")
+    fun aBareCanonicalUuidIsServedWithTheServiceCredential() {
+        for (runs in listOf("run-a,run-b", "")) {
+            val beds = shared(runs)
+            val bare = UUID.randomUUID().toString()
+            val own = headers(bare, credential)
+            assertEquals(200, beds.status(own).statusCode.value(), runs)
+            assertEquals(200, beds.assign(own, body).statusCode.value(), runs)
+            assertEquals(1, (beds.status(own).body as List<*>).size, "the reservation stays in its own turn")
+            assertEquals(0, (beds.status(headers("run-$bare", credential)).body as List<*>).size, "run-<UUID> is another turn")
+            assertTrue(beds.authorizes(headers(null, credential), bare), "the internal controls serve it too")
+            assertTrue(beds.authorizes(headers(bare, credential), bare))
+            assertFalse(beds.authorizes(headers(session, credential), bare), "the claimed turn must be the same")
+        }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aBareCanonicalUuidWithoutTheServiceCredentialIsRefused() {
+        val beds = shared()
+        val bare = UUID.randomUUID().toString()
+        for (tokens in listOf(emptyArray(), arrayOf(""), arrayOf("another-credential"), arrayOf(credential, credential))) {
+            val other = headers(bare, *tokens)
+            assertEquals(403, beds.status(other).statusCode.value(), tokens.joinToString())
+            assertEquals(403, beds.assign(other, body).statusCode.value(), tokens.joinToString())
+            assertEquals(403, beds.unsupportedMediaType(other).statusCode.value(), tokens.joinToString())
+            assertFalse(beds.authorizes(headers(null, *tokens), bare), tokens.joinToString())
+        }
+        assertEquals(0, (beds.status(headers(bare, credential)).body as List<*>).size, "a refusal reserves nothing")
+        val isolated = BedsAvailability("isolated", "ephemeral", "success", "", "")
+        assertEquals(403, isolated.status(headers(bare, credential)).statusCode.value())
+        assertFalse(isolated.authorizes(headers(null, credential), bare))
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aUuidThatIsNotCanonicalIsRefusedEvenWithTheServiceCredential() {
+        val beds = shared()
+        val uuid = UUID.randomUUID().toString()
+        val names = listOf(
+            uuid.uppercase(), uuid.replaceFirstChar { 'A' }, uuid.replace("-", ""), "{$uuid}", "urn:uuid:$uuid", " $uuid",
+            "$uuid ", "$uuid-x", uuid.dropLast(1), uuid + "0", uuid.replaceFirst('-', '_'), uuid.replaceFirstChar { 'g' },
+        )
+        for (name in names) {
+            assertEquals(403, beds.status(headers(name, credential)).statusCode.value(), name)
+            assertEquals(403, beds.assign(headers(name, credential), body).statusCode.value(), name)
+            assertFalse(beds.authorizes(headers(null, credential), name), name)
+        }
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun aBareCanonicalUuidTakesOneOfThePlacesOfTheSessionTurns() {
+        val beds = limited(1)
+        val bare = UUID.randomUUID().toString()
+        assertEquals(200, served(beds, bare))
+        assertEquals(403, served(beds, session()), "the only place is taken")
+        assertEquals(200, served(beds, "run-a"), "a listed turn needs no place")
+    }
+
     @Test
     @Tag("SCN-020")
     fun theListedTurnsStillWorkAndTheIsolatedProfileStillTakesNoTurn() {
