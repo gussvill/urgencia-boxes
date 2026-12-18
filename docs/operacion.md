@@ -43,13 +43,43 @@ La cola, los avisos y el historial se leen por separado y deben tener la misma r
 
 Una evidencia `passed` lleva exactamente las comprobaciones del contrato del caso y, además, el cumplimiento de su forma (cuatro posiciones y tres avisos `overdue` en CA1 y CA2, por ejemplo). Si una comprobación o la forma falla, el estado es `failed` y lleva un motivo.
 
+## La consola
+
+Tres vistas de la consola operan lo anterior. Ninguna calcula un resultado: muestran lo que responde el servicio, y cada acción lleva su propia clave de idempotencia, como las demás (`docs/consola.md`).
+
+### Camas
+
+- **Simulador.** Un selector con Normal, Éxito, «Falla dos veces y luego responde», «Sin conexión», «Respuesta perdida» y «Sin capacidad», y el botón «Aplicar el modo» (`POST /api/v1/simulation`). El modo vale para el turno activo y no pide ningún box. La ausencia definitiva (`sealed_absent`) no se ofrece. Si se pierde la respuesta, la consulta compara el modo de la cola con el pedido.
+- **Siguiente box.** «Solicitar el siguiente box» envía `POST /api/v1/dispatches` con el turno y la revisión que la persona ve. Mientras la acción no tiene resultado, otro clic no envía nada. El botón queda detenido, con su razón, si los despachos están en pausa, si la protección de camas está abierta, si el turno es una reproducción o si ninguna visita es elegible. Si el servicio rechaza la solicitud por desactualizada (`409 stale_dispatch`), la consola vuelve a leer la cola y no reserva nada.
+- **Solicitudes de box.** Una tabla con la solicitud, la visita, los intentos, la respuesta, el titular o el pendiente y el aviso. Cada solicitud se lee con `GET /api/v1/dispatches/{operationId}`, solo mientras la vista está a la vista y cada vez que cambia la revisión. Sin lectura, la fila usa lo que dice la cola y lo marca. Una reserva confirmada muestra el box y la visita titular; una solicitud en curso, que todavía no hay titular; una duda, la visita pendiente con su aviso `pending_box`; y una capacidad agotada, que no prueba que no exista una reserva anterior ni una caída general.
+- **Anuncios.** Una reserva confirmada se anuncia una vez, cuando la visita recibe su box; una duda no se anuncia como reserva.
+
+### Recuperación
+
+- **Indicadores.** La caída simulada de Camas, la pausa de los despachos y la protección de camas son tres indicadores con su propio texto, y las solicitudes con retención o duda se listan con el motivo de cada una. Ninguno depende del color.
+- **Acciones.** Activar la caída, pausar, restaurar el servicio, conciliar y reanudar usan `POST /api/v1/control`. Restaurar no cierra la protección ni levanta la pausa; conciliar no reanuda; reanudar pide una confirmación propia, devuelve el foco a su botón y no envía ninguna orden.
+- **Sonda.** `409 probe_not_due` dice cuánto esperar y que no se consultó nada. `503 probe_failed` es un resultado: la protección sigue abierta y la siguiente conciliación es una acción nueva, con otra clave.
+- **Respuesta perdida.** La consulta compara la pausa, la protección y la caída con lo que la página vio al enviar. Si algo cambió, ofrece dar la acción por terminada; si no, ofrece reenviarla con la misma clave.
+
+### Casos
+
+- **Ejecución.** Se elige uno de CA1 a CA6, R7 o la jornada, con su entrada a la vista, y «Ejecutar el caso elegido» pide confirmación antes de enviar `POST /api/v1/cases/{caseId}`. El turno del caso pasa a ser el activo; el anterior queda como estaba.
+- **Evidencia.** Cada ejecución muestra el caso, el turno, la revisión, el resultado (aprobado, no aprobado, en proceso o bloqueado), la entrada, la tabla de lo esperado y lo observado, las diferencias, la cola y los avisos de ese turno. Se lee con `GET /api/v1/runs/{runId}/evidence`, se vuelve a leer cuando cambia la revisión del turno activo y a petición. Un caso bloqueado muestra su motivo y nunca se cuenta como aprobado.
+- **Repetición.** Repetir un caso abre otro turno. La pestaña recuerda sus ejecuciones (hasta 50, en `sessionStorage`) para volver a leer una anterior con la evidencia que el servicio guardó, sin mezclar visitas, recuentos ni resultados.
+- **Comparación y exportación.** «Comparar ejecuciones» lee la evidencia de cada una y muestra su resultado, las comprobaciones correctas y las diferencias. «Exportar la evidencia» descarga un JSON con el caso, el número de ejecución, la entrada y la evidencia tal como la dio el servicio; no lleva claves de sesión ni credenciales.
+
 ## Pruebas
 
 - `CaseRunAcceptanceTest` (suite `acceptanceTest`) ejecuta cada caso sobre almacenes en memoria y valida cada documento contra el contrato.
 - `CaseSessionHttpTest` (suite `sessionTest`) llama a la ruta por HTTP con varias sesiones: rechazos, repetición de clave, aislamiento de la evidencia entre sesiones y cuota de turnos.
+- `w5_boxes`, `w6_recovery` y `w7_cases` (suite `componentTest`, en `web/tests/component`) operan las tres vistas contra un servicio simulado en la frontera HTTP, y `dispatch` y `cases` (en `web/tests`) prueban sus funciones de apoyo.
 
 ## Límites declarados
 
 - La rama positiva de D1 (cierre `sealed_absent`, `reauthorize`, autorización de un solo uso) no se prueba ni se ofrece, por decisión del propietario. Camas no la implementa: URG-005 responde `409 closure_unavailable` y `409 closure_not_proven`.
-- CA5 y CA6 se prueban con un doble de Asignaciones que contesta lo que dice la prueba; la ejecución contra el simulador real de camas es la del e2e de la consola.
+- CA5 y CA6 se prueban con un doble de Asignaciones que contesta lo que dice la prueba.
 - El paquete oficial de la jornada no se usa: ningún archivo suyo ni su ruta entra al repositorio.
+- La consola no ofrece el cierre definitivo, la ausencia definitiva ni la reautorización, aunque el contrato las nombre.
+- El contrato no permite indicar el turno al que va el modo del simulador ni el control de despachos, así que llegan al turno activo del servicio. Si otra pestaña lo cambió, la consola lo avisa al leer después del envío, pero no lo evita.
+- Si se pierde la respuesta de un caso y la persona ve después el turno activo con «Ver el turno activo», esa ejecución no entra en la lista de la pestaña, porque la pestaña no sabe qué caso abrió ese turno. Su evidencia sigue en el servicio.
+- Las solicitudes de box se leen una por una, y solo mientras la vista «Camas» está a la vista.

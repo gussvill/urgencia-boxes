@@ -1,6 +1,6 @@
 # Consola de urgencia
 
-La consola opera el turno activo de la sesión: cola, eventos, reloj, alertas, importación de archivos y actividad. Muestra lo que responde el servicio de Urgencia y no lo recalcula. El orden de la cola, la categoría efectiva, las esperas, los excesos, la siguiente visita elegible, las alertas y los rechazos llegan en las respuestas.
+La consola opera el turno activo de la sesión: cola, eventos, reloj, alertas, importación de archivos, camas, recuperación, actividad y casos. Muestra lo que responde el servicio de Urgencia y no lo recalcula. El orden de la cola, la categoría efectiva, las esperas, los excesos, la siguiente visita elegible, las alertas y los rechazos llegan en las respuestas.
 
 Las pruebas de componente simulan el servicio en la frontera HTTP. Las de extremo a extremo usan el producto completo.
 
@@ -24,7 +24,12 @@ npm run contract
 | `recordEvent` | Registrar un evento confirmado |
 | `advanceClock` | Avanzar el reloj |
 | `importEvents` | Enviar un archivo JSONL a un turno nuevo |
-| `readEvidence` | Leer el resultado por línea y los cortes de una reproducción |
+| `readEvidence` | Leer el resultado por línea y los cortes de una reproducción, y la evidencia de cada caso |
+| `urgenciaSetSimulation` | Elegir el modo del simulador de camas del turno activo |
+| `startDispatch` | Pedir el box de la primera visita elegible de la revisión que se ve |
+| `readDispatch` | Leer qué fue de cada solicitud de box |
+| `controlDispatch` | Activar la caída, pausar, restaurar, conciliar y reanudar los despachos |
+| `runCase` | Ejecutar CA1 a CA6, R7 o la jornada en un turno propio |
 
 ## Comportamiento
 
@@ -34,6 +39,7 @@ npm run contract
 - **Errores.** Se muestran en español según el código del servicio, junto con ese código y su referencia. Un campo inválido recibe el foco y la región de anuncios dice que la acción no se envió. Sin conexión quedan visibles los últimos datos con su revisión, y las lecturas se espacian hasta 30 segundos.
 - **Importación.** Antes de enviar se revisan el tamaño, la cantidad de líneas, la codificación UTF-8 y que cada línea sea un objeto JSON. Los campos los valida el servicio. Como su error no trae línea ni campo, la consola compara el archivo con el contrato después del rechazo y señala lo que no cumple. La fecha sin zona es el formato del archivo del desafío, y así lo dice. Mientras el servicio procesa el archivo, la cabecera avisa que la cola y las alertas pueden estar incompletas.
 - **Reproducción.** Es de solo lectura. Los cortes de las 12:00 y las 18:37 llegan ya calculados y cambiar entre ellos no pide datos.
+- **Camas, recuperación y casos.** Las vistas «Camas», «Recuperación» y «Casos» siguen las mismas reglas de acción única, clave propia y consulta antes de reenviar. «Casos» no depende de un turno: abre uno nuevo y lo deja activo. Lo que hace cada una está en `docs/operacion.md`.
 - **Lectura accesible.** Hay una sola región de anuncios: una nueva cabeza de cola, un ascenso, una alerta, una respuesta que tarda más de 2 segundos o el resultado de una acción se anuncian una vez. El paso del tiempo no se anuncia. Todos los estados tienen texto.
 
 ## Pruebas de componente
@@ -58,6 +64,9 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 | W2 | `scn_003_repeated_event.test.tsx` | Dos líneas aceptadas, un rechazo, un duplicado y una visita en cola |
 | W3 | `w3_import_errors.test.tsx` | Archivos rechazados, corrección y reintento |
 | W4 | `scn_001`, `scn_002` y `scn_007` | Reloj, ascenso y alertas |
+| W5 | `w5_boxes.test.tsx` | Simulador, una sola solicitud de box por clic, reserva reconocida una vez, duda con alerta, capacidad agotada, bloqueos y respuestas perdidas |
+| W6 | `w6_recovery.test.tsx` | Caída, pausa y protección como estados distintos, dos horas de reloj con avisos, eventos durante la caída, conciliación y reanudación explícita |
+| W7 | `w7_cases.test.tsx` | Cada caso desde la consola, evidencia, repetición sin mezclar ejecuciones, comparación, exportación, caso bloqueado y respuestas perdidas |
 | W8 y A1 a A3 | `w8_connection.test.tsx`, `replay_and_access.test.tsx` | Conexión perdida, teclado, anuncios, foco y reproducción tras recargar |
 
 ## Pruebas de extremo a extremo
