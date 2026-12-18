@@ -13,6 +13,7 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields
 import com.tngtech.archunit.library.GeneralCodingRules
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices
+import java.util.concurrent.ConcurrentHashMap
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertThrows
 
@@ -37,14 +38,22 @@ object ServiceRules {
         "org.springframework..", "jakarta..", *jdbc, "java.net.http..", "org.apache.kafka..", "io.github.resilience4j..",
     )
 
-    /** The production classes of a service: compiled main sources only, no tests and no libraries. */
+    /** The classes of each service, imported once per test run: they do not change while it runs. */
+    private val imported = ConcurrentHashMap<String, JavaClasses>()
+
+    /**
+     * The production classes of a service: compiled main sources only, no tests and no libraries. Every test of a rule
+     * class gets the same import instead of reading and resolving the classes again.
+     */
     fun product(module: String): JavaClasses {
         require(module in services) { module }
-        return ClassFileImporter()
-            .withImportOption(ImportOption.DoNotIncludeTests())
-            .withImportOption(ImportOption.DoNotIncludeJars())
-            .importPackages("dev.urgencia.$module")
-            .also { assertTrue(it.size > 0, "No production class of $module was imported") }
+        return imported.getOrPut(module) {
+            ClassFileImporter()
+                .withImportOption(ImportOption.DoNotIncludeTests())
+                .withImportOption(ImportOption.DoNotIncludeJars())
+                .importPackages("dev.urgencia.$module")
+                .also { assertTrue(it.size > 0, "No production class of $module was imported") }
+        }
     }
 
     /** Checking the rule against the violators must fail and name every one of them, so the rule is not vacuous. */
