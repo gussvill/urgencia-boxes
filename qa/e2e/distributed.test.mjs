@@ -28,6 +28,15 @@ const titles = {
 const at = (time) => `2026-12-16T${time}:00-03:00`
 const seconds = (wire) => Date.parse(wire) / 1000
 const key = () => `qa-${randomBytes(8).toString('hex')}`
+// The headers that tell when an answer was sent: two answers a moment apart may differ in them and still be alike.
+const instants = new Set(['date', 'expires', 'last-modified', 'age'])
+/** An answer as a client can tell it from another one: its status, its body and its headers, but not its instant. */
+const timeless = ({ status, body, headers }) => ({
+  status,
+  body,
+  headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !instants.has(name))),
+  names: Object.keys(headers).sort(),
+})
 
 /**
  * The oracle of D1: between the two readings the clock of the shift and the wait of PAC-103 moved exactly 7200 s.
@@ -198,14 +207,15 @@ describe('Distributed faults over an isolated stack', () => {
     assert.deepEqual(queueB.items.map((item) => [item.patientId, item.boxStatus, item.box]), [['PAC-103', 'unassigned', null]])
     assert.deepEqual([queueB.pendingOperations, queueB.simulationMode], [[], 'offline'])
     assert.deepEqual([queueA.simulationMode, queueA.circuitOpen], ['success', false])
+    assert.ok(operationId && order.box, `the order has no box: ${JSON.stringify(order)}`)
     assert.doesNotMatch(JSON.stringify(await b.read('history')), new RegExp(operationId))
     assert.doesNotMatch(JSON.stringify(await b.read('history')), new RegExp(order.box))
 
-    // A resource of the other session answers exactly as one that does not exist.
+    // A resource of the other session answers as one that does not exist, header for header but for its instant.
     const foreign = await b.get(`dispatches/${operationId}`)
     const missing = await b.get(`dispatches/op-${randomBytes(16).toString('hex')}`)
     assert.deepEqual([foreign.status, foreign.body], [404, { code: 'not_found' }])
-    assert.deepEqual(foreign, missing)
+    assert.deepEqual(timeless(foreign), timeless(missing))
     const foreignRun = await b.get(`runs/${queueA.runId}/evidence`)
     const missingRun = await b.get(`runs/run-${randomBytes(16).toString('hex')}/evidence`)
     assert.deepEqual([foreignRun.status, foreignRun.body], [missingRun.status, missingRun.body])
@@ -370,14 +380,17 @@ describe('Distributed faults over an isolated stack', () => {
     assert.equal((await client.read('history')).metrics.attempts, 3)
   })
 
-  scenario('the D1 oracle fails on a shift whose clock and wait moved 10800 s', async () => {
+  scenario('the D1 oracle fails on a shift whose clock and wait moved 10800 s, and on a wait that did not follow its clock', async () => {
     const client = await session()
     await client.waiting('PAC-103', '01:00', 2)
     const start = await client.read('queue')
     await client.advance(10800)
     const end = await client.read('queue')
     assert.equal(seconds(end.simulatedAt) - seconds(start.simulatedAt), 10800)
-    assert.throws(() => twoHoursApart(start, end), /exactly 7200 s/)
+    assert.throws(() => twoHoursApart(start, end), /the clock did not move exactly 7200 s/)
+    // The same reading with its clock put 7200 s after the start: the clock holds, the wait of PAC-103 does not.
+    const clockOnly = { ...end, simulatedAt: new Date((seconds(start.simulatedAt) + 7200) * 1000).toISOString() }
+    assert.throws(() => twoHoursApart(start, clockOnly), /the wait of PAC-103 did not grow exactly 7200 s/)
   })
 
   scenario('SCN-036 CB1 keeps the protection open through a restart, refuses early probes and lets one of several concurrent probes close it without lifting the pause', async () => {
