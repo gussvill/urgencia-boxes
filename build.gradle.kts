@@ -9,6 +9,7 @@ import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.tasks.options.Option
 import org.gradle.build.event.BuildEventsListenerRegistry
+import org.gradle.process.ExecOperations
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.OperationCompletionListener
 import org.gradle.tooling.events.task.TaskFinishEvent
@@ -47,6 +48,30 @@ abstract class TaskTimes : BuildService<BuildServiceParameters.None>, OperationC
 /** Where a script tells Gradle what it wants to hear of the tasks of the build. */
 abstract class BuildEvents @Inject constructor(val registry: BuildEventsListenerRegistry)
 
+// The console Gradle writes when it has no terminal prints the header of every task: when the task first prints, when
+// it ends, or once it has run 30 s without printing. A task that prints after another task printed gets its header
+// again, and the measurement reads each suite under exactly one header. So a task prints what it has to say when it
+// ends only if it ends within 20 s of its start; the output of a longer one is printed when the build ends, after every
+// header. The suites whose evidence is their own output (webCheck, webCoverageVerify, startupTest, securityTest) print
+// it always, and the build gives them the conditions for it to be one block: short, or alone.
+abstract class TaskOutput : BuildService<BuildServiceParameters.None>, AutoCloseable {
+    private val deferred = ConcurrentLinkedQueue<String>()
+    private val logger = Logging.getLogger(TaskOutput::class.java)
+
+    fun tell(path: String, startedAt: Long, text: String) {
+        if (text.isEmpty()) return
+        val seconds = (System.nanoTime() - startedAt) / 1e9
+        if (seconds < 20) logger.lifecycle(text) else deferred.add("Output of $path, which ran %.1f s:\n%s".format(seconds, text))
+    }
+
+    override fun close() {
+        deferred.forEach { logger.lifecycle(it) }
+    }
+}
+
+val taskOutput = gradle.sharedServices.registerIfAbsent("taskOutput", TaskOutput::class) {}
+val printsItsEvidence = setOf("webCheck", "startupTest", "securityTest")
+
 objects.newInstance<BuildEvents>().registry.onTaskCompletion(
     gradle.sharedServices.registerIfAbsent("taskTimes", TaskTimes::class) {},
 )
@@ -83,9 +108,10 @@ subprojects {
         useJUnitPlatform()
         maxParallelForks = 1
         testLogging { events("failed", "skipped") }
-        // A test JVM prints two things outside its tests: the warning of class sharing, because the coverage agent is on
-        // the boot class path, and the log of Spring Boot closing its server at exit. The log a measurement keeps is only
-        // the last 64 KiB of the build, so neither is printed.
+        // A test JVM prints two things outside its tests: the warning of class sharing, because an agent is on the boot
+        // class path, and the log of Spring Boot closing at exit. Both reach Gradle after the task ends, and with the
+        // modules in parallel the console shows them under another running task and repeats its header, while the
+        // measurement reads each suite under one header. So neither is printed.
         jvmArgs("-Xshare:off")
         systemProperty("logging.level.org.springframework.boot.tomcat.GracefulShutdown", "WARN")
     }
@@ -187,6 +213,11 @@ val controlledTests = controlledChanges.map { control ->
     }
 }
 
+// With the modules in parallel, the three PIT runs, four minions each, would share the four CPUs of an instance; one
+// after another each one keeps them.
+project(":assignments").tasks.matching { it.name == "pitest" }.configureEach { mustRunAfter(":app:pitest") }
+project(":beds").tasks.matching { it.name == "pitest" }.configureEach { mustRunAfter(":assignments:pitest") }
+
 dependencies {
     kover(project(":app"))
     kover(project(":assignments"))
@@ -208,15 +239,79 @@ kover {
     }
 }
 
+// The modules build in parallel (gradle.properties). Gradle prints the output of a task in pieces as it arrives, so every
+// command of this project keeps its output and gives it in one piece when it ends (see TaskOutput). A command that
+// failed prints at once and fails the task.
+tasks.withType<Exec>().configureEach {
+    val output = java.io.ByteArrayOutputStream()
+    standardOutput = output
+    errorOutput = output
+    isIgnoreExitValue = true
+    usesService(taskOutput)
+    val service = taskOutput
+    var startedAt = 0L
+    doFirst { startedAt = System.nanoTime() }
+    doLast {
+        val text = output.toString(Charsets.UTF_8).trimEnd()
+        val code = executionResult.get().exitValue
+        when {
+            code != 0 -> {
+                if (text.isNotEmpty()) logger.lifecycle(text)
+                throw GradleException("$path: the command ended with exit code $code")
+            }
+            name in printsItsEvidence -> if (text.isNotEmpty()) logger.lifecycle(text)
+            else -> service.get().tell(path, startedAt, text)
+        }
+    }
+}
+
 val webInstall = tasks.register<Exec>("webInstall") {
     workingDir("web")
     commandLine("npm", "ci", "--no-audit", "--no-fund")
     if (gradle.startParameter.isOffline) environment("NPM_CONFIG_OFFLINE", "true")
 }
-val webCoverageVerify = tasks.register<Exec>("webCoverageVerify") {
+// The coverage run of the console takes longer than Gradle waits before it prints the header of a silent task, beside
+// the modules. So it keeps its output, and webCoverageVerify, which only reads it, prints it under its own header in one
+// block and fails if the run failed.
+abstract class WebCoverage @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Internal
+    abstract val web: DirectoryProperty
+
+    @get:Internal
+    abstract val record: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val output = java.io.ByteArrayOutputStream()
+        val result = exec.exec {
+            workingDir(web.get().asFile)
+            commandLine("npm", "run", "test:coverage")
+            standardOutput = output
+            errorOutput = output
+            isIgnoreExitValue = true
+        }
+        val file = record.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("${result.exitValue}\n" + output.toString(Charsets.UTF_8).trimEnd())
+    }
+}
+val webCoverageRecord = layout.buildDirectory.file("qa/web-coverage.txt")
+val webCoverage = tasks.register<WebCoverage>("webCoverage") {
+    description = "Run the tests of the console with their coverage thresholds; webCoverageVerify gives the result"
     dependsOn(webInstall)
-    workingDir("web")
-    commandLine("npm", "run", "test:coverage")
+    web.set(layout.projectDirectory.dir("web"))
+    record.set(webCoverageRecord)
+    doNotTrackState("The run is read by webCoverageVerify of the same build")
+}
+val webCoverageVerify = tasks.register("webCoverageVerify") {
+    description = "Print the coverage run of the console and fail if a test or a threshold failed"
+    dependsOn(webCoverage)
+    val record = webCoverageRecord
+    doLast {
+        val (code, text) = record.get().asFile.readText().split("\n", limit = 2).let { it[0].toInt() to it.getOrElse(1) { "" } }
+        if (text.isNotEmpty()) logger.lifecycle(text)
+        if (code != 0) throw GradleException("$path: the coverage run of the console ended with exit code $code")
+    }
 }
 val webCheck = tasks.register<Exec>("webCheck") {
     dependsOn(webCoverageVerify)
@@ -346,6 +441,162 @@ val moduleEvidence = tasks.register<ModuleEvidence>("moduleEvidence") {
     dependsOn(":app:check", ":assignments:check", ":beds:check")
 }
 
+// QA-002: suites that bring up their own Compose projects, on a loopback port Docker chooses, run in the background
+// from early in the build, beside the module tests and the suites that hold 127.0.0.1:8080. Each one writes its output
+// and its reports under build/qa/isolated, and the tasks of its suites wait for it near the end of the build. A run
+// still going when the build ends is stopped, and it removes its projects before it exits.
+abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, AutoCloseable {
+    interface Parameters : BuildServiceParameters {
+        val directory: DirectoryProperty
+    }
+
+    class Finished(val text: String, val passed: Boolean)
+
+    private val running = java.util.concurrent.ConcurrentHashMap<String, Process>()
+    private val finished = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val logger = Logging.getLogger(BackgroundSuites::class.java)
+
+    private fun file(name: String) = parameters.directory.get().file("build/qa/isolated/$name").asFile
+
+    fun start(name: String, vararg command: String) {
+        val log = file("$name.log")
+        log.parentFile.mkdirs()
+        val process = ProcessBuilder(*command)
+            .directory(parameters.directory.get().asFile)
+            .redirectErrorStream(true)
+            .redirectOutput(log)
+            .apply { environment()["URGENCY_PREBUILT"] = "true" }
+            .start()
+        check(running.putIfAbsent(name, process) == null) { "$name started twice" }
+    }
+
+    /** Waits for a run and gives its output, and whether it ended well. */
+    fun finish(name: String): Finished {
+        val process = checkNotNull(running[name]) { "$name did not start" }
+        val code = process.waitFor()
+        finished.add(name)
+        val text = file("$name.log").readText().trimEnd()
+        return Finished(if (code == 0) text else "$text\n$name ended with exit code $code", code == 0)
+    }
+
+    /**
+     * Waits for a run that writes the reports of several suites, leaves the report of one where the build reads it, and
+     * gives the summary of that suite. A failure prints at once.
+     */
+    fun report(name: String, suite: String): String {
+        val run = finish(name)
+        val source = file("$suite.xml")
+        if (!run.passed || !source.isFile) {
+            logger.lifecycle(run.text)
+            throw GradleException("$suite: the run $name ended without its report")
+        }
+        val target = parameters.directory.get().file("build/suite-reports/$suite.xml").asFile
+        target.parentFile.mkdirs()
+        source.copyTo(target, overwrite = true)
+        val summary = file("$suite.txt")
+        val text = if (summary.isFile) summary.readText().trimEnd() else run.text
+        if (Regex("<(failure|error)\\b").containsMatchIn(source.readText())) {
+            logger.lifecycle(text)
+            throw GradleException("$suite: some cases failed, see build/suite-reports/$suite.xml")
+        }
+        return text
+    }
+
+    /**
+     * Stops the runs still going when the build ends, which remove their stacks first. A run whose suites never read it,
+     * because the build failed before, prints its output here, so that failure does not hide this one.
+     */
+    override fun close() {
+        running.values.filter { it.isAlive }.forEach { it.destroy() }
+        running.values.forEach { if (!it.waitFor(150, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() }
+        running.keys.filter { it !in finished }.sorted().forEach { name ->
+            val log = file("$name.log")
+            val text = if (log.isFile) log.readText().trimEnd() else ""
+            logger.lifecycle("Background run $name, not read by any suite (exit code ${running.getValue(name).exitValue()}):\n$text")
+        }
+    }
+}
+
+abstract class Commands @Inject constructor(val exec: ExecOperations)
+
+val backgroundSuites = gradle.sharedServices.registerIfAbsent("backgroundSuites", BackgroundSuites::class) {
+    parameters.directory.set(layout.projectDirectory)
+}
+
+val startSharedStack = tasks.register("startSharedStack") {
+    description = "Start in the background the stack shared by accessibilityTest, loadTest and stressTest"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    usesService(backgroundSuites)
+    doNotTrackState("It starts a live stack")
+    val background = backgroundSuites
+    doLast { background.get().start("shared", "python3", "-B", "qa/isolated/shared.py") }
+}
+
+val startDistributedFaults = tasks.register("startDistributedFaults") {
+    description = "Start in the background the journeys of e2eTest that restart and cut the services of their own stacks"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
+    usesService(backgroundSuites)
+    doNotTrackState("It starts live stacks")
+    val background = backgroundSuites
+    doLast { background.get().start("distributed", "python3", "-B", "qa/isolated/distributed.py") }
+}
+
+tasks.register("accessibilityTest") {
+    group = "verification"
+    description = "Run axe-core in the browser on the empty and active queue, an error, the alerts and the recovery, on " +
+        "desktop and mobile, with a negative control, over the shared stack"
+    dependsOn(startSharedStack)
+    // It waits for the shared stack, so it goes after the suites that hold the root project and 127.0.0.1:8080, and
+    // before e2eTest, which waits for the distributed faults, the longest of the background runs.
+    mustRunAfter("newmanTest", "contractTest")
+    usesService(backgroundSuites)
+    usesService(taskOutput)
+    outputs.file("build/suite-reports/accessibilityTest.xml")
+    outputs.upToDateWhen { false }
+    val background = backgroundSuites
+    val service = taskOutput
+    doLast {
+        val startedAt = System.nanoTime()
+        service.get().tell(path, startedAt, background.get().report("shared", "accessibilityTest"))
+    }
+}
+
+tasks.register("loadTest") {
+    group = "verification"
+    description = "Read the queues of two isolated fictitious shifts with ten k6 readers and hold the thresholds, over the " +
+        "shared stack"
+    dependsOn(startSharedStack)
+    mustRunAfter("newmanTest", "contractTest", "accessibilityTest")
+    usesService(backgroundSuites)
+    usesService(taskOutput)
+    outputs.file("build/suite-reports/loadTest.xml")
+    outputs.upToDateWhen { false }
+    val background = backgroundSuites
+    val service = taskOutput
+    doLast {
+        val startedAt = System.nanoTime()
+        service.get().tell(path, startedAt, background.get().report("shared", "loadTest"))
+    }
+}
+
+tasks.register("stressTest") {
+    group = "verification"
+    description = "Raise the k6 readers to 10, 20 and 30 within the quotas, write meanwhile, and recover the thresholds " +
+        "with ten readers, over the shared stack"
+    dependsOn(startSharedStack)
+    mustRunAfter("newmanTest", "contractTest", "loadTest")
+    usesService(backgroundSuites)
+    usesService(taskOutput)
+    outputs.file("build/suite-reports/stressTest.xml")
+    outputs.upToDateWhen { false }
+    val background = backgroundSuites
+    val service = taskOutput
+    doLast {
+        val startedAt = System.nanoTime()
+        service.get().tell(path, startedAt, background.get().report("shared", "stressTest"))
+    }
+}
+
 tasks.register<Exec>("startupTest") {
     group = "verification"
     description = "Exercise two starts and the isolated service profiles with Docker Compose"
@@ -368,22 +619,59 @@ tasks.register<Exec>("securityTest") {
     doNotTrackState("Live sessions, rows and containers are created on every run")
 }
 
-tasks.register<Exec>("e2eTest") {
+tasks.register("e2eTest") {
     group = "verification"
-    description = "Operate the console in a real browser over the whole product, started with Docker Compose"
-    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
-    // Every suite that starts the product publishes 127.0.0.1:8080.
-    mustRunAfter("startupTest", "securityTest")
-    environment("URGENCY_PREBUILT", "true")
-    commandLine(
-        "node", "--test",
-        "--test-reporter=spec", "--test-reporter-destination=stdout",
-        "--test-reporter=junit", "--test-reporter-destination=build/suite-reports/e2eTest.xml",
-        "qa/e2e/console.test.mjs",
-    )
+    description = "Operate the console in a real browser over the whole product, started with Docker Compose, and add the " +
+        "distributed faults that ran in the background on their own stacks"
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, startDistributedFaults)
+    // Every suite that starts the product publishes 127.0.0.1:8080. This one goes last of them and of the suites of the
+    // shared stack, so the faults started early in the background have the most time to end before it waits for them.
+    mustRunAfter("startupTest", "securityTest", "newmanTest", "contractTest", "stressTest")
+    usesService(backgroundSuites)
+    usesService(taskOutput)
     outputs.file("build/suite-reports/e2eTest.xml")
     // Live containers and a browser are not reproducible inputs, so an earlier report never replaces a run.
     outputs.upToDateWhen { false }
+    val background = backgroundSuites
+    val service = taskOutput
+    val run = objects.newInstance<Commands>()
+    doLast {
+        val startedAt = System.nanoTime()
+        val output = java.io.ByteArrayOutputStream()
+        val console = run.exec.exec {
+            environment("URGENCY_PREBUILT", "true")
+            commandLine(
+                "node", "--test",
+                "--test-reporter=spec", "--test-reporter-destination=stdout",
+                "--test-reporter=junit", "--test-reporter-destination=build/qa/isolated/console.xml",
+                "qa/e2e/console.test.mjs",
+            )
+            standardOutput = output
+            errorOutput = output
+            isIgnoreExitValue = true
+        }
+        val faults = background.get().finish("distributed")
+        val merge = run.exec.exec {
+            commandLine(
+                "python3", "-B", "qa/isolated/report.py", "merge", "build/suite-reports/e2eTest.xml",
+                "build/qa/isolated/console.xml", "build/qa/isolated/distributed.xml",
+            )
+            standardOutput = output
+            errorOutput = output
+            isIgnoreExitValue = true
+        }
+        val text = output.toString(Charsets.UTF_8).trimEnd() + "\n" + faults.text
+        val failed = listOfNotNull(
+            "the console journeys".takeIf { console.exitValue != 0 },
+            "the distributed faults".takeIf { !faults.passed },
+            "the merged report".takeIf { merge.exitValue != 0 },
+        )
+        if (failed.isNotEmpty()) {
+            logger.lifecycle(text)
+            throw GradleException("e2eTest failed in " + failed.joinToString(", "))
+        }
+        service.get().tell(path, startedAt, text)
+    }
 }
 
 tasks.register<Exec>("infrastructureTest") {
@@ -543,4 +831,28 @@ tasks.register<Exec>("contractTest") {
     outputs.file("build/suite-reports/contractTest.xml")
     commandLine("node", "qa/contracts/verify.cjs")
     doNotTrackState("It reads the exchanges of the last newmanTest run")
+}
+
+// startupTest and securityTest are read by the measurement from their own output, which their Python suites give when
+// they end, after minutes. Gradle prints the header of each one once it has run 30 s without printing, and again before
+// that output if another task printed meanwhile (see TaskOutput). So each one runs alone: everything they need, and the
+// start of the stacks in the background, runs before startupTest, and every other task waits for securityTest. The
+// background runs print nothing until their suites read them. The tasks that go before are worked out when Gradle
+// schedules the build.
+val beforeTheSuitesAlone: Set<Task> by lazy {
+    val found = mutableSetOf<Task>(startSharedStack.get(), startDistributedFaults.get())
+    fun needs(task: Task) {
+        task.taskDependencies.getDependencies(task).forEach { if (found.add(it)) needs(it) }
+    }
+    (listOf(tasks.getByName("startupTest"), tasks.getByName("securityTest")) + found.toList()).forEach(::needs)
+    found
+}
+tasks.named("startupTest") { mustRunAfter(java.util.concurrent.Callable { beforeTheSuitesAlone }) }
+allprojects {
+    tasks.configureEach {
+        val task = this
+        if (path != ":startupTest" && path != ":securityTest" && name != "clean") {
+            mustRunAfter(java.util.concurrent.Callable { if (task in beforeTheSuitesAlone) emptyList() else listOf(":securityTest") })
+        }
+    }
 }
