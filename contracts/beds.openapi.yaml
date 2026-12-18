@@ -517,7 +517,8 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Http403:
-      description: Autorización inválida, origen no permitido o CSRF incorrecto.
+      description: Credencial de servicio inválida, o turno que esta instancia no sirve. Un turno de sesión sin plaza libre
+        recibe el mismo 403 y se puede repetir cuando una plaza se libere.
       content:
         application/json:
           schema:
