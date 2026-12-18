@@ -123,8 +123,8 @@ tasks.register("assignmentTest") {
 
 tasks.register("recoveryTest") {
     group = "verification"
-    description = "Recover the orders after stops, races and outages, over a real PostgreSQL"
-    dependsOn(":assignments:recoveryTest", ":app:recoveryTest")
+    description = "Recover the orders after stops, races and outages, and list the turns of the simulator, over a real PostgreSQL"
+    dependsOn(":assignments:recoveryTest", ":app:recoveryTest", ":beds:recoveryTest")
 }
 
 abstract class ModuleEvidence : DefaultTask() {
