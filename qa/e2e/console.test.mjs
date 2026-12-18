@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
 import { address, createProduct, launchBrowser } from './product.mjs'
 import {
-  advanceUntil, alerts, button, chooseFile, confirm, covered, draft, eventually, factsOf, goTo, importFile, lastResult, openShift, read,
-  record, rows, seen, sidewaysScroll, startShift, tabTo, text, visit, watch,
+  advanceUntil, alerts, button, chooseFile, confirm, covered, draft, evidenceOf, eventually, factOf, factsOf, goTo, importFile,
+  lastResult, openShift, read, record, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, visit, watch,
 } from './screen.mjs'
 
 const uncertain = 'No sabemos si el servicio aplicó esta acción.'
@@ -506,6 +506,223 @@ describe('Console over the running product', () => {
     assert.equal((await projections(context)).transitions.length, 1)
   })
 
+  const titles = {
+    CA1: 'CA1 · Orden de la cola',
+    CA2: 'CA2 · Escalada por espera',
+    CA3: 'CA3 · Evento repetido',
+    CA4: 'CA4 · Alta antes del triage',
+    CA5: 'CA5 · Camas con fallos transitorios',
+    CA6: 'CA6 · Camas sin conexión',
+    R7: 'R7 · Saturación',
+    jornada: 'Jornada completa',
+  }
+  const slow = 90_000
+
+  /** The three indicators of the recovery view, as the person reads them. */
+  const indicators = async (page) => [
+    await factOf(page, 'Caída simulada de Camas').textContent(),
+    await factOf(page, 'Pausa de despachos').textContent(),
+    await factOf(page, 'Protección de camas').textContent(),
+  ]
+
+  /** The state of the recovery that the service reports for the three indicators. */
+  async function controls(context) {
+    const { simulationMode, paused, circuitOpen } = await read(context, 'queue')
+    return [simulationMode, paused, circuitOpen]
+  }
+
+  /** The alerts that the service keeps for the active shift. */
+  const alertsOf = async (context) => (await read(context, 'alerts')).items
+
+  /** The box requests of the shift, as the table of the boxes view shows them. */
+  const requestsOf = (page) => rows(page, 'Solicitudes de box')
+
+  journey('W7 runs the cases from the console, reads their evidence and keeps every execution apart', async (context) => {
+    const page = await openShift(context)
+    const runs = []
+    for (const [index, id] of ['CA1', 'CA2', 'CA3', 'CA4', 'R7'].entries()) {
+      await runCase(page, titles[id])
+      const region = evidenceOf(page, id, index + 1)
+      await seen(text(region, 'Aprobado'))
+      runs.push(await currentRun(context))
+      assert.equal((await factsOf(region)).Turno, runs[index])
+      const evidence = await read(context, `runs/${runs[index]}/evidence`)
+      assert.deepEqual([evidence.status, evidence.caseId, evidence.source, evidence.mode], ['passed', id, 'case', 'live'])
+      assert.deepEqual((await rows(page, 'Esperado y observado')).map((cells) => cells.slice(1)),
+        evidence.checks.map(({ expected, observed }) => [expected, observed, 'Sí']))
+      if (id === 'CA1') {
+        assert.deepEqual(await rows(page, 'Cola de la ejecución'), [
+          ['1', 'PAC-103', 'C2', 'Sin box'], ['2', 'PAC-104', raised, 'Sin box'], ['3', 'PAC-101', 'C3', 'Sin box'], ['4', 'PAC-102', 'C4', 'Sin box'],
+        ])
+      }
+    }
+    assert.equal(new Set(runs).size, 5)
+
+    // The day cannot be run here: the case is blocked with its reason, and a block never passes.
+    await runCase(page, titles.jornada)
+    const day = evidenceOf(page, 'jornada', 6)
+    await seen(text(day, 'Bloqueado'))
+    const blocked = await factsOf(day)
+    assert.deepEqual([blocked.Resultado, blocked.Motivo], ['Bloqueado', 'Falta el archivo de jornada.'])
+    const dayRun = await currentRun(context)
+    assert.equal((await read(context, `runs/${dayRun}/evidence`)).status, 'blocked')
+
+    // Repeating a case is another run, and the earlier one is still there with its own evidence.
+    await runCase(page, titles.CA1)
+    const again = evidenceOf(page, 'CA1', 7)
+    await seen(text(again, 'Aprobado'))
+    const repeated = await currentRun(context)
+    assert.equal(new Set([...runs, dayRun, repeated]).size, 7)
+    await button(page, 'Ver la ejecución 1').click()
+    const first = evidenceOf(page, 'CA1', 1)
+    await seen(text(first, 'Aprobado'))
+    assert.equal((await factsOf(first)).Turno, runs[0])
+    assert.equal((await rows(page, 'Ejecuciones de esta pestaña')).length, 7)
+
+    await button(page, 'Comparar ejecuciones').click()
+    await eventually(async () => assert.deepEqual((await rows(page, 'Comparación de ejecuciones')).map((cells) => [cells[2], cells[3]]), [
+      ...runs.map((run) => [run, 'Aprobado']), [dayRun, 'Bloqueado'], [repeated, 'Aprobado'],
+    ]))
+
+    // The export is the evidence of the execution that is on screen, with its case and its input.
+    const link = page.getByRole('link', { name: 'Exportar la evidencia', exact: true })
+    assert.equal(await link.getAttribute('download'), 'evidencia-CA1-ejecucion-1.json')
+    const href = await link.getAttribute('href')
+    const prefix = 'data:application/json;charset=utf-8,'
+    assert.ok(href.startsWith(prefix))
+    const exported = JSON.parse(decodeURIComponent(href.slice(prefix.length)))
+    assert.deepEqual([exported.caseId, exported.execution, exported.evidence.runId, exported.evidence.status], ['CA1', 1, runs[0], 'passed'])
+    assert.doesNotMatch(JSON.stringify(exported), /csrf|cookie/i)
+  })
+
+  journey('W5 W7 runs CA5 from the console and the history matches its three attempts', async (context) => {
+    const page = await openShift(context)
+    await runCase(page, titles.CA5)
+    await seen(text(evidenceOf(page, 'CA5', 1), 'Aprobado'), slow)
+    const run = await currentRun(context)
+    const evidence = await read(context, `runs/${run}/evidence`)
+    assert.deepEqual([evidence.status, evidence.caseId], ['passed', 'CA5'])
+    assert.deepEqual((await rows(page, 'Esperado y observado')).map((cells) => cells.slice(1)),
+      evidence.checks.map(({ expected, observed }) => [expected, observed, 'Sí']))
+
+    await goTo(page, 'Camas')
+    await eventually(async () => {
+      const [only, ...others] = await requestsOf(page)
+      assert.deepEqual([others.length, only?.slice(1, 4)], [0, ['PAC-103', '3', 'Reserva confirmada']])
+      assert.match(only[4], /^BOX-[A-Za-z0-9-]+, titular PAC-103$/)
+      assert.equal(only[5], 'Sin aviso')
+    }, slow)
+    assert.equal(await factOf(page, 'Modo actual').textContent(), 'Falla dos veces y luego responde')
+
+    const { metrics } = await read(context, 'history')
+    assert.deepEqual([metrics.attempts, metrics.retries], [3, 2])
+    await goTo(page, 'Actividad')
+    assert.deepEqual([await factOf(page, 'Intentos de reserva').textContent(), await factOf(page, 'Reintentos').textContent()], ['3', '2'])
+    assert.deepEqual((await alertsOf(context)).filter((alert) => alert.type === 'pending_box'), [])
+  })
+
+  journey('W5 W7 runs CA6 from another session, and the doubt stays pending with its alert and no closure', async (context) => {
+    const page = await openShift(context)
+    await runCase(page, titles.CA6)
+    await seen(text(evidenceOf(page, 'CA6', 1), 'Aprobado'), slow)
+    const run = await currentRun(context)
+    const evidence = await read(context, `runs/${run}/evidence`)
+    assert.deepEqual([evidence.status, evidence.caseId], ['passed', 'CA6'])
+
+    await goTo(page, 'Camas')
+    await eventually(async () => {
+      const [only, ...others] = await requestsOf(page)
+      assert.deepEqual([others.length, only?.slice(1, 5)], [
+        0,
+        ['PAC-103', '3', 'Incierta: no se sabe si Camas reservó el box. No se infiere ausencia ni una caída general.', 'Pendiente: PAC-103 no tiene un box confirmado'],
+      ])
+      assert.match(only[5], /^Pendiente de box · PAC-103 · /)
+    }, slow)
+    assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión')
+    assert.equal(await page.getByRole('button', { name: /cierre|reautoriz|ausencia/i }).count(), 0)
+
+    const { metrics } = await read(context, 'history')
+    assert.deepEqual([metrics.attempts, metrics.retries], [3, 2])
+    assert.equal((await alertsOf(context)).filter((alert) => alert.type === 'pending_box').length, 1)
+    await goTo(page, 'Reloj y alertas')
+    await eventually(async () => assert.equal((await alerts(page)).filter((alert) => alert.startsWith('Pendiente de box')).length, 1))
+  })
+
+  journey('W5 asks for the next box once, however many times the button is pressed', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-103', time: '00:50:00' })
+    await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
+    await goTo(page, 'Camas')
+    const sent = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/dispatches')) sent.push(request.headers()['idempotency-key'])
+    })
+    const ask = button(page, 'Solicitar el siguiente box')
+    await ask.click()
+    await ask.click({ force: true })
+    await ask.click({ force: true })
+    await eventually(async () => {
+      const [only, ...others] = await requestsOf(page)
+      assert.deepEqual([others.length, only?.slice(1, 4)], [0, ['PAC-103', '1', 'Reserva confirmada']])
+    }, slow)
+    assert.equal(sent.length, 1)
+    const queue = await read(context, 'queue')
+    assert.deepEqual([queue.items.length, queue.items[0].boxStatus, queue.pendingOperations], [1, 'reserved', []])
+  })
+
+  journey('W6 goes through the outage, the pause, two hours, the restore and the explicit resume', async (context) => {
+    const page = await openShift(context)
+    await record(page, { type: 'Llegada', patient: 'PAC-103', time: '01:00:00' })
+    await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
+    await goTo(page, 'Recuperación')
+    const states = (expected) => eventually(async () => assert.deepEqual(await indicators(page), expected))
+    await states(['No activa', 'No activa', 'Cerrada'])
+
+    await button(page, 'Activar la caída').click()
+    await seen(text(page, 'Caída simulada activa. La pausa no está activa.'))
+    await states(['Activa', 'No activa', 'Cerrada'])
+    assert.deepEqual(await controls(context), ['offline', false, false])
+
+    await button(page, 'Pausar despachos').click()
+    await seen(text(page, 'Despachos en pausa. La caída y la protección no cambiaron.'))
+    await states(['Activa', 'Activa', 'Cerrada'])
+    assert.deepEqual(await controls(context), ['offline', true, false])
+
+    // Two hours later the alerts and the clock have moved, and the events still arrive.
+    await goTo(page, 'Reloj y alertas')
+    await button(page, 'Avanzar 2 horas').click()
+    await seen(text(page, 'El reloj del turno marca 16-12-2026 03:00:00.'))
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await record(page, { type: 'Llegada', patient: 'PAC-902', time: '03:00:00' })
+
+    await goTo(page, 'Recuperación')
+    await button(page, 'Restaurar el servicio').click()
+    await seen(text(page, 'Servicio restablecido. La protección no se cierra por restaurar. La pausa sigue activa.'))
+    await states(['No activa', 'Activa', 'Cerrada'])
+    assert.deepEqual(await controls(context), ['normal', true, false])
+
+    const reconciled = page.waitForResponse((answer) => answer.url().endsWith('/api/v1/control') && answer.request().postData().includes('reconcile'))
+    await button(page, 'Conciliar').click()
+    assert.equal((await reconciled).status(), 200)
+    await states(['No activa', 'Activa', 'Cerrada'])
+    assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
+
+    // Resuming is explicit: it asks first, Escape gives the focus back, and no order goes out because of it.
+    await button(page, 'Reanudar despachos').click()
+    await seen(page.getByRole('group', { name: 'Confirmar la reanudación', exact: true }))
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Reanudar despachos')
+    assert.equal((await read(context, 'queue')).paused, true)
+    await button(page, 'Reanudar despachos').click()
+    await button(page, 'Reanudar los despachos').click()
+    await seen(text(page, 'Despachos reanudados para las visitas elegibles. Las dudas siguen bloqueadas y nada se duplica.'))
+    await states(['No activa', 'No activa', 'Cerrada'])
+    assert.deepEqual(await controls(context), ['normal', false, false])
+    assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
+    await goTo(page, 'Camas')
+    await seen(text(page, 'El turno no tiene solicitudes de box.'))
+  })
+
   journey('keeps the draft, the focus and the caret while the shift moves under the form', async (context) => {
     const page = await openShift(context)
     await goTo(page, 'Eventos')
@@ -568,7 +785,7 @@ describe('Console over the running product', () => {
       await goTo(page, 'Cola')
       await button(page, 'PAC-932').click()
       await seen(page.getByRole('region', { name: 'Detalle de PAC-932' }))
-      for (const view of ['Cola', 'Eventos', 'Archivo', 'Reloj y alertas', 'Actividad']) {
+      for (const view of ['Cola', 'Eventos', 'Archivo', 'Reloj y alertas', 'Camas', 'Recuperación', 'Actividad', 'Casos']) {
         await goTo(page, view)
         assert.deepEqual([await sidewaysScroll(page), await covered(page)], [0, []], view)
       }

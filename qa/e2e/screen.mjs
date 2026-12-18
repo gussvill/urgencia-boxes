@@ -109,6 +109,21 @@ export async function startShift(page, scenario) {
   await button(page, 'Iniciar este turno').click()
 }
 
+/** Chooses a case in the cases view and runs it once the person confirms. */
+export async function runCase(page, title) {
+  await goTo(page, 'Casos')
+  await page.getByRole('radio', { name: title, exact: true }).check()
+  await button(page, 'Ejecutar el caso elegido').click()
+  await button(page, 'Ejecutar y dejar este turno').click()
+}
+
+export const evidenceOf = (page, caseId, number) =>
+  page.getByRole('region', { name: `Evidencia de ${caseId}, ejecución ${number}`, exact: true })
+
+/** What the visible view shows next to the name of a fact. */
+export const factOf = (page, name) =>
+  page.getByText(name, { exact: true }).filter({ visible: true }).locator('xpath=following-sibling::*[1]')
+
 export const rows = (page, name) =>
   page.getByRole('table', { name, exact: true }).locator('tbody tr')
     .evaluateAll((found) => found.map((row) => [...row.cells].map((cell) => cell.textContent.trim())))
