@@ -94,8 +94,16 @@ class OrderService(
         return settle(turn) { it.copy(paused = false) }
     }
 
+    /**
+     * Takes the simulator of the run down until [restore]. A run already in an outage, or that the simulation took
+     * offline, is already down: nothing is asked, and only the simulation brings it back.
+     */
     private fun outage(session: String, key: String, digest: String): Reply = asking(session, key, digest) { runId, control ->
-        if (control.beforeOutage != null) null else change(runId, "offline") { it.copy(mode = "offline", beforeOutage = it.mode) }
+        if (control.beforeOutage != null || control.mode == OFFLINE) {
+            null
+        } else {
+            change(runId, OFFLINE) { it.copy(mode = OFFLINE, beforeOutage = it.mode) }
+        }
     }
 
     /** Ends the simulated outage. It does not close the protection nor resume the run: both need their own proof. */
@@ -395,6 +403,9 @@ class OrderService(
     private companion object {
         /** A key that can never get a box. The contract has it for a bed system that can guarantee it. */
         const val CLOSED = "sealed_absent"
+
+        /** The mode of a simulated outage. */
+        const val OFFLINE = "offline"
 
         /** Answers about the request itself, which never changes: repeating it would get the same answer. */
         val REFUSALS = setOf(400, 409, 413, 415, 422)
