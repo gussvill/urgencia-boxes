@@ -249,12 +249,16 @@ class Runner:
         def fast():
             assert self.threshold(found, "http_req_duration{phase:measure}", "p(95)<500") is True, "k6 threshold of p95"
             assert self.threshold(found, "iterations{phase:measure}", "count>=540") is True, "the readers lost their pace"
+            assert self.threshold(found, "right_answers{phase:measure}", "count>=540") is True, \
+                f"{self.count(found, 'right_answers{phase:measure}')} measured reads answered their snapshot"
             assert measured < THRESHOLD_MS, f"p95 of the measured reads {measured:.1f} ms"
 
         cases.check("ten readers keep the p95 of a warm read under 500 ms for 60 s", fast)
 
         def right():
             assert self.threshold(found, "checks{phase:measure}", "rate==1") is True, "a measured read was wrong"
+            assert self.threshold(found, "quota_answers{phase:measure}", "count==0") is True, \
+                f"{self.count(found, 'quota_answers{phase:measure}')} measured reads refused by the quota"
             assert self.threshold(found, "wrong_answers", "count==0") is True, \
                 f"{self.count(found, 'wrong_answers')} wrong answers"
 
@@ -360,6 +364,10 @@ class Runner:
             assert self.threshold(found, "http_req_duration{phase:recovery}", "p(95)<500") is True, "k6 threshold of p95"
             assert self.threshold(found, "checks{phase:recovery}", "rate==1") is True, "a read of the recovery was wrong"
             assert self.threshold(found, "iterations{phase:recovery}", "count>=540") is True, "the readers lost their pace"
+            assert self.threshold(found, "quota_answers{phase:recovery}", "count==0") is True, \
+                f"{self.count(found, 'quota_answers{phase:recovery}')} reads of the recovery refused by the quota"
+            assert self.threshold(found, "right_answers{phase:recovery}", "count>=540") is True, \
+                f"{self.count(found, 'right_answers{phase:recovery}')} reads of the recovery answered their snapshot"
             assert recovered < THRESHOLD_MS, f"p95 of the recovery {recovered:.1f} ms"
             assert code == 0, f"k6 ended with exit code {code}"
 

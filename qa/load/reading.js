@@ -19,6 +19,9 @@ export const crossings = new Counter('crossings')
 export const wrongAnswers = new Counter('wrong_answers')
 // Every 429, of a read or a write: the quota answered, so the request was not served and is counted on its own.
 export const quotaAnswers = new Counter('quota_answers')
+// A read that answered exactly the snapshot of its own shift. A phase is measured on these, not on its iterations,
+// which a 429 or an error also completes.
+export const rightAnswers = new Counter('right_answers')
 
 const snapshots = input.shifts.map((shift) => JSON.stringify(shift.snapshot))
 const queue = `${input.base}/api/v1/queue`
@@ -79,14 +82,22 @@ export function read(phase) {
   const right = check(answer, {
     'the queue of its own shift, as the snapshot': (r) => r.status === 200 && !crossed && comparable(r) === snapshots[index],
   }, { phase })
-  if (!right) wrongAnswers.add(1, { phase, reason: crossed ? 'crossed' : reason(answer, index) })
+  if (right) rightAnswers.add(1, { phase })
+  else wrongAnswers.add(1, { phase, reason: crossed ? 'crossed' : reason(answer, index) })
 }
 
-/** Puts a zero in every counter, so a counter that nothing added to is still in the summary with its threshold. */
-export function zero() {
+/**
+ * Puts a zero in every counter, so a counter that nothing added to is still in the summary with its threshold, and in
+ * the 429 and the right answers of each phase given, whose thresholds are on that phase.
+ */
+export function zero(...phases) {
   crossings.add(0)
   wrongAnswers.add(0)
   quotaAnswers.add(0)
+  phases.forEach((phase) => {
+    quotaAnswers.add(0, { phase })
+    rightAnswers.add(0, { phase })
+  })
 }
 
 /** The summary of a run as JSON, written where the runner reads it. */

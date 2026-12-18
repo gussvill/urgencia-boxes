@@ -2,7 +2,8 @@
 // 30 s per level, and then return to 10 for 60 s. Meanwhile a third session writes one event every 3 s, each one sent
 // twice with the same key, which keeps it within the quota of 60 writes a minute. Every 429 is counted apart, and a
 // write that gets one waits what Retry-After says and is sent again with the same key. The 60 s of recovery must hold
-// the thresholds of loadTest again; qa/isolated/shared.py then checks that no write was lost or applied twice.
+// the thresholds of loadTest again, with no read refused by the quota and at least 540 right; qa/isolated/shared.py
+// then checks that no write was lost or applied twice.
 
 import http from 'k6/http'
 import exec from 'k6/execution'
@@ -35,6 +36,8 @@ export const options = {
     'http_req_duration{phase:recovery}': ['p(95)<500'],
     'checks{phase:recovery}': ['rate==1'],
     'iterations{phase:recovery}': ['count>=540'],
+    'quota_answers{phase:recovery}': ['count==0'],
+    'right_answers{phase:recovery}': ['count>=540'],
     'checks{phase:writer}': ['rate==1'],
     crossings: ['count==0'],
     wrong_answers: ['count==0'],
@@ -43,7 +46,7 @@ export const options = {
 }
 
 export function setup() {
-  zero()
+  zero('recovery')
   written.add(0)
 }
 
