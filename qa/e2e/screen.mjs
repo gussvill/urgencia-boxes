@@ -131,8 +131,8 @@ export const rows = (page, name) =>
 export const alerts = (page) =>
   page.getByRole('list', { name: 'Alertas del turno' }).getByRole('listitem').allTextContents()
 
-export const factsOf = (scope) =>
-  scope.locator('dl').first().evaluate((list) =>
+export const factsOf = (scope, nth = 0) =>
+  scope.locator('dl').nth(nth).evaluate((list) =>
     Object.fromEntries([...list.querySelectorAll('div')].map((pair) => [...pair.children].map((part) => part.textContent))))
 
 /** Asks the service the same as the page, with the cookie of its session. */
@@ -155,6 +155,137 @@ export async function tabTo(page, role, name, key = 'Tab') {
     await page.keyboard.press(key)
   }
   assert.fail(`${key} does not reach ${name}`)
+}
+
+/**
+ * Moves the focus with the keyboard to a control, in the direction where it is, and fails when the keys never get there
+ * or the control does not show the focus.
+ */
+export async function reach(page, target, name) {
+  for (let pressed = 0; pressed < 60; pressed += 1) {
+    const step = await target.evaluate((control) => {
+      const focused = document.activeElement ?? document.body
+      if (control === focused) return getComputedStyle(control).outlineStyle === 'none' ? 'hidden' : 'here'
+      return focused.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab'
+    })
+    if (step === 'here') return
+    assert.notEqual(step, 'hidden', `${name} does not show the focus`)
+    await page.keyboard.press(step)
+  }
+  assert.fail(`The keyboard does not reach ${name}`)
+}
+
+const viewButton = (page, view) => button(page.getByRole('navigation', { name: 'Vistas' }), view)
+const heading = (page, view) => page.getByRole('heading', { name: view, exact: true, level: 2 })
+
+/**
+ * Operates the console with the keyboard alone: Tab and Shift+Tab to a control, Enter on it, the arrows in a list and
+ * the keys of the text in a field. Nothing here clicks.
+ */
+export const keyboard = {
+  /** Counts the presses of a pointer, so that a journey of the keyboard proves that it never used one. */
+  async watch(context) {
+    await context.addInitScript(() => {
+      window.pointerPresses = 0
+      for (const type of ['pointerdown', 'mousedown', 'touchstart']) addEventListener(type, () => { window.pointerPresses += 1 }, true)
+    })
+  },
+  async verify(page) {
+    assert.equal(await page.evaluate(() => window.pointerPresses), 0, 'The keyboard journey pressed a pointer')
+  },
+  /** Brings the control to the hand and presses it. */
+  async press(page, role, name) {
+    await reach(page, page.getByRole(role, { name, exact: true }), name)
+    await page.keyboard.press('Enter')
+  },
+  async find(page, role, name) {
+    await reach(page, page.getByRole(role, { name, exact: true }), name)
+  },
+  async open(page) {
+    await seen(button(page, 'Abrir turno'))
+    await this.press(page, 'button', 'Abrir turno')
+    await seen(heading(page, 'Cola'))
+  },
+  async goTo(page, view) {
+    await reach(page, viewButton(page, view), view)
+    await page.keyboard.press('Enter')
+    await seen(heading(page, view))
+  },
+  async write(page, label, content) {
+    await reach(page, page.getByLabel(label, { exact: true }), label)
+    await page.keyboard.press('Control+A')
+    await page.keyboard.type(content)
+  },
+  /** Leaves the list on the option that has this text, with the arrows and without opening it. */
+  async choose(page, label, option) {
+    const list = page.getByLabel(label, { exact: true })
+    await reach(page, list, label)
+    const options = await list.evaluate((select) => [...select.options].map(({ label: text }) => text))
+    const wanted = options.indexOf(option)
+    assert.notEqual(wanted, -1, `${label} offers no ${option}`)
+    for (let pressed = 0; pressed <= options.length; pressed += 1) {
+      const now = await list.evaluate((select) => select.selectedIndex)
+      if (now === wanted) return
+      await page.keyboard.press(now < wanted ? 'ArrowDown' : 'ArrowUp')
+    }
+    assert.fail(`The arrows do not leave ${label} on ${option}`)
+  },
+  /** A group of radios has one stop for Tab, the chosen one, and the arrows move the choice inside the group. */
+  async pick(page, label) {
+    const radio = page.getByRole('radio', { name: label, exact: true })
+    await reach(page, radio.locator('xpath=ancestor::fieldset[1]').locator('input[type="radio"]:checked'), label)
+    for (let pressed = 0; pressed < 10 && !(await radio.isChecked()); pressed += 1) await page.keyboard.press('ArrowDown')
+    assert.equal(await radio.isChecked(), true, `The arrows do not choose ${label}`)
+  },
+  /** Escape closes the question that a control asked, and the focus goes back to that control. */
+  async leave(page) {
+    await page.keyboard.press('Escape')
+  },
+}
+
+/** Operates the console with a finger: every control is tapped, and the fields receive their text as a phone gives it. */
+export const touch = {
+  /** Counts the touches, so that a journey of taps proves that it touched the screen. */
+  async watch(context) {
+    await context.addInitScript(() => {
+      window.touches = 0
+      addEventListener('touchstart', () => { window.touches += 1 }, true)
+    })
+  },
+  async verify(page) {
+    assert.ok(await page.evaluate(() => window.touches) > 40, 'The tap journey touched the screen too few times')
+  },
+  async press(page, role, name) {
+    await page.getByRole(role, { name, exact: true }).tap()
+  },
+  async find(page, role, name) {
+    await page.getByRole(role, { name, exact: true }).scrollIntoViewIfNeeded()
+  },
+  async open(page) {
+    await seen(button(page, 'Abrir turno'))
+    await this.press(page, 'button', 'Abrir turno')
+    await seen(heading(page, 'Cola'))
+  },
+  async goTo(page, view) {
+    await viewButton(page, view).tap()
+    await seen(heading(page, view))
+  },
+  async write(page, label, content) {
+    const field = page.getByLabel(label, { exact: true })
+    await field.tap()
+    await field.fill(content)
+  },
+  async choose(page, label, option) {
+    await page.getByLabel(label, { exact: true }).selectOption({ label: option })
+  },
+  async pick(page, label) {
+    const radio = page.getByRole('radio', { name: label, exact: true })
+    await radio.tap()
+    assert.equal(await radio.isChecked(), true, `Tapping ${label} does not choose it`)
+  },
+  async leave(page) {
+    await button(page.getByRole('group', { name: /^Confirmar / }), 'Cancelar').tap()
+  },
 }
 
 /** The visible controls whose centre belongs to another element, after scrolling to each one. */
