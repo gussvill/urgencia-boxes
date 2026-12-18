@@ -72,6 +72,21 @@ abstract class TaskOutput : BuildService<BuildServiceParameters.None>, AutoClose
 val taskOutput = gradle.sharedServices.registerIfAbsent("taskOutput", TaskOutput::class) {}
 val printsItsEvidence = setOf("webCheck", "startupTest", "securityTest")
 
+// What a suite that passed prints: the lines that count and time its run, not a line per case or per file. Its cases
+// are in its JUnit report, which the measurement reads apart, and the measurement keeps only the last 64 KiB of the log.
+// A suite that fails prints all its output.
+val passedSummaries = mapOf(
+    "webCoverageVerify" to Regex("""^\s*(Test Files|Tests|Duration)\s|^(File|All files)\s+\|"""),
+    "componentTest" to Regex("""^\s*(Test Files|Tests|Duration)\s"""),
+    "e2eTest" to Regex("""^ℹ (tests|pass|fail|skipped) |^(console journeys|distributed faults|e2eTest): """),
+)
+val colours = Regex("\u001B\\[[0-9;]*m")
+
+fun summaryOf(task: String, text: String): String {
+    val kept = passedSummaries[task] ?: return text
+    return text.lineSequence().map { it.replace(colours, "").trimEnd() }.filter { kept.containsMatchIn(it) }.joinToString("\n")
+}
+
 objects.newInstance<BuildEvents>().registry.onTaskCompletion(
     gradle.sharedServices.registerIfAbsent("taskTimes", TaskTimes::class) {},
 )
@@ -218,6 +233,55 @@ val controlledTests = controlledChanges.map { control ->
 project(":assignments").tasks.matching { it.name == "pitest" }.configureEach { mustRunAfter(":app:pitest") }
 project(":beds").tasks.matching { it.name == "pitest" }.configureEach { mustRunAfter(":assignments:pitest") }
 
+// What a task prints while it runs reaches the console in pieces, and Gradle prints the header of the task again before
+// a piece that follows the output of another task, while the measurement reads each suite under one header. So no task
+// prints while it runs, whatever the times of a run:
+// - PIT reports its progress for a minute or more. Its output goes to build/reports/pitest/pitest.log of each module and
+//   is printed only when PIT fails; mutationTest reads the reports of PIT and summarizes them.
+// - A test task gives its skipped tests when it ends (see TaskOutput). It prints a failed test as it happens only
+//   because a failed test fails the build. The tasks of the controlled changes print no test: their failures are the
+//   outcome they expect, and mutationTest summarizes them too.
+// - The compiler of the tests and of the controlled changes, which runs beside other tasks for half a minute and prints
+//   its warnings when it ends, prints none: they say nothing about the product.
+val controlTasks = controlledTests.map { it.name }.toSet()
+subprojects {
+    tasks.withType<info.solidsoft.gradle.pitest.PitestTask>().configureEach {
+        val output = java.io.ByteArrayOutputStream()
+        standardOutput = output
+        errorOutput = output
+        isIgnoreExitValue = true
+        doLast {
+            val text = output.toString(Charsets.UTF_8).trimEnd()
+            reportDir.get().file("pitest.log").asFile.apply { parentFile.mkdirs() }.writeText(text + "\n")
+            val code = executionResult.get().exitValue
+            if (code != 0) {
+                logger.lifecycle(text)
+                throw GradleException("$path: PIT ended with exit code $code")
+            }
+        }
+    }
+    tasks.withType<Test>().configureEach {
+        val failed = org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED
+        testLogging { events = if (name in controlTasks) emptySet() else setOf(failed) }
+        val skipped = ConcurrentLinkedQueue<String>()
+        addTestListener(object : org.gradle.api.tasks.testing.TestListener {
+            override fun afterTest(test: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
+                if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.SKIPPED) {
+                    skipped.add("${test.className} > ${test.displayName} SKIPPED")
+                }
+            }
+        })
+        usesService(taskOutput)
+        val service = taskOutput
+        var startedAt = 0L
+        doFirst { startedAt = System.nanoTime() }
+        doLast { service.get().tell(path, startedAt, skipped.joinToString("\n")) }
+    }
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        if (name != "compileKotlin") compilerOptions.suppressWarnings.set(true)
+    }
+}
+
 dependencies {
     kover(project(":app"))
     kover(project(":assignments"))
@@ -260,7 +324,7 @@ tasks.withType<Exec>().configureEach {
                 throw GradleException("$path: the command ended with exit code $code")
             }
             name in printsItsEvidence -> if (text.isNotEmpty()) logger.lifecycle(text)
-            else -> service.get().tell(path, startedAt, text)
+            else -> service.get().tell(path, startedAt, summaryOf(name, text))
         }
     }
 }
@@ -272,7 +336,7 @@ val webInstall = tasks.register<Exec>("webInstall") {
 }
 // The coverage run of the console takes longer than Gradle waits before it prints the header of a silent task, beside
 // the modules. So it keeps its output, and webCoverageVerify, which only reads it, prints it under its own header in one
-// block and fails if the run failed.
+// block and fails if the run failed. A run that passed prints its counts and its total coverage (passedSummaries).
 abstract class WebCoverage @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Internal
     abstract val web: DirectoryProperty
@@ -309,7 +373,8 @@ val webCoverageVerify = tasks.register("webCoverageVerify") {
     val record = webCoverageRecord
     doLast {
         val (code, text) = record.get().asFile.readText().split("\n", limit = 2).let { it[0].toInt() to it.getOrElse(1) { "" } }
-        if (text.isNotEmpty()) logger.lifecycle(text)
+        val shown = if (code == 0) summaryOf(name, text) else text
+        if (shown.isNotEmpty()) logger.lifecycle(shown)
         if (code != 0) throw GradleException("$path: the coverage run of the console ended with exit code $code")
     }
 }
@@ -481,7 +546,8 @@ abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, Aut
 
     /**
      * Waits for a run that writes the reports of several suites, leaves the report of one where the build reads it, and
-     * gives the summary of that suite. A failure prints at once.
+     * gives the summary of that suite without the line of each case that passed, which its report holds. A failure
+     * prints the whole summary at once.
      */
     fun report(name: String, suite: String): String {
         val run = finish(name)
@@ -499,7 +565,7 @@ abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, Aut
             logger.lifecycle(text)
             throw GradleException("$suite: some cases failed, see build/suite-reports/$suite.xml")
         }
-        return text
+        return text.lineSequence().filterNot { it.startsWith("PASSED ") }.joinToString("\n")
     }
 
     /**
@@ -651,16 +717,22 @@ tasks.register("e2eTest") {
             isIgnoreExitValue = true
         }
         val faults = background.get().finish("distributed")
+        val merged = java.io.ByteArrayOutputStream()
         val merge = run.exec.exec {
             commandLine(
                 "python3", "-B", "qa/isolated/report.py", "merge", "build/suite-reports/e2eTest.xml",
                 "build/qa/isolated/console.xml", "build/qa/isolated/distributed.xml",
             )
-            standardOutput = output
-            errorOutput = output
+            standardOutput = merged
+            errorOutput = merged
             isIgnoreExitValue = true
         }
-        val text = output.toString(Charsets.UTF_8).trimEnd() + "\n" + faults.text
+        val text = listOf(
+            output.toString(Charsets.UTF_8).trimEnd(),
+            "console journeys: node ended with exit code ${console.exitValue}",
+            faults.text,
+            merged.toString(Charsets.UTF_8).trimEnd(),
+        ).joinToString("\n")
         val failed = listOfNotNull(
             "the console journeys".takeIf { console.exitValue != 0 },
             "the distributed faults".takeIf { !faults.passed },
@@ -670,7 +742,7 @@ tasks.register("e2eTest") {
             logger.lifecycle(text)
             throw GradleException("e2eTest failed in " + failed.joinToString(", "))
         }
-        service.get().tell(path, startedAt, text)
+        service.get().tell(path, startedAt, summaryOf(name, text))
     }
 }
 
