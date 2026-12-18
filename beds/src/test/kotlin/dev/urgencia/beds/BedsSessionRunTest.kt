@@ -3,37 +3,61 @@ package dev.urgencia.beds
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.lang.reflect.Proxy
+import java.sql.ResultSet
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcOperations
+import org.springframework.jdbc.core.RowMapper
 import org.springframework.mock.web.MockHttpServletRequest
 
 /**
  * The turns of real sessions are named by Urgencia when a session opens them, so no deployment can list them. The
  * shared profile serves them too, but only to a caller with the service credential; any other name is refused unless
- * the deployment lists it. An instance serves a limited number of them: the ones it knows keep being served, and a new
- * one beyond the limit is refused like any turn that is not served.
+ * the deployment lists it. An instance gives a limited number of places to the ones in use: a turn keeps its place
+ * while it is used, an idle one frees it, and a new one beyond the limit is refused like any turn that is not served.
  */
 class BedsSessionRunTest {
+    /** The date of the computer, under the control of the test. */
+    private class Time(var now: Instant = Instant.parse("2026-12-17T12:00:00Z")) : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = now
+
+        fun pass(time: Duration) {
+            now += time
+        }
+    }
+
     private val credential = "synthetic-credential"
     private val body = """{"paciente_id":"PAC-103","clave":"op-21"}"""
     private val session = "run-" + UUID.randomUUID()
+    private val time = Time()
 
     private fun shared(runs: String = "run-a,run-b") = BedsAvailability(
         "shared", "", "", runs, credential,
-        BedSimulator(MemoryRunStore(), Pause {}, 7, true, 10, SimulationMode.SUCCESS),
+        BedSimulator(MemoryRunStore(time), Pause {}, 7, true, 10, SimulationMode.SUCCESS),
+        clock = time,
     )
 
-    private fun limited(limit: Int, store: RunStore = MemoryRunStore()) = BedsAvailability(
+    private fun limited(limit: Int, store: RunStore = MemoryRunStore(time), idleMinutes: Long = 60) = BedsAvailability(
         "shared", "", "", "run-a,run-b", credential,
         BedSimulator(store, Pause {}, 7, true, 10, SimulationMode.SUCCESS),
-        limit,
+        limit, idleMinutes, time,
     )
 
     private fun session() = "run-" + UUID.randomUUID()
@@ -125,16 +149,83 @@ class BedsSessionRunTest {
 
     @Test
     @Tag("SCN-020")
-    fun theTurnsStoredBeforeARestartKeepTheirPlace() {
-        val store = MemoryRunStore()
+    fun theTurnsStoredBeforeARestartKeepTheirPlaceWhileTheyAreInUse() {
+        val store = MemoryRunStore(time)
         val (first, second, third) = List(3) { session() }
         val before = limited(2, store)
         for (run in listOf(first, second)) assertEquals(200, before.assign(headers(run, credential), body).statusCode.value())
+        time.pass(Duration.ofMinutes(59))
         for (limit in listOf(2, 1)) {
             val after = limited(limit, store)
             assertEquals(403, served(after, third), "limit $limit")
             assertEquals(listOf(1, 1), listOf(first, second).map { (after.status(headers(it, credential)).body as List<*>).size }, "limit $limit")
         }
+
+        // Stored more than the idle time ago: the turns kept their state, not their places.
+        time.pass(Duration.ofMinutes(2))
+        val after = limited(2, store)
+        assertEquals(200, served(after, third))
+        assertEquals(1, (after.status(headers(first, credential)).body as List<*>).size, "an idle turn comes back with its state")
+        assertEquals(403, served(after, second), "while there is a place")
+    }
+
+    /** No restart and no change of the store frees a place: a turn frees it when nobody uses it for the idle time. */
+    @Test
+    @Tag("SCN-020")
+    fun anIdleSessionTurnFreesItsPlaceAndComesBackWhileThereIsOne() {
+        val beds = limited(2)
+        val (first, second, third) = List(3) { session() }
+        assertEquals(200, beds.assign(headers(first, credential), body).statusCode.value())
+        assertEquals(200, served(beds, second))
+        assertEquals(403, served(beds, third))
+
+        time.pass(Duration.ofMinutes(30))
+        assertEquals(200, served(beds, second), "a use keeps the place for another idle time")
+        time.pass(Duration.ofMinutes(31))
+        assertEquals(200, served(beds, third), "the place of the idle turn is free")
+        assertEquals(403, served(beds, first), "the idle turn needs a free place again")
+        assertFalse(beds.authorizes(headers(null, credential), first))
+
+        time.pass(Duration.ofMinutes(31))
+        assertEquals(200, beds.assign(headers(first, credential), body).statusCode.value(), "the same key gets the same box")
+        assertEquals(1, (beds.status(headers(first, credential)).body as List<*>).size)
+        assertEquals(403, served(beds, session()))
+    }
+
+    /**
+     * The stored turns are listed again when a turn needs a place and the last list is more than a minute old, so the
+     * turns another instance stored since take their places here too.
+     */
+    @Test
+    @Tag("SCN-020")
+    fun theStoredTurnsAreListedAgainWhenTheListIsOld() {
+        val store = MemoryRunStore(time)
+        val beds = limited(3, store)
+        val other = limited(3, store)
+        val (first, second) = List(2) { session() }
+        assertEquals(200, served(beds, first))
+        for (run in List(2) { session() }) assertEquals(200, other.assign(headers(run, credential), body).statusCode.value())
+
+        time.pass(Duration.ofSeconds(59))
+        assertEquals(200, served(beds, second), "the list is recent: it does not have the turns of the other instance")
+        time.pass(Duration.ofSeconds(2))
+        assertEquals(403, served(beds, session()), "the list now has the turns of the other instance")
+        assertEquals(listOf(200, 200), listOf(first, second).map { served(beds, it) }, "the turns in use keep their places")
+    }
+
+    @Test
+    @Tag("SCN-020")
+    fun theIdleTimeIsSixHoursByDefaultAndPositive() {
+        val beds = BedsAvailability(
+            "shared", "", "", "", credential, BedSimulator(MemoryRunStore(time), Pause {}, 7, true, 10, SimulationMode.SUCCESS), 1,
+            clock = time,
+        )
+        assertEquals(200, served(beds, session()))
+        time.pass(Duration.ofHours(6))
+        assertEquals(403, served(beds, session()))
+        time.pass(Duration.ofSeconds(1))
+        assertEquals(200, served(beds, session()))
+        for (minutes in listOf(0L, -1L)) assertThrows(IllegalArgumentException::class.java) { limited(1, idleMinutes = minutes) }
     }
 
     @Test
@@ -150,11 +241,20 @@ class BedsSessionRunTest {
         assertEquals(403, served(beds, first))
     }
 
+    /**
+     * The console can make Asignaciones name a thousand new turns within minutes, through sessions that each open twenty
+     * runs and change their simulator. The limit is then reached, and it is freed without a restart when they stop.
+     */
     @Test
     @Tag("SCN-020")
-    fun byDefaultAThousandSessionTurnsAreServed() {
+    fun byDefaultAThousandSessionTurnsAreServedAndTheirPlacesComeBackWhenTheyAreIdle() {
         val beds = shared()
         repeat(1000) { assertEquals(200, served(beds, session()), "turn ${it + 1}") }
+        assertEquals(403, served(beds, session()))
+        time.pass(Duration.ofHours(6))
+        assertEquals(403, served(beds, session()))
+        time.pass(Duration.ofSeconds(1))
+        repeat(1000) { assertEquals(200, served(beds, session()), "turn ${it + 1} after the idle time") }
         assertEquals(403, served(beds, session()))
     }
 
@@ -166,20 +266,21 @@ class BedsSessionRunTest {
     @Test
     @Tag("SCN-020")
     fun aStoreThatCannotListItsTurnsIsAnOutageForTheSessionTurns() {
-        val memory = MemoryRunStore()
+        val memory = MemoryRunStore(time)
         var down = false
         val store = object : RunStore {
             override fun load(run: String): String? = memory.load(run)
 
             override fun save(run: String, state: String) = memory.save(run, state)
 
-            override fun runs(): List<String> = if (down) throw UncheckedIOException(IOException("database down")) else memory.runs()
+            override fun recent(window: Duration): Map<String, Instant> =
+                if (down) throw UncheckedIOException(IOException("database down")) else memory.recent(window)
         }
         val known = session()
         assertEquals(200, limited(10, store).assign(headers(known, credential), body).statusCode.value())
         down = true
         val simulator = BedSimulator(store, Pause {}, 7, true, 10, SimulationMode.SUCCESS)
-        val beds = BedsAvailability("shared", "", "", "run-a,run-b", credential, simulator, 10)
+        val beds = BedsAvailability("shared", "", "", "run-a,run-b", credential, simulator, 10, clock = time)
         val controls = BedsInternalControls(beds, simulator)
         for (run in listOf(known, session())) {
             assertEquals(503, served(beds, run), run)
@@ -203,18 +304,35 @@ class BedsSessionRunTest {
 
     @Test
     @Tag("SCN-020")
-    fun theStoresListTheTurnsTheyKeep() {
-        val memory = MemoryRunStore()
+    fun theStoresListTheTurnsSavedWithinAWindow() {
+        val memory = MemoryRunStore(time)
         memory.save("run-a", "first")
+        val saved = time.now + Duration.ofMinutes(50)
+        time.now = saved
         memory.save(session, "second")
-        assertEquals(setOf("run-a", session), memory.runs().toSet())
+        time.pass(Duration.ofMinutes(20))
+        assertEquals(mapOf(session to saved), memory.recent(Duration.ofHours(1)))
+        assertEquals(setOf("run-a", session), memory.recent(Duration.ofMinutes(70)).keys)
 
         val asked = mutableListOf<List<Any?>>()
+        val row = Proxy.newProxyInstance(ResultSet::class.java.classLoader, arrayOf(ResultSet::class.java)) { _, method, arguments ->
+            when (method.name to arguments?.single()) {
+                "getString" to 1 -> session
+                "getTimestamp" to 2 -> Timestamp.from(saved)
+                else -> throw IllegalArgumentException(method.name)
+            }
+        } as ResultSet
         val jdbc = Proxy.newProxyInstance(JdbcOperations::class.java.classLoader, arrayOf(JdbcOperations::class.java)) { _, method, arguments ->
-            asked += listOf(method.name) + arguments.orEmpty()
-            listOf("run-a", session)
+            // A varargs call reaches the proxy as one array: flatten it back into the arguments of the call.
+            asked += listOf(method.name) + arguments.orEmpty().flatMap { if (it is Array<*>) it.toList() else listOf(it) }
+            listOf((arguments!![1] as RowMapper<*>).mapRow(row, 0))
         } as JdbcOperations
-        assertEquals(listOf("run-a", session), JdbcRunStore(jdbc).runs())
-        assertEquals(listOf(listOf("queryForList", "SELECT run_id FROM beds.run_state", String::class.java)), asked)
+        assertEquals(mapOf(session to saved), JdbcRunStore(jdbc).recent(Duration.ofHours(6)))
+        val call = asked.single()
+        assertEquals(
+            listOf("query", "SELECT run_id, updated_at FROM beds.run_state WHERE updated_at >= now() - make_interval(secs => ?)"),
+            call.take(2),
+        )
+        assertEquals(21_600.0, call.last())
     }
 }

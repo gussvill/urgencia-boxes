@@ -1,5 +1,8 @@
 package dev.urgencia.beds
 
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 import org.springframework.jdbc.core.JdbcOperations
@@ -13,10 +16,13 @@ interface RunStore {
 
     /** The turns with a stored state. While a store cannot tell them, the session turns of the shared profile get a 503. */
     fun runs(): List<String> = throw UnsupportedOperationException("This store cannot list its turns")
+
+    /** The turns saved within the last [window], with the moment of their last save. */
+    fun recent(window: Duration): Map<String, Instant> = throw UnsupportedOperationException("This store cannot list its turns")
 }
 
 /** Volatile store: the isolated profile and the tests. */
-class MemoryRunStore : RunStore {
+class MemoryRunStore(private val clock: Clock = Clock.systemUTC()) : RunStore {
     private val states = ConcurrentHashMap<String, String>()
 
     override fun load(run: String): String? = states[run]

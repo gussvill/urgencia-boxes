@@ -1,6 +1,7 @@
 package dev.urgencia.beds
 
 import java.security.MessageDigest
+import java.time.Clock
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -23,6 +24,8 @@ class BedsAvailability @Autowired constructor(
     @Value("\${service.beds-token:}") private val token: String,
     private val simulator: BedSimulator,
     @Value("\${beds.session-runs:$DEFAULT_SESSION_RUNS}") private val sessionRuns: Int = DEFAULT_SESSION_RUNS,
+    @Value("\${beds.session-idle-minutes:$DEFAULT_SESSION_IDLE_MINUTES}") sessionIdleMinutes: Long = DEFAULT_SESSION_IDLE_MINUTES,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     constructor(scope: String, store: String, scenario: String, testRun: String, token: String) : this(
         scope, store, scenario, testRun, token,
@@ -162,6 +165,9 @@ class BedsAvailability @Autowired constructor(
 
         /** Session turns an instance serves unless `beds.session-runs` says otherwise. */
         const val DEFAULT_SESSION_RUNS = 1000
+
+        /** Minutes without any use after which a session turn frees its place, unless `beds.session-idle-minutes` says otherwise. */
+        const val DEFAULT_SESSION_IDLE_MINUTES = 360L
         val log: Logger = LoggerFactory.getLogger(BedsAvailability::class.java)
 
         /** The name a session gives to its turn: `run-` and a random UUID in its canonical lowercase form. */
