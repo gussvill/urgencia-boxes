@@ -1,5 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
 import type { Evidence } from '../../src/api/contract'
 import { cases, inputOf, type CaseId } from '../../src/state/cases'
@@ -270,6 +270,42 @@ describe('W7 · the cases are run from the console, each one in a shift of its o
     service.evidence.set('run-30', plain('CA6', 'run-30').evidence)
     await user.click(within(region).getByRole('button', { name: 'Actualizar la evidencia' }))
     await within(region).findByText('No aprobado')
+  })
+
+  it.each<[string, ('getItem' | 'setItem')[]]>([
+    ['refuses to save', ['setItem']],
+    ['refuses to read and to save', ['getItem', 'setItem']],
+  ])('keeps the executions of the page, with their evidence, when the browser %s', async (_name, blocked) => {
+    const refusals = blocked.map((method) =>
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      }),
+    )
+    try {
+      const { service, user } = await openConsole(example.atTheLimit)
+      opens(service, caseOne('run-11'), plain('CA2', 'run-12'))
+      await runCase(user, 'CA1')
+      const region = await regionOf('CA1', 1)
+      await within(region).findByText('Aprobado')
+
+      expect(screen.queryByText('Todavía no ejecutaste ningún caso en esta pestaña.')).toBeNull()
+      expect(rows('Ejecuciones de esta pestaña')).toEqual([['1', 'CA1', 'run-11', 'Ver la ejecución 1']])
+      expect(within(region).getByRole('link', { name: 'Exportar la evidencia' })).toBeTruthy()
+
+      await runCase(user, 'CA2')
+      await within(await regionOf('CA2', 2)).findByText('No aprobado')
+      expect(rows('Ejecuciones de esta pestaña')).toEqual([
+        ['1', 'CA1', 'run-11', 'Ver la ejecución 1'],
+        ['2', 'CA2', 'run-12', 'Ver la ejecución 2'],
+      ])
+      await user.click(screen.getByRole('button', { name: 'Ver la ejecución 1' }))
+      await within(await regionOf('CA1', 1)).findByText('Aprobado')
+      await user.click(screen.getByRole('button', { name: 'Comparar ejecuciones' }))
+      await screen.findByRole('table', { name: 'Comparación de ejecuciones' })
+      expect(rows('Comparación de ejecuciones').map((cells) => [cells[1], cells[3]])).toEqual([['CA1', 'Aprobado'], ['CA2', 'No aprobado']])
+    } finally {
+      refusals.forEach((refusal) => refusal.mockRestore())
+    }
   })
 
   it('shows a blocked case as blocked, with its reason, and never as passed', async () => {

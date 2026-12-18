@@ -55,16 +55,32 @@ describe('the executions of the cases that this tab started', () => {
     ])
   })
 
-  it('works while the page stays open when the browser refuses to store', () => {
+  it('gives the executions back to the page that holds them when the browser refuses to store', () => {
     const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota')
     })
     try {
-      expect(rememberExecution('CA3', 'run-3')).toEqual([{ number: 1, caseId: 'CA3', runId: 'run-3' }])
+      const first = rememberExecution('CA3', 'run-3')
+      expect(first).toEqual([{ number: 1, caseId: 'CA3', runId: 'run-3' }])
       expect(recallExecutions()).toEqual([])
+      expect(recallExecutions(first)).toEqual(first)
+      expect(rememberExecution('CA4', 'run-4', first)).toEqual([
+        { number: 1, caseId: 'CA3', runId: 'run-3' },
+        { number: 2, caseId: 'CA4', runId: 'run-4' },
+      ])
     } finally {
       refuse.mockRestore()
     }
+  })
+
+  it('does not list twice an execution that the page holds and the storage has', () => {
+    const held = rememberExecution('CA1', 'run-1')
+    expect(recallExecutions(held)).toEqual(held)
+    expect(rememberExecution('CA2', 'run-2', held)).toEqual([
+      { number: 1, caseId: 'CA1', runId: 'run-1' },
+      { number: 2, caseId: 'CA2', runId: 'run-2' },
+    ])
+    expect(recallExecutions(held)).toHaveLength(2)
   })
 
   it('reads nothing when the browser refuses to read', () => {
