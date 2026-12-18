@@ -83,6 +83,11 @@ subprojects {
         useJUnitPlatform()
         maxParallelForks = 1
         testLogging { events("failed", "skipped") }
+        // A test JVM prints two things outside its tests: the warning of class sharing, because the coverage agent is on
+        // the boot class path, and the log of Spring Boot closing its server at exit. The log a measurement keeps is only
+        // the last 64 KiB of the build, so neither is printed.
+        jvmArgs("-Xshare:off")
+        systemProperty("logging.level.org.springframework.boot.tomcat.GracefulShutdown", "WARN")
     }
     // Mutation testing of the classes of the service with its own unit and HTTP tests. Generated members of data
     // classes and the null checks the Kotlin compiler inserts are not behaviour of the product; the entry point is
@@ -174,6 +179,8 @@ val controlledTests = controlledChanges.map { control ->
         classpath = sourceSets.getByName(sourceSetName).output + sourceSets.getByName("test").runtimeClasspath
         filter { tests.forEach { includeTestsMatching(it) } }
         ignoreFailures = true
+        // The tests that detect the change fail on purpose, and mutationTest counts them from the results.
+        testLogging { events = emptySet() }
         reports.junitXml.outputLocation.set(service.layout.buildDirectory.dir("qa/controlled/$name/results"))
         reports.html.required.set(false)
         outputs.upToDateWhen { false }
@@ -400,6 +407,7 @@ tasks.register("architectureTest") {
 /** One run of PIT as its pitest task would start it. Its output is kept until the three runs have ended. */
 class PitRun(
     val path: String,
+    private val record: File,
     private val main: String,
     private val classes: List<File>,
     private val words: List<String>,
@@ -426,6 +434,17 @@ class PitRun(
         }
         return (System.nanoTime() - begun) / 1_000_000_000
     }
+
+    /** Writes the whole output to its record and returns the statistics PIT prints at its end. */
+    fun keep(): List<String> {
+        val text = output.toString(Charsets.UTF_8)
+        record.parentFile.mkdirs()
+        record.writeText(text)
+        return text.lines().dropWhile { it != "- Statistics" }.drop(2).takeWhile { it.startsWith(">>") }
+    }
+
+    /** The whole output, for a run that failed. */
+    fun whole(): String = output.toString(Charsets.UTF_8)
 }
 
 /** What a task of this script needs to start other programs while it runs. */
@@ -438,7 +457,9 @@ interface ProgramLauncher {
 // arguments, built by the plugin from the pitest block of the service, the same launcher, classpath and JVM. The plugin
 // only builds them in its private argumentsForPit, which is read here; a version of the plugin without it fails the
 // build. A run of PIT waits mostly for its slowest class, so three of them at once take about as long as the slowest
-// one. Its output is printed whole when the three have ended, one service after the other.
+// one. The whole output of each run goes to pit.log in the report directory of its service. When the three have ended,
+// the log of the build shows the statistics of each one, or the whole output of a run that failed: the log a
+// measurement keeps is only its last 64 KiB, and the tables of each mutator would push the first tasks out of it.
 val servicePits = listOf("app", "assignments", "beds").map { project(":$it").tasks.named<PitestTask>("pitest") }
 val pitestServices = tasks.register("pitestServices") {
     group = "verification"
@@ -452,7 +473,8 @@ val pitestServices = tasks.register("pitestServices") {
         // Everything is read from the pitest tasks on this thread, which holds the locks of their projects.
         val runs = servicePits.map { it.get() }.map { pit ->
             PitRun(
-                pit.path, pit.mainClass.get(), pit.launchClasspath.files.toList(),
+                pit.path, pit.reportDir.get().file("pit.log").asFile,
+                pit.mainClass.get(), pit.launchClasspath.files.toList(),
                 (arguments.invoke(pit) as List<*>).map { it.toString() },
                 pit.mainProcessJvmArgs.orNull?.takeIf { it.isNotEmpty() } ?: pit.jvmArgs.orEmpty(),
                 pit.javaLauncher.get().executablePath.asFile.absolutePath, pit.workingDir, pit.environment.toMap(),
@@ -465,9 +487,15 @@ val pitestServices = tasks.register("pitestServices") {
             pool.shutdown()
         }
         runs.zip(ended).forEach { (run, seconds) ->
-            println("> PIT ${run.path}")
-            print(run.output.toString(Charsets.UTF_8))
-            println("> PIT ${run.path}: " + seconds.fold({ "ended in $it s" }, { "failed: ${it.cause?.message ?: it.message}" }))
+            val statistics = run.keep()
+            val failure = seconds.exceptionOrNull()
+            if (failure == null) {
+                println("> PIT ${run.path}: ended in ${seconds.getOrThrow()} s, all its output in build/reports/pitest")
+                statistics.forEach(::println)
+            } else {
+                println("> PIT ${run.path}: failed: ${failure.cause?.message ?: failure.message}")
+                print(run.whole())
+            }
         }
         ended.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw GradleException("PIT failed", it.cause ?: it) }
     }
