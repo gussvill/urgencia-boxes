@@ -44,8 +44,9 @@ class BedsAvailability @Autowired constructor(
     private val idle: Duration = Duration.ofMinutes(sessionIdleMinutes)
 
     /**
-     * The session turns that hold a place, with their last use: a request served here, or a save of their state that
-     * the store lists. A turn not used for [idle] frees its place, and keeps its state.
+     * The session turns that hold a place, with their last use by the clock of this instance: a request served here, or
+     * a save of their state that the store lists, counted back from now by the time the store measured since it. A turn
+     * not used for [idle] frees its place, and keeps its state.
      */
     private val places = HashMap<String, Instant>()
 
@@ -77,8 +78,8 @@ class BedsAvailability @Autowired constructor(
         val since = now - idle
         if ((places[run] ?: Instant.MIN) < since) {
             if (listedAt.let { it == null || now >= it + RELIST }) {
-                simulator.recent(idle).forEach { (stored, saved) ->
-                    if (SESSION_RUN.matches(stored)) places.merge(stored, saved) { known, listed -> maxOf(known, listed) }
+                simulator.recent(idle).forEach { (stored, age) ->
+                    if (SESSION_RUN.matches(stored)) places.merge(stored, now - age) { known, listed -> maxOf(known, listed) }
                 }
                 listedAt = now
             }

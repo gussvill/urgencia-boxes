@@ -4,7 +4,6 @@ import java.io.IOException
 import java.io.UncheckedIOException
 import java.lang.reflect.Proxy
 import java.sql.ResultSet
-import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -273,7 +272,7 @@ class BedsSessionRunTest {
 
             override fun save(run: String, state: String) = memory.save(run, state)
 
-            override fun recent(window: Duration): Map<String, Instant> =
+            override fun recent(window: Duration): Map<String, Duration> =
                 if (down) throw UncheckedIOException(IOException("database down")) else memory.recent(window)
         }
         val known = session()
@@ -338,14 +337,14 @@ class BedsSessionRunTest {
         time.now = saved
         memory.save(session, "second")
         time.pass(Duration.ofMinutes(20))
-        assertEquals(mapOf(session to saved), memory.recent(Duration.ofHours(1)))
+        assertEquals(mapOf(session to Duration.ofMinutes(20)), memory.recent(Duration.ofHours(1)))
         assertEquals(setOf("run-a", session), memory.recent(Duration.ofMinutes(70)).keys)
 
         val asked = mutableListOf<List<Any?>>()
         val row = Proxy.newProxyInstance(ResultSet::class.java.classLoader, arrayOf(ResultSet::class.java)) { _, method, arguments ->
             when (method.name to arguments?.single()) {
                 "getString" to 1 -> session
-                "getTimestamp" to 2 -> Timestamp.from(saved)
+                "getLong" to 2 -> 1_200_000L
                 else -> throw IllegalArgumentException(method.name)
             }
         } as ResultSet
@@ -354,10 +353,14 @@ class BedsSessionRunTest {
             asked += listOf(method.name) + arguments.orEmpty().flatMap { if (it is Array<*>) it.toList() else listOf(it) }
             listOf((arguments!![1] as RowMapper<*>).mapRow(row, 0))
         } as JdbcOperations
-        assertEquals(mapOf(session to saved), JdbcRunStore(jdbc).recent(Duration.ofHours(6)))
+        assertEquals(mapOf(session to Duration.ofMinutes(20)), JdbcRunStore(jdbc).recent(Duration.ofHours(6)))
         val call = asked.single()
         assertEquals(
-            listOf("query", "SELECT run_id, updated_at FROM beds.run_state WHERE updated_at >= now() - make_interval(secs => ?)"),
+            listOf(
+                "query",
+                "SELECT run_id, CAST(GREATEST(EXTRACT(EPOCH FROM now() - updated_at), 0) * 1000 AS bigint) FROM beds.run_state " +
+                    "WHERE updated_at >= now() - make_interval(secs => ?)",
+            ),
             call.take(2),
         )
         assertEquals(21_600.0, call.last())

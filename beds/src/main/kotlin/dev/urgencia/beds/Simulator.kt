@@ -4,7 +4,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Duration
-import java.time.Instant
 
 /** Waits are requested through this seam so that tests never sleep for real. */
 fun interface Pause {
@@ -230,8 +229,8 @@ class BedSimulator(
         update(run) { it.mode = mode }
     }
 
-    /** The turns saved within the last [window], with the moment of their last save. */
-    fun recent(window: Duration): Map<String, Instant> = synchronized(lock) {
+    /** The turns saved within the last [window], with the time since their last save, measured by the store. */
+    fun recent(window: Duration): Map<String, Duration> = synchronized(lock) {
         try {
             store.recent(window)
         } catch (e: RuntimeException) {

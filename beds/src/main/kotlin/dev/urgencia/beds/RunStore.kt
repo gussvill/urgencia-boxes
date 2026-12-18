@@ -16,10 +16,11 @@ interface RunStore {
     fun save(run: String, state: String)
 
     /**
-     * The turns saved within the last [window], with the moment of their last save. While a store cannot tell them, a
-     * session turn of the shared profile that needs a place gets a 503.
+     * The turns saved within the last [window], with the time since their last save. The store measures both with its
+     * own clock, the one that dated the saves, so a reader with another clock only counts that time back from its own.
+     * While a store cannot tell them, a session turn of the shared profile that needs a place gets a 503.
      */
-    fun recent(window: Duration): Map<String, Instant> = throw UnsupportedOperationException("This store cannot list its turns")
+    fun recent(window: Duration): Map<String, Duration> = throw UnsupportedOperationException("This store cannot list its turns")
 }
 
 /** Volatile store: the isolated profile and the tests. */
@@ -34,9 +35,9 @@ class MemoryRunStore(private val clock: Clock = Clock.systemUTC()) : RunStore {
         saved[run] = clock.instant()
     }
 
-    override fun recent(window: Duration): Map<String, Instant> {
-        val since = clock.instant() - window
-        return saved.filterValues { it >= since }
+    override fun recent(window: Duration): Map<String, Duration> {
+        val now = clock.instant()
+        return saved.mapValues { (_, at) -> maxOf(Duration.between(at, now), Duration.ZERO) }.filterValues { it <= window }
     }
 }
 
@@ -55,10 +56,11 @@ class JdbcRunStore(private val jdbc: JdbcOperations) : RunStore {
         )
     }
 
-    /** The database measures the window with its own clock, the one that wrote `updated_at`. */
-    override fun recent(window: Duration): Map<String, Instant> = jdbc.query(
-        "SELECT run_id, updated_at FROM beds.run_state WHERE updated_at >= now() - make_interval(secs => ?)",
-        RowMapper { row, _ -> row.getString(1) to row.getTimestamp(2).toInstant() },
+    /** The database measures the window and the ages, in milliseconds, with the clock that wrote `updated_at`. */
+    override fun recent(window: Duration): Map<String, Duration> = jdbc.query(
+        "SELECT run_id, CAST(GREATEST(EXTRACT(EPOCH FROM now() - updated_at), 0) * 1000 AS bigint) FROM beds.run_state " +
+            "WHERE updated_at >= now() - make_interval(secs => ?)",
+        RowMapper { row, _ -> row.getString(1) to Duration.ofMillis(row.getLong(2)) },
         window.toSeconds().toDouble(),
     ).toMap()
 }
