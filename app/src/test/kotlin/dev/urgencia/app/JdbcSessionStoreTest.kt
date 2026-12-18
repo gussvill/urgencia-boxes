@@ -1,5 +1,6 @@
 package dev.urgencia.app
 
+import java.io.File
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -16,10 +18,16 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 
-/** One PostgreSQL per test JVM, migrated by the migrations of the service in its own schema and with its own role. */
+/**
+ * One PostgreSQL per test JVM, migrated by the migrations of the service in its own schema and with its own role. The
+ * image is the one the Compose stack runs, read from the file that postgresTest names.
+ */
 private object SessionDatabase {
     val source: DataSource by lazy {
-        val container = PostgreSQLContainer("postgres:18")
+        val image = File(System.getProperty("composeFile", "compose.yaml")).takeIf { it.isFile }?.readText()
+            ?.let { Regex("""image:\s*(postgres:\S+)""").find(it)?.groupValues?.get(1) } ?: "postgres:18"
+        // A reference with a digest names the image by the digest alone, which is how Testcontainers reads it.
+        val container = PostgreSQLContainer(if ('@' in image) "postgres@" + image.substringAfter('@') else image)
             .withDatabaseName("urgency")
             .withUsername("urgency_app")
             .withPassword("urgency-test-" + UUID.randomUUID())
@@ -36,7 +44,11 @@ private object SessionDatabase {
     }
 }
 
-/** The PostgreSQL adapter of the sessions against a real database: every operation of the port, read back. */
+/**
+ * The PostgreSQL adapter of the sessions against a real database: every operation of the port, read back. It needs
+ * Docker, so it runs in postgresTest and never in test.
+ */
+@Tag("postgres")
 class JdbcSessionStoreTest {
     private val source = SessionDatabase.source
     private val store = JdbcSessionStore(JdbcClient.create(source), TransactionTemplate(DataSourceTransactionManager(source)))
