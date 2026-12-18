@@ -47,6 +47,23 @@ button.link { padding: 0.25rem 0.5rem; color: #0a5266; background: none; border-
 button.link[aria-pressed="true"] { background: #d6e8ee; border-color: #0a5266; }
 button[aria-disabled="true"] { color: #34485f; background: #e2e8ee; border: 1px dashed #64778e; cursor: not-allowed; }
 
+/* A link that downloads, drawn as an action */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  color: white;
+  background: #0a5266;
+  border: 1px solid #0a5266;
+  border-radius: 0.5rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+a.button.secondary { color: #0a5266; background: white; }
+a.button:hover { background: #083c50; color: white; }
+a.button.secondary:hover { background: #e3eef2; color: #0a5266; }
+
 :focus-visible { outline: 3px solid #1559c7; outline-offset: 2px; }
 
 /* Layout */

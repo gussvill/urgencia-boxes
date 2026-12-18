@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { useOpenShift } from '../state/context'
 import { ActivityView } from './ActivityView'
 import { BoxesView } from './BoxesView'
+import { CasesView } from './CasesView'
 import { ClockView } from './ClockView'
 import { EventsView, type EventFormHandle } from './EventsView'
 import { FileView } from './FileView'
@@ -17,6 +18,7 @@ const views = {
   boxes: 'Camas',
   recovery: 'Recuperación',
   activity: 'Actividad',
+  cases: 'Casos',
 } as const
 type View = keyof typeof views
 
@@ -56,6 +58,8 @@ export function Workspace() {
     boxes: <BoxesView key={runId} active={view === 'boxes'} />,
     recovery: <RecoveryView key={runId} />,
     activity: <ActivityView key={runId} />,
+    // The cases open runs, so this view belongs to the page and not to one run.
+    cases: <CasesView />,
   }
   const names = Object.keys(views) as View[]
   return (
