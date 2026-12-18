@@ -119,7 +119,8 @@ export function CasesView() {
             onLeave={leave}
           />
         )}
-        <CommandStatus command={command} blockId={block && blockId} />
+        {/* The repetition returns the run that the case opened, or opens one, as the check says. As in the other openings, another active run does not stop it. */}
+        <CommandStatus command={command} />
       </form>
       <Executions executions={executions} shown={shown} show={setShown} />
       {execution ? <Result key={execution.runId} execution={execution} /> : <p>Todavía no ejecutaste ningún caso en esta pestaña.</p>}
