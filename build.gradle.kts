@@ -300,7 +300,7 @@ tasks.register<Exec>("startupTest") {
     description = "Exercise two starts and the isolated service profiles with Docker Compose"
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, "inputContractTest")
     environment("URGENCY_PREBUILT", "true")
-    commandLine("python3", "-B", "qa/tests/startup.py")
+    commandLine("python3", "-B", "-u", "qa/tests/startup.py")
     // Live containers and persisted rows are not reproducible task outputs.
     doNotTrackState("A live Compose startup must run every time")
 }
@@ -313,7 +313,7 @@ tasks.register<Exec>("securityTest") {
     // Both suites publish 127.0.0.1:8080.
     mustRunAfter("startupTest")
     environment("URGENCY_PREBUILT", "true")
-    commandLine("python3", "-B", "qa/tests/security.py")
+    commandLine("python3", "-B", "-u", "qa/tests/security.py")
     doNotTrackState("Live sessions, rows and containers are created on every run")
 }
 
@@ -361,8 +361,15 @@ tasks.register<Exec>("mutationTest") {
     dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest", controlledTests)
     inputs.file("qa/mutation/reviewed.tsv")
     inputs.file("qa/mutation/controls.json")
+    inputs.file("qa/mutation/gate.py")
+    // The reports that the gate judges: the PIT report of each service and the results of each controlled change.
+    inputs.files(listOf("app", "assignments", "beds").map { "$it/build/reports/pitest/mutations.xml" }).withPropertyName("pitReports")
+    inputs.files(controlledChanges.map { "${it.getValue("module")}/build/qa/controlled/${it.getValue("name")}/results" })
+        .withPropertyName("controlledResults")
     outputs.file("build/suite-reports/mutationTest.xml")
-    commandLine("python3", "-B", "qa/mutation/gate.py")
+    commandLine("python3", "-B", "-u", "qa/mutation/gate.py")
+    // The gate reads reports written by other tasks: an earlier verdict never stands in for this one.
+    doNotTrackState("It judges the reports of the last PIT and controlled runs")
 }
 
 // QA-001: Postman collections with Newman against the services of this build on a disposable Compose stack.
@@ -375,7 +382,7 @@ tasks.register<Exec>("newmanTest") {
     environment("URGENCY_PREBUILT", "true")
     outputs.file("build/suite-reports/newmanTest.xml")
     outputs.file("build/qa/newman/exchanges.json")
-    commandLine("python3", "-B", "qa/newman/suite.py")
+    commandLine("python3", "-B", "-u", "qa/newman/suite.py")
     doNotTrackState("Live sessions, rows and containers are created on every run")
 }
 
