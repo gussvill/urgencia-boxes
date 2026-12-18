@@ -193,7 +193,7 @@ GuardDuty estaba activo en la cuenta revisada. Una máquina que solo habla con C
 11. Que el registro de visitas de CloudFront hacia un bucket funcione bajo el plan gratuito sin cobro aparte, y que el bucket de registros lo acepte con la propiedad `BucketOwnerPreferred` y el permiso de escritura de registros.
 12. Que la programación deje su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
 13. Que el presupuesto acepte el filtro por etiqueta `CostFilters`, y qué partidas atribuye el proveedor a la etiqueta en una cuenta compartida.
-14. Que la caducidad deje vacío el bucket de registros pocos días después del retiro de la demo. Si no, `remove foundation` espera.
+14. Que la caducidad deje vacío el bucket de registros tres o cuatro días después de la última solicitud al almacén. Si no, `remove foundation` espera.
 
 Los puntos 3 a 5, 9 a 12 y 14 se resuelven en ENT-00. El 13, con la primera factura de una cuenta compartida.
 
@@ -467,7 +467,7 @@ python3 infra/publish.py machines
 python3 infra/publish.py leave
 ```
 
-2. Borrar el conjunto de la demo y vaciar el almacén. `leave` muestra si el plan ya terminó o en qué fecha termina. Si el proveedor rechaza el borrado, repetirlo el día en que termine: desde entonces la lista de acceso se cobra. Sin la demo dejan de llegar registros, y `empty` borra todas las versiones de los archivos del almacén:
+2. Borrar el conjunto de la demo y vaciar el almacén. `leave` muestra si el plan ya terminó o en qué fecha termina. Si el proveedor rechaza el borrado, repetirlo el día en que termine: desde entonces la lista de acceso se cobra. Sin la demo dejan de llegar los registros de visitas y de la red, y `empty` borra todas las versiones de los archivos del almacén:
 
 ```sh
 . infra/session.sh
@@ -476,7 +476,7 @@ python3 infra/publish.py empty
 ```
 
 3. Revisar el gasto a las 24 y 72 horas y anotarlo en CLP. Las alarmas siguen activas mientras tanto.
-4. Con el gasto final revisado, eliminar las alarmas, el almacén, el bucket de registros y la clave, y comprobar que no queda nada. Los registros caducan un día después de llegar y el proveedor los borra en los días siguientes: si `remove foundation` se niega porque aún quedan, repetirlo al día siguiente. La clave espera una semana, sin uso, antes de que el proveedor la borre: `leftovers` la muestra con su fecha y no la cuenta como resto. `leftovers` busca la etiqueta `project=urgency-demo` y cuenta como propio solo lo que creó uno de los dos conjuntos: lo demás que lleve la etiqueta, como recursos ajenos de una cuenta compartida, solo lo cuenta y no lo toca. La lista del proveedor tarda unos minutos en olvidar lo borrado: si muestra algo recién borrado, repetirla más tarde:
+4. Con el gasto final revisado y al menos cuatro días después de `empty`, eliminar las alarmas, el almacén, el bucket de registros y la clave, y comprobar que no queda nada. Cada solicitud al almacén, también las de `empty`, deja un registro en el bucket de registros, y el proveedor lo borra tres o cuatro días después de que llega, por el redondeo a medianoche UTC y el versionado. `remove foundation` mira primero ese bucket y, si aún quedan registros, se niega sin consultar el almacén, así que la negativa no alarga la espera: esperar al menos tres días más sin otras órdenes que usen el almacén y repetirlo. La clave espera una semana, sin uso, antes de que el proveedor la borre: `leftovers` la muestra con su fecha y no la cuenta como resto. `leftovers` busca la etiqueta `project=urgency-demo` y cuenta como propio solo lo que creó uno de los dos conjuntos: lo demás que lleve la etiqueta, como recursos ajenos de una cuenta compartida, solo lo cuenta y no lo toca. La lista del proveedor tarda unos minutos en olvidar lo borrado: si muestra algo recién borrado, repetirla más tarde:
 
 ```sh
 . infra/session.sh

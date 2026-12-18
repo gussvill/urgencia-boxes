@@ -407,11 +407,15 @@ def empty():
 
 def remove(name):
     if name == "foundation":
-        # A bucket with files cannot be deleted. The logs expire by themselves a day after they arrive.
+        # A bucket with files cannot be deleted. Each request to the store leaves a record in the bucket of the logs, which the
+        # provider deletes three or four days after it arrives, so the logs come first: a refusal that asked the store would
+        # leave the record that the next attempt finds.
+        if versions(output("foundation", "Logs")):
+            raise SystemExit("The bucket of the logs still has records, which the provider deletes three or four days after they arrive. "
+                             "Nothing was removed: wait at least three days without using the store, then try again")
+        # The record of this request arrives hours later, when the stack is already gone.
         if versions(output("foundation", "Store")):
             raise SystemExit("The store still has files. Nothing was removed: empty it with publish.py empty")
-        if versions(output("foundation", "Logs")):
-            raise SystemExit("The bucket of the logs still has records, which expire a day after they arrive. Nothing was removed: try again tomorrow")
     aws("cloudformation", "delete-stack", "--stack-name", stack(name))
     aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", stack(name))
 

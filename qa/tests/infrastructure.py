@@ -1101,6 +1101,8 @@ class GuideTest(InfrastructureCase):
     """Follow docs/aws.md from beginning to end, as written, against the simulated provider."""
 
     ACCOUNT = "4" * 12  # Built here, so that no text of the repository holds an account number.
+    LOGS = ("The bucket of the logs still has records, which the provider deletes three or four days after they arrive. "
+            "Nothing was removed: wait at least three days without using the store, then try again")
 
     def setUp(self):
         super().setUp()
@@ -1140,6 +1142,13 @@ class GuideTest(InfrastructureCase):
         return execute(["bash", "-euo", "pipefail", "-c", 'python3() { command python3 "$@" <<< aplicar; }\n' + text],
                        cwd=self.repository.root, env={**self.environment, **changes}, input=answers, timeout=240)
 
+    def wait(self):
+        """Days later, as the guide asks before removing foundation: the provider has deleted every record of the logs."""
+        path = self.events.parent / "state.json"
+        state = json.loads(path.read_text())
+        state["logs"] = []
+        path.write_text(json.dumps(state))
+
     def publish(self, *arguments, answer="aplicar\n", **changes):
         result = execute([sys.executable, "-B", "infra/publish.py", *arguments], cwd=self.repository.root, input=answer,
                          env={**self.environment, "PRIVADO": str(self.private), **changes})
@@ -1163,6 +1172,8 @@ class GuideTest(InfrastructureCase):
                 # The person publishes a second commit, already verified.
                 self.repository.git("commit", "-q", "--allow-empty", "-m", "fix: second version")
                 second = self.commit()
+            if "publish.py remove foundation" in text:
+                self.wait()
             result = self.block(text, answers.get(section.split(":")[0], ""), SIMULATED_CANCELLATION=cancellation)
             self.assertEqual(result.returncode, 0, "\n".join([section, *self.done()[-3:], result.stderr[-1500:]]))
             printed.append(result.stdout)
@@ -1327,6 +1338,9 @@ class GuideTest(InfrastructureCase):
         ready("set", private, "demo", "Power=off", "PublicAccess=disabled")
         refused("demo: there is no machine to receive the images. Turn it on with publish.py change", "release", "ENT-00", private)
         refused("Remove demo first: its machine reads the store", "empty")
+        # The records of the requests to the store come first, and only once they are gone the store itself.
+        refused(self.LOGS, "remove", "foundation")
+        self.wait()
         refused("The store still has files. Nothing was removed: empty it with publish.py empty", "remove", "foundation")
         self.assertEqual(self.done()[-4:], ["plan FREE", "plan cancelled", "plan FREE", "plan cancelled"])
 
@@ -1372,10 +1386,16 @@ class GuideTest(InfrastructureCase):
                                                       "Left by the demo: kms key/simulated-Key",
                                                       "Stack still there: urgency-demo-demo", "Stack still there: urgency-demo-foundation",
                                                       "With the same label but not created by these stacks, so left alone: 1"])
-        # The bucket of the logs empties itself a day after the last record. Until then foundation stays.
-        logs = "The bucket of the logs still has records, which expire a day after they arrive. Nothing was removed: try again tomorrow"
-        self.assertEqual(check("remove", "foundation", SIMULATED_LOGS="1"), (1, logs))
-        self.assertIn("foundation", json.loads((self.events.parent / "state.json").read_text())["stacks"])
+        # Each request to the store leaves a record that lives three or four days. A refusal looks only at the logs, so asking
+        # again every day never leaves the record that the next attempt would find.
+        path = self.events.parent / "state.json"
+        records = len(json.loads(path.read_text())["logs"])
+        self.assertGreater(records, 0, "The orders above used the store")
+        for _ in range(2):
+            self.assertEqual(check("remove", "foundation"), (1, self.LOGS))
+        state = json.loads(path.read_text())
+        self.assertIn("foundation", state["stacks"])
+        self.assertEqual(len(state["logs"]), records, "A refusal must not use the store")
 
     def test_documents_lead_to_the_guide(self):
         example, = [json.loads(text) for _, language, text in self.blocks if language == "json"]

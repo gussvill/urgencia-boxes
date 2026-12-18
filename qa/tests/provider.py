@@ -6,6 +6,7 @@ per event. It is as strict as the real ones where the order matters: a missing e
 a bucket that is not empty or a query that nobody reviewed is an error.
 """
 
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
@@ -205,6 +206,26 @@ class Simulation:
         if answer is not None:
             print(answer if output == "text" else json.dumps(answer))
 
+    def order(self):
+        """Each order of publish.py is one process, and the calls of a block of the guide another one."""
+        parent = str(os.getppid())
+        try:  # A later process may get the same number, never the same start.
+            parent += " " + Path(f"/proc/{parent}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        except OSError:
+            pass
+        if self.state.get("parent") != parent:
+            self.state["parent"], self.state["order"] = parent, self.state.get("order", 0) + 1
+        return self.state["order"]
+
+    def record(self):
+        """Each request to the store leaves a record in the bucket of the logs. It arrives hours later, after the order that made it."""
+        self.state.setdefault("logs", []).append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "order": self.order()})
+
+    def delivered(self):
+        """The records that arrived. Only the person waiting days, as the guide says, lets the provider delete them."""
+        current = self.order()
+        return [item for item in self.state.get("logs", []) if item["order"] < current]
+
     def s3(self, arguments):
         """The store of the demo: files, the release, the orders and the answers of the machine."""
         if arguments[-1] != "--only-show-errors":
@@ -214,6 +235,7 @@ class Simulation:
         keys = [path.removeprefix(f"s3://{bucket}/") for path in paths if path.startswith("s3://")]
         if not bucket or len(keys) != 1 or any(path.startswith("s3://") and not path.startswith(f"s3://{bucket}/") for path in paths):
             self.fail("there is no such bucket")
+        self.record()
         key, = keys
         match action, paths:
             case "cp", ["-", _]:
@@ -349,6 +371,8 @@ class Simulation:
             self.fail("the plan of the distribution must be cancelled first")
         if name == "foundation" and [key for key in self.state["objects"] if not key.startswith("state/")]:
             self.fail("the store is not empty")
+        if name == "foundation" and self.delivered():
+            self.fail("the bucket of the logs is not empty")
         # The key waits a week, without use, before the provider deletes it.
         for key in self.state["stacks"][name]["keys"]:
             self.state["keys"]["simulated-" + key] = "PendingDeletion"
@@ -368,8 +392,9 @@ class Simulation:
         if options["max-items"] != "1000":
             self.fail("the store is read in pages")
         if options["bucket"] == "simulated-Logs":
-            listed = [{"Key": "visits/E2EXAMPLE.2026-12-31-23.gz", "VersionId": "1"}] if os.environ.get("SIMULATED_LOGS") else []
+            listed = [{"Key": f"store/{number}", "VersionId": "1"} for number, _ in enumerate(self.delivered())]
         elif options["bucket"] == "simulated-Store":
+            self.record()
             listed = [{"Key": key, "VersionId": "1"} for key in self.state["objects"] if not key.startswith("state/")]
         else:
             self.fail("there is no such bucket")
@@ -378,6 +403,7 @@ class Simulation:
     def s3api_delete_objects(self, options):
         if options["bucket"] != "simulated-Store" or "demo" in self.state["stacks"]:
             self.fail("the machine still reads the store")
+        self.record()
         for item in json.loads(options["delete"])["Objects"]:
             del self.state["objects"][item["Key"]]
         self.event("store emptied")
