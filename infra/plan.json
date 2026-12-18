@@ -1,5 +1,5 @@
 {
-  "recordedOn": "2026-12-17",
+  "recordedOn": "2026-12-18",
   "note": "Nothing here authorizes spending. Confirmed prices come from the public page of each source, on the date of consultedOn. Each approval confirms them again and stays outside the repository.",
   "region": "us-east-1",
   "machine": "t3a.medium",
@@ -55,16 +55,6 @@
       "control": "Deleted with the machine"
     },
     {
-      "item": "image-gb",
-      "basis": "total",
-      "usd": 0.1,
-      "confirmed": true,
-      "consultedOn": "2026-12-17",
-      "source": "https://aws.amazon.com/ecr/pricing/",
-      "units": {"ENT-00": {"usual": 0.5, "worst": 1}, "ENT-04": {"usual": 2, "worst": 4}},
-      "control": "A whole month. Only what the owner uploads, one build for each commit"
-    },
-    {
       "item": "outbound-gb",
       "basis": "total",
       "usd": 0.09,
@@ -72,7 +62,7 @@
       "consultedOn": "2026-12-17",
       "source": "https://aws.amazon.com/vpc/pricing/",
       "units": {"ENT-00": {"usual": 0.1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 10}},
-      "control": "The containers cannot open connections to the Internet and the answers leave through the content network",
+      "control": "Neither the machine nor its containers reach the Internet, and the answers leave through the content network",
       "sourceNote": "Page of another service that states the same price"
     },
     {
@@ -87,13 +77,58 @@
       "validUntil": "2027-01-31"
     },
     {
+      "item": "store-gb",
+      "basis": "total",
+      "usd": 0.023,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/s3/pricing/",
+      "units": {"ENT-00": {"usual": 1, "worst": 2}, "ENT-04": {"usual": 3, "worst": 6}},
+      "control": "A whole month of the files of each published commit, about 1 GB, and of the logs, which expire after a day"
+    },
+    {
+      "item": "store-requests-thousand",
+      "basis": "total",
+      "usd": 0.005,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/s3/pricing/",
+      "units": {"ENT-00": {"usual": 1, "worst": 10}, "ENT-04": {"usual": 20, "worst": 200}},
+      "control": "Every request at the price of a write. The machine reads its release and its orders every five minutes; the transfer between the store and the machine is free in the region"
+    },
+    {
+      "item": "network-logs-gb",
+      "basis": "total",
+      "usd": 0.25,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/cloudwatch/pricing/",
+      "units": {"ENT-00": {"usual": 0.001, "worst": 0.01}, "ENT-04": {"usual": 0.05, "worst": 0.5}},
+      "control": "Flow logs of one network with one machine that only talks to the content network and to the store"
+    },
+    {
+      "item": "key-month",
+      "basis": "total",
+      "usd": 1,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/kms/pricing/",
+      "units": {"ENT-00": {"usual": 0.1, "worst": 0.5}, "ENT-04": {"usual": 0.75, "worst": 1}},
+      "control": "One key for the store. foundation is created only after the approval of a phase, so ENT-00 counts at most the week before its window, its day of late retirement and the week that a removed key waits. ENT-04 counts a whole month"
+    },
+    {
+      "item": "key-requests-10k",
+      "basis": "total",
+      "usd": 0.03,
+      "confirmed": false,
+      "source": "https://aws.amazon.com/kms/pricing/",
+      "units": {"ENT-00": {"usual": 0.1, "worst": 1}, "ENT-04": {"usual": 1, "worst": 10}},
+      "control": "The store asks the key once for many files"
+    },
+    {
       "item": "threat-logs-gb",
       "basis": "total",
       "usd": 1.0,
       "confirmed": false,
       "source": "https://aws.amazon.com/guardduty/pricing/",
       "units": {"ENT-00": {"usual": 0.01, "worst": 0.1}, "ENT-04": {"usual": 0.1, "worst": 1}},
-      "control": "Flow and name logs of one machine that only talks to the content network and to the provider. publish.py services stops if the detection also watches its processes or its disk"
+      "control": "Only where the account keeps threat detection on: flow and name logs of one machine that only talks to the content network and to the store. publish.py services stops if the detection also watches its processes, its disk or the store"
     },
     {
       "item": "threat-events-million",
@@ -102,7 +137,7 @@
       "confirmed": false,
       "source": "https://aws.amazon.com/guardduty/pricing/",
       "units": {"ENT-00": {"usual": 0.001, "worst": 0.01}, "ENT-04": {"usual": 0.01, "worst": 0.1}},
-      "control": "Calls to the provider: the machine reads its release every five minutes"
+      "control": "Calls to the provider of the person who publishes. The reads and writes of the machine in the store are not among them"
     }
   ],
   "contentPlan": {
@@ -139,35 +174,39 @@
       }
     ]
   },
+  "compose": {"version": "v2.40.3", "source": "https://github.com/docker/compose/releases/tag/v2.40.3"},
+  "scanner": "ghcr.io/aquasecurity/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222",
   "images": {
     "web": {
-      "repository": "urgency-web",
       "context": "web",
       "port": 8080,
       "digest": null,
       "base": ["nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90"]
     },
     "app": {
-      "repository": "urgency-app",
       "context": "app",
       "port": 8080,
       "digest": null,
       "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
     },
     "assignments": {
-      "repository": "urgency-assignments",
       "context": "assignments",
       "port": 8082,
       "digest": null,
       "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
     },
     "beds": {
-      "repository": "urgency-beds",
       "context": "beds",
       "port": 8081,
       "digest": null,
       "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
     },
-    "deploy": {"repository": "urgency-deploy", "context": "infra", "port": null, "digest": null, "base": ["scratch"]}
+    "postgres": {
+      "context": null,
+      "port": null,
+      "digest": null,
+      "base": ["postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1"]
+    },
+    "deploy": {"context": "infra", "port": null, "digest": null, "base": ["scratch"]}
   }
 }

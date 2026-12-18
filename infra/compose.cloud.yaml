@@ -8,6 +8,9 @@ x-published: &published
 services:
   db:
     <<: *published
+    # The machine cannot reach the origin of PostgreSQL. publish.py takes the image pinned in compose.yaml, saves it under
+    # this name and the machine loads it from the store after checking its checksum.
+    image: urgency-postgres:local
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 256

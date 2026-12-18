@@ -29,6 +29,11 @@
       "AllowedPattern": "^pl-[0-9a-f]+$",
       "Description": "Managed list with the addresses that the content network uses towards an origin"
     },
+    "StorePrefixList": {
+      "Type": "String",
+      "AllowedPattern": "^pl-[0-9a-f]+$",
+      "Description": "Managed list of the storage service in the region, the only place that the machine reaches"
+    },
     "AvailabilityZone": {
       "Type": "AWS::EC2::AvailabilityZone::Name",
       "AllowedPattern": "^us-east-1[a-f]$",
@@ -38,22 +43,7 @@
       "Type": "AWS::EC2::Image::Id",
       "AllowedPattern": "^ami-[0-9a-f]+$",
       "Description": "Amazon Linux 2023 for x86_64. Keep the same value: another one replaces the machine"
-    },
-    "ComposeVersion": {
-      "Type": "String",
-      "AllowedPattern": "^v[0-9]+[.][0-9]+[.][0-9]+$",
-      "Description": "Published version of Docker Compose"
-    },
-    "ComposeSha256": {"Type": "String", "AllowedPattern": "^[0-9a-f]{64}$", "Description": "Published checksum of that version"},
-    "WebDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of web"},
-    "AppDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of app"},
-    "AssignmentsDigest": {
-      "Type": "String",
-      "AllowedPattern": "^sha256:[0-9a-f]{64}$",
-      "Description": "Published image of assignments"
-    },
-    "BedsDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of beds"},
-    "DeployDigest": {"Type": "String", "AllowedPattern": "^sha256:[0-9a-f]{64}$", "Description": "Published image of deploy"}
+    }
   },
   "Rules": {
     "OpenNeedsMachine": {
@@ -77,6 +67,18 @@
         "CidrBlock": "10.20.0.0/24",
         "EnableDnsSupport": true,
         "EnableDnsHostnames": true,
+        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+      }
+    },
+    "NetworkLog": {
+      "Type": "AWS::EC2::FlowLog",
+      "Properties": {
+        "ResourceId": {"Ref": "Network"},
+        "ResourceType": "VPC",
+        "TrafficType": "ALL",
+        "LogDestinationType": "s3",
+        "LogDestination": {"Fn::Sub": ["${LogsArn}/network/", {"LogsArn": {"Fn::ImportValue": "urgency-demo-LogsArn"}}]},
+        "MaxAggregationInterval": 600,
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
@@ -114,15 +116,70 @@
       "Type": "AWS::EC2::SubnetRouteTableAssociation",
       "Properties": {"SubnetId": {"Ref": "Subnet"}, "RouteTableId": {"Ref": "RouteTable"}}
     },
+    "StoreGateway": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "ServiceName": {"Fn::Sub": "com.amazonaws.${AWS::Region}.s3"},
+        "VpcEndpointType": "Gateway",
+        "VpcId": {"Ref": "Network"},
+        "RouteTableIds": [{"Ref": "RouteTable"}],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:GetObject",
+              "Resource": [
+                {"Fn::Sub": ["${StoreArn}/files/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]},
+                {"Fn::Sub": ["${StoreArn}/release/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]},
+                {"Fn::Sub": ["${StoreArn}/orders/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]},
+                {"Fn::Sub": "arn:aws:s3:::al2023-repos-${AWS::Region}-de612dc2/*"}
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": [
+                {"Fn::Sub": ["${StoreArn}/state/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]}
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:DeleteObject",
+              "Resource": [
+                {"Fn::Sub": ["${StoreArn}/orders/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]}
+              ]
+            }
+          ]
+        }
+      }
+    },
     "MachineGroup": {
       "Type": "AWS::EC2::SecurityGroup",
       "Properties": {
-        "GroupDescription": "Web from the content network only",
+        "GroupDescription": "Web from the content network only, and out only to the storage service",
         "VpcId": {"Ref": "Network"},
         "SecurityGroupIngress": [
-          {"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourcePrefixListId": {"Ref": "OriginPrefixList"}}
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 8080,
+            "ToPort": 8080,
+            "SourcePrefixListId": {"Ref": "OriginPrefixList"},
+            "Description": "Visits, only from the content network"
+          }
         ],
-        "SecurityGroupEgress": [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0"}],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "DestinationPrefixListId": {"Ref": "StorePrefixList"},
+            "Description": "Files of the demo and system packages, through the gateway of the storage service"
+          }
+        ],
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
@@ -141,33 +198,27 @@
               "Statement": [
                 {
                   "Effect": "Allow",
-                  "Action": "ssm:GetParameter",
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/urgency-demo/release"
-                  }
-                },
-                {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
-                {
-                  "Effect": "Allow",
-                  "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                  "Action": "s3:GetObject",
                   "Resource": [
-                    {"Fn::ImportValue": "urgency-demo-WebRepositoryArn"},
-                    {"Fn::ImportValue": "urgency-demo-AppRepositoryArn"},
-                    {"Fn::ImportValue": "urgency-demo-AssignmentsRepositoryArn"},
-                    {"Fn::ImportValue": "urgency-demo-BedsRepositoryArn"},
-                    {"Fn::ImportValue": "urgency-demo-DeployRepositoryArn"}
+                    {"Fn::Sub": ["${StoreArn}/files/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]},
+                    {"Fn::Sub": ["${StoreArn}/release/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]},
+                    {"Fn::Sub": ["${StoreArn}/orders/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]}
                   ]
                 },
                 {
                   "Effect": "Allow",
-                  "Action": [
-                    "ssm:UpdateInstanceInformation",
-                    "ssmmessages:CreateControlChannel",
-                    "ssmmessages:CreateDataChannel",
-                    "ssmmessages:OpenControlChannel",
-                    "ssmmessages:OpenDataChannel"
-                  ],
-                  "Resource": "*"
+                  "Action": "s3:PutObject",
+                  "Resource": {"Fn::Sub": ["${StoreArn}/state/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:DeleteObject",
+                  "Resource": {"Fn::Sub": ["${StoreArn}/orders/*", {"StoreArn": {"Fn::ImportValue": "urgency-demo-StoreArn"}}]}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+                  "Resource": {"Fn::ImportValue": "urgency-demo-KeyArn"}
                 }
               ]
             }
@@ -181,14 +232,19 @@
       "Type": "AWS::EC2::LaunchTemplate",
       "Properties": {
         "LaunchTemplateData": {
-          "MetadataOptions": {"HttpEndpoint": "enabled", "HttpTokens": "required", "HttpPutResponseHopLimit": 1}
+          "MetadataOptions": {
+            "HttpEndpoint": "enabled",
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1,
+            "InstanceMetadataTags": "enabled"
+          }
         }
       }
     },
     "Machine": {
       "Type": "AWS::EC2::Instance",
       "Condition": "On",
-      "DependsOn": ["Route", "SubnetRoutes"],
+      "DependsOn": ["Route", "SubnetRoutes", "StoreGateway"],
       "Properties": {
         "LaunchTemplate": {
           "LaunchTemplateId": {"Ref": "MachineDefaults"},
@@ -228,34 +284,46 @@
                 "touch /var/lib/urgency-demo/started",
                 "cat > /usr/local/sbin/urgency-sync <<'END'",
                 "#!/bin/bash",
-                "# Read what the stack asks for, retire the machine on its date and hand over to the files of that release.",
+                "# Read the date and the release of the machine, retire it on that date and hand over to the files of that release.",
                 "set -euo pipefail",
                 "cd /var/lib/urgency-demo",
                 "exec 9> lock",
                 "flock -w 1800 9",
                 "export AWS_DEFAULT_REGION=us-east-1",
-                "if aws ssm get-parameter --name /urgency-demo/release --query Parameter.Value --output text > wanted.new; then mv wanted.new wanted; fi",
-                "# Without its release the machine does not know its date: after an hour without reading it, it retires.",
-                "if [[ ! -s wanted && -n $(find started -mmin +60) ]]; then echo \"No release in an hour: retiring\"; shutdown -h now; exit 0; fi",
-                "[[ -s wanted ]] || { echo \"There is no release yet\"; exit 0; }",
-                "value() { sed -n \"s/^$1=//p\" wanted; }",
+                "# The machine only reaches the store. Its date and the name of the store are labels of the machine itself.",
+                "label() {",
+                "  local token",
+                "  token=$(curl -sSf --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token) &&",
+                "    curl -sSf --max-time 5 -H \"X-aws-ec2-metadata-token: $token\" \"http://169.254.169.254/latest/meta-data/tags/instance/$1\"",
+                "}",
+                "if store=$(label store) && retire=$(label retire-at); then printf 'STORE=%s\\nRETIRE_AT=%s\\n' \"$store\" \"$retire\" > labels; fi",
+                "value() { sed -n \"s/^$1=//p\" \"$2\"; }",
+                "fetch() { aws s3 cp --only-show-errors \"s3://$(value STORE labels)/$1\" \"$2\"; }",
+                "if [[ -s labels ]] && fetch release/wanted wanted.new; then mv wanted.new wanted; fi",
+                "# Without its date or its release the machine does not know what to do: after an hour without them, it retires.",
+                "if [[ ! -s labels || ! -s wanted ]] && [[ -n $(find started -mmin +60) ]]; then echo \"No release in an hour: retiring\"; shutdown -h now; exit 0; fi",
+                "[[ -s labels ]] || { echo \"There is no date yet\"; exit 0; }",
                 "# A quarter of an hour before the schedule of the provider, so that each way of retiring leaves its own trace.",
-                "if [[ ! $(date -u -d '+15 minutes' +%FT%T) < $(value RETIRE_AT) ]]; then shutdown -h now; exit 0; fi",
+                "if [[ ! $(date -u -d '+15 minutes' +%FT%T) < $(value RETIRE_AT labels) ]]; then shutdown -h now; exit 0; fi",
+                "[[ -s wanted ]] || { echo \"There is no release yet\"; exit 0; }",
+                "# Each file is checked against the release before it is used.",
                 "plugin=/usr/local/lib/docker/cli-plugins/docker-compose",
-                "if ! sha256sum --check --status <<< \"$(value COMPOSE_SHA256)  $plugin\"; then",
-                "  curl -fsSL --retry 3 -o $plugin.new \"https://github.com/docker/compose/releases/download/$(value COMPOSE_VERSION)/docker-compose-linux-x86_64\"",
-                "  sha256sum --check --status <<< \"$(value COMPOSE_SHA256)  $plugin.new\"",
+                "if ! sha256sum --check --status <<< \"$(value COMPOSE_SHA256 wanted)  $plugin\"; then",
+                "  fetch \"files/compose-$(value COMPOSE_SHA256 wanted)\" $plugin.new",
+                "  sha256sum --check --status <<< \"$(value COMPOSE_SHA256 wanted)  $plugin.new\"",
                 "  chmod 0755 $plugin.new",
                 "  mv $plugin.new $plugin",
                 "fi",
-                "aws ecr get-login-password | docker login --username AWS --password-stdin \"$(value REGISTRY)\" || echo \"The registry did not answer\" >&2",
-                "home=/opt/urgency-demo/$(value DEPLOY | cut -d: -f2)",
+                "digest=$(value DEPLOY wanted | cut -d: -f2)",
+                "home=/opt/urgency-demo/$digest",
                 "if [[ ! -d $home ]]; then",
-                "  image=$(value REGISTRY)/urgency-deploy@$(value DEPLOY)",
-                "  docker pull --quiet \"$image\"",
-                "  box=$(docker create \"$image\" none)",
+                "  fetch \"files/$digest.tar.gz\" deploy.tar.gz",
+                "  sha256sum --check --status <<< \"$digest  deploy.tar.gz\"",
+                "  docker load --quiet --input deploy.tar.gz",
+                "  box=$(docker create urgency-deploy:local none)",
                 "  docker cp \"$box:/urgency\" \"$home.$$\"",
                 "  docker rm \"$box\" > /dev/null",
+                "  rm deploy.tar.gz",
                 "  mv \"$home.$$\" \"$home\"",
                 "fi",
                 "exec python3 -B \"$home/infra/machine.py\" \"$1\" /var/lib/urgency-demo",
@@ -289,13 +357,18 @@
                 "systemctl daemon-reload",
                 "# The retirement does not wait for Docker: if it cannot be installed, the rounds still retire the machine.",
                 "systemctl enable --now urgency-sync.timer urgency-reset.timer",
+                "# The packages of the system come from the store of the provider, through the same gateway.",
                 "for _ in 1 2 3 4 5; do dnf install -y docker && break; sleep 20; done",
                 "systemctl enable --now docker"
               ]
             ]
           }
         },
-        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+        "Tags": [
+          {"Key": "project", "Value": "urgency-demo"},
+          {"Key": "retire-at", "Value": {"Ref": "RetireAt"}},
+          {"Key": "store", "Value": {"Fn::ImportValue": "urgency-demo-Store"}}
+        ]
       }
     },
     "RetirementRole": {
@@ -381,6 +454,7 @@
           "IPV6Enabled": false,
           "WebACLId": {"Fn::GetAtt": ["Firewall", "Arn"]},
           "ViewerCertificate": {"CloudFrontDefaultCertificate": true},
+          "Logging": {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": false, "Prefix": "visits/"},
           "Origins": [
             {
               "Id": "machine",
@@ -443,21 +517,6 @@
           ]
         },
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
-      }
-    },
-    "Release": {
-      "Type": "AWS::SSM::Parameter",
-      "Condition": "On",
-      "Properties": {
-        "Name": "/urgency-demo/release",
-        "Type": "String",
-        "Value": {
-          "Fn::Sub": [
-            "HOST=${Distribution.DomainName}\nREGISTRY=${Registry}\nWEB=${WebDigest}\nAPP=${AppDigest}\nASSIGNMENTS=${AssignmentsDigest}\nBEDS=${BedsDigest}\nDEPLOY=${DeployDigest}\nCOMPOSE_VERSION=${ComposeVersion}\nCOMPOSE_SHA256=${ComposeSha256}\nRETIRE_AT=${RetireAt}",
-            {"Registry": {"Fn::ImportValue": "urgency-demo-Registry"}}
-          ]
-        },
-        "Tags": {"project": "urgency-demo", "retire-at": {"Ref": "RetireAt"}}
       }
     }
   },

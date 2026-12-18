@@ -17,8 +17,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 REGION, PLATFORM = "us-east-1", "linux/amd64"
 TEMPLATES = ("foundation", "demo")
-IMAGES = ("web", "app", "assignments", "beds", "deploy")
-RATES = {"machine", "public-address", "disk-gb", "image-gb", "outbound-gb", "firewall-month", "threat-logs-gb", "threat-events-million"}
+IMAGES = ("web", "app", "assignments", "beds", "postgres", "deploy")
+UNSCANNED = ("postgres", "deploy")  # PostgreSQL is pinned by digest at its origin, and deploy only carries four files of this repository.
+RATES = {"machine", "public-address", "disk-gb", "outbound-gb", "firewall-month", "store-gb", "store-requests-thousand", "network-logs-gb",
+         "key-month", "key-requests-10k", "threat-logs-gb", "threat-events-million"}
 SCOPE = {"TagKeyValue": ["user:project$urgency-demo"]}  # What a budget of a shared account counts: the label of the demo.
 APPROVAL_DAYS = 7  # Confirmed prices and rates get old.
 DIGEST = "sha256:[0-9a-f]{64}"
@@ -31,6 +33,7 @@ TYPES = {
     "EC2::Instance": ("LaunchTemplate ImageId InstanceType CreditSpecification IamInstanceProfile InstanceInitiatedShutdownBehavior "
                       "NetworkInterfaces BlockDeviceMappings PropagateTagsToVolumeOnCreation UserData Tags",
                       "PrivateDnsName", "PublicDnsName", "PublicIp"),
+    "EC2::FlowLog": ("ResourceId ResourceType TrafficType LogDestinationType LogDestination MaxAggregationInterval Tags",),
     "EC2::InternetGateway": ("Tags",),
     "EC2::LaunchTemplate": ("LaunchTemplateData", "LatestVersionNumber"),
     "EC2::Route": ("RouteTableId DestinationCidrBlock GatewayId",),
@@ -39,17 +42,20 @@ TYPES = {
     "EC2::Subnet": ("VpcId CidrBlock AvailabilityZone MapPublicIpOnLaunch Tags",),
     "EC2::SubnetRouteTableAssociation": ("SubnetId RouteTableId",),
     "EC2::VPC": ("CidrBlock EnableDnsSupport EnableDnsHostnames Tags",),
+    "EC2::VPCEndpoint": ("ServiceName VpcEndpointType VpcId RouteTableIds PolicyDocument",),
     "EC2::VPCGatewayAttachment": ("VpcId InternetGatewayId",),
-    "ECR::Repository": ("RepositoryName ImageTagMutability ImageScanningConfiguration EncryptionConfiguration EmptyOnDelete Tags", "Arn"),
     "IAM::InstanceProfile": ("Roles",),
     "IAM::Role": ("AssumeRolePolicyDocument Policies Tags", "Arn"),
-    "SSM::Parameter": ("Name Type Value Tags",),
+    "KMS::Key": ("Description EnableKeyRotation PendingWindowInDays KeyPolicy Tags", "Arn"),
+    "S3::Bucket": ("AccessControl? OwnershipControls BucketEncryption VersioningConfiguration LifecycleConfiguration PublicAccessBlockConfiguration "
+                   "LoggingConfiguration? Tags", "Arn", "DomainName"),
+    "S3::BucketPolicy": ("Bucket PolicyDocument",),
     "Scheduler::Schedule": ("Name State ScheduleExpression ScheduleExpressionTimezone FlexibleTimeWindow Target",),
     "WAFv2::WebACL": ("Name Scope DefaultAction VisibilityConfig Tags", "Arn"),
 }
-UNTAGGED = {"EC2::LaunchTemplate", "EC2::Route", "EC2::SubnetRouteTableAssociation", "EC2::VPCGatewayAttachment", "IAM::InstanceProfile",
-            "Scheduler::Schedule"}
-SINGLE = ("CloudFront::Distribution", "EC2::Instance", "EC2::SecurityGroup", "Scheduler::Schedule")
+UNTAGGED = {"EC2::LaunchTemplate", "EC2::Route", "EC2::SubnetRouteTableAssociation", "EC2::VPCEndpoint", "EC2::VPCGatewayAttachment",
+            "IAM::InstanceProfile", "S3::BucketPolicy", "Scheduler::Schedule"}
+SINGLE = ("CloudFront::Distribution", "EC2::FlowLog", "EC2::Instance", "EC2::SecurityGroup", "EC2::VPCEndpoint", "Scheduler::Schedule")
 SECTIONS = {"AWSTemplateFormatVersion", "Description", "Parameters", "Rules", "Conditions", "Resources", "Outputs"}
 FIELDS = {"Type", "Properties", "Condition", "DependsOn"}
 FUNCTIONS = {"Fn::And", "Fn::Base64", "Fn::Equals", "Fn::GetAtt", "Fn::If", "Fn::ImportValue", "Fn::Join", "Fn::Sub"}
@@ -66,7 +72,9 @@ def load(root=ROOT):
     folder = root / "infra"
     bundle = {name: json.loads((folder / f"{name}.json").read_text(), object_pairs_hook=strict) for name in (*TEMPLATES, "plan")}
     bundle["sizes"] = {name: (folder / f"{name}.json").stat().st_size for name in TEMPLATES}
-    bundle["recipes"] = {name: (root / item["context"] / "Dockerfile").read_text() for name, item in bundle["plan"]["images"].items()}
+    bundle["recipes"] = {name: (root / item["context"] / "Dockerfile").read_text() for name, item in bundle["plan"]["images"].items()
+                         if item["context"]}
+    bundle["pinned"] = {name: re.findall(r"^    image: (\S+)", (root / name).read_text(), re.M) for name in ("compose.yaml", "infra/compose.cloud.yaml")}
     return bundle
 
 
@@ -135,9 +143,9 @@ def structure_problems(bundle):
                 yield f"{name}: resource type {kind} of {key} is not allowed"
                 continue
             listed, present = TYPES[kind][0].split(), (item.get("Properties") or {}).keys()
-            for field in sorted(set(listed) - present):
+            for field in sorted({field for field in listed if not field.endswith("?")} - present):
                 yield f"{name}: {key} has no {field}"
-            for field in sorted(present - set(listed)):
+            for field in sorted(present - {field.rstrip("?") for field in listed}):
                 yield f"{name}: {key} has an unexpected {field}"
         for kind in SINGLE:
             if name == "demo" and len(typed(template, kind)) != 1:
@@ -182,7 +190,9 @@ def label_problems(bundle):
             tags = properties.get("ResourceTags" if kind == "Budgets::Budget" else "Tags")
             if isinstance(tags, list):
                 tags = {tag["Key"]: tag["Value"] for tag in tags}
-            if tags != (None if kind in UNTAGGED else expected):
+            # The machine also carries the name of its store, which it reads from its own labels.
+            own = {**expected, "store": {"Fn::ImportValue": "urgency-demo-Store"}} if key == "Machine" else expected
+            if tags != (None if kind in UNTAGGED else own):
                 yield f"{name}: {key} must carry exactly the reviewed tags"
             labels = [properties.get("Name"), properties.get("RepositoryName"), get(properties, "Budget", "BudgetName"),
                       get(properties, "VpcOriginEndpointConfig", "Name"), get(properties, "DistributionConfig", "Comment"),
@@ -205,10 +215,26 @@ def exposure_problems(bundle):
     if rules != {"OpenNeedsMachine": (equals("PublicAccess", "enabled"), [equals("Power", "on")])}:
         yield "demo: the rule of the public address differs from the reviewed one"
     group = resources["MachineGroup"]["Properties"]
-    if group.get("SecurityGroupIngress") != [{"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourcePrefixListId": ref("OriginPrefixList")}]:
+    inbound, outbound = (group.get(name) or [{}] for name in ("SecurityGroupIngress", "SecurityGroupEgress"))
+    if [described(rule) for rule in inbound] != [{"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourcePrefixListId": ref("OriginPrefixList")}]:
         yield "demo: only the content network may reach the machine, and only on port 8080"
-    if group.get("SecurityGroupEgress") != [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0"}]:
-        yield "demo: the machine may only start HTTPS connections"
+    # The only way out is the free gateway of the store: no address of the Internet, no other service of the provider.
+    if [described(rule) for rule in outbound] != [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "DestinationPrefixListId": ref("StorePrefixList")}]:
+        yield "demo: the machine may only start HTTPS connections to the store, through its gateway"
+    if not all(isinstance(rule.get("Description"), str) and len(rule["Description"]) > 10 for rule in (*inbound, *outbound)):
+        yield "demo: each rule of the machine must say why it exists"
+    prefixes = demo["Parameters"].get("StorePrefixList") or {}
+    if prefixes.get("AllowedPattern") != "^pl-[0-9a-f]+$" or "Default" in prefixes:
+        yield "demo: the list of the store must be read in the account, not assumed"
+    if get(resources, "StoreGateway", "Properties") != {
+            "ServiceName": {"Fn::Sub": "com.amazonaws.${AWS::Region}.s3"}, "VpcEndpointType": "Gateway", "VpcId": ref("Network"),
+            "RouteTableIds": [ref("RouteTable")], "PolicyDocument": document(gateway_statements())}:
+        yield "demo: the gateway must lead only to the files, the release, the orders and the answers of the demo, and to the packages"
+    if get(resources, "NetworkLog", "Properties") != {
+            "ResourceId": ref("Network"), "ResourceType": "VPC", "TrafficType": "ALL", "LogDestinationType": "s3",
+            "LogDestination": {"Fn::Sub": ["${LogsArn}/network/", {"LogsArn": {"Fn::ImportValue": "urgency-demo-LogsArn"}}]},
+            "MaxAggregationInterval": 600, "Tags": get(resources, "NetworkLog", "Properties", "Tags")}:
+        yield "demo: every connection of the network must be recorded in the bucket of the logs"
     if get(resources, "Subnet", "Properties", "MapPublicIpOnLaunch") is not False:
         yield "demo: the subnet gives public addresses by itself"
     config = resources["Distribution"]["Properties"]["DistributionConfig"]
@@ -218,8 +244,9 @@ def exposure_problems(bundle):
         yield "demo: the public address must be the one of the provider, with its certificate"
     if config.get("WebACLId") != attribute("Firewall", "Arn") or get(resources, "Firewall", "Properties", "Scope") != "CLOUDFRONT":
         yield "demo: the free plan requires the access list of the address"
-    if config.keys() & {"Logging"}:
-        yield "demo: the visits must not be logged with their addresses"
+    # The log keeps the address of each visitor, so it lives a day in a private bucket and leaves the cookies out.
+    if config.get("Logging") != {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": False, "Prefix": "visits/"}:
+        yield "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
     everything = get(config, "DefaultCacheBehavior") or {}
     files = get(config, "CacheBehaviors") or []
     if {item.get("ViewerProtocolPolicy") for item in (everything, *files)} != {"redirect-to-https"}:
@@ -250,6 +277,83 @@ def equals(name, value):
     return {"Fn::Equals": [ref(name), value]}
 
 
+def described(rule):
+    return {key: value for key, value in rule.items() if key != "Description"}
+
+
+def document(statements):
+    return {"Version": "2012-10-17", "Statement": statements}
+
+
+def imported(name, path):
+    return {"Fn::Sub": [f"${{{name}}}/{path}", {name: {"Fn::ImportValue": f"urgency-demo-{name}"}}]}
+
+
+def gateway_statements():
+    """What the gateway lets through, for any credentials. The packages of the system live in a bucket of the provider."""
+    def allow(action, resource):
+        return {"Effect": "Allow", "Principal": "*", "Action": action, "Resource": resource}
+    return [allow("s3:GetObject", [*(imported("StoreArn", path) for path in ("files/*", "release/*", "orders/*")),
+                                   {"Fn::Sub": "arn:aws:s3:::al2023-repos-${AWS::Region}-de612dc2/*"}]),
+            allow("s3:PutObject", [imported("StoreArn", "state/*")]), allow("s3:DeleteObject", [imported("StoreArn", "orders/*")])]
+
+
+def secure(bucket):
+    """Nothing reaches a bucket without encryption in transit."""
+    return {"Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": [attribute(bucket, "Arn"), {"Fn::Sub": f"${{{bucket}.Arn}}/*"}],
+            "Condition": {"Bool": {"aws:SecureTransport": "false"}}}
+
+
+def storage_problems(bundle):
+    """The store of the files and the bucket of the logs, each compared whole."""
+    resources = bundle["foundation"]["Resources"]
+    private = {"BlockPublicAcls": True, "BlockPublicPolicy": True, "IgnorePublicAcls": True, "RestrictPublicBuckets": True}
+    versions = {"Status": "Enabled"}
+    tags = get(resources, "Store", "Properties", "Tags")
+    key = {"Description": "urgency-demo: files of the demo", "EnableKeyRotation": True, "PendingWindowInDays": 7, "Tags": tags,
+           "KeyPolicy": document([{"Effect": "Allow", "Principal": {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}},
+                                   "Action": "kms:*", "Resource": "*"}])}
+    if get(resources, "Key", "Properties") != key:
+        yield "foundation: the key of the store must be its own, rotate and go a week after its removal"
+    store = {"OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]},
+             "BucketEncryption": {"ServerSideEncryptionConfiguration": [{"ServerSideEncryptionByDefault": {
+                 "SSEAlgorithm": "aws:kms", "KMSMasterKeyID": attribute("Key", "Arn")}, "BucketKeyEnabled": True}]},
+             "VersioningConfiguration": versions, "PublicAccessBlockConfiguration": private, "Tags": tags,
+             "LifecycleConfiguration": {"Rules": [{"Id": "replaced", "Status": "Enabled", "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+                                                   "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}}]},
+             "LoggingConfiguration": {"DestinationBucketName": ref("Logs"), "LogFilePrefix": "store/"}}
+    if get(resources, "Store", "Properties") != store:
+        yield "foundation: the store must be private, encrypted with its key, versioned and logged"
+    # The provider writes the logs of the visits with the access lists of a bucket, and the logs of a bucket only with its own encryption.
+    logs = {"AccessControl": "LogDeliveryWrite", "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerPreferred"}]},
+            "BucketEncryption": {"ServerSideEncryptionConfiguration": [{"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]},
+            "VersioningConfiguration": versions, "PublicAccessBlockConfiguration": private, "Tags": tags,
+            "LifecycleConfiguration": {"Rules": [
+                {"Id": "one-day", "Status": "Enabled", "ExpirationInDays": 1, "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+                 "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}},
+                {"Id": "markers", "Status": "Enabled", "ExpiredObjectDeleteMarker": True}]}}
+    if get(resources, "Logs", "Properties") != logs:
+        yield "foundation: the logs must be private, encrypted and gone after a day, so that the bucket is empty before the removal"
+    delivery = {"Service": "delivery.logs.amazonaws.com"}
+    source = {"aws:SourceAccount": ref("AWS::AccountId")}
+    policies = {
+        "LogsPolicy": {"Bucket": ref("Logs"), "PolicyDocument": document([
+            {"Effect": "Allow", "Principal": delivery, "Action": "s3:PutObject", "Resource": {"Fn::Sub": "${Logs.Arn}/network/AWSLogs/${AWS::AccountId}/*"},
+             "Condition": {"StringEquals": {**source, "s3:x-amz-acl": "bucket-owner-full-control"}}},
+            {"Effect": "Allow", "Principal": delivery, "Action": ["s3:GetBucketAcl", "s3:ListBucket"], "Resource": attribute("Logs", "Arn"),
+             "Condition": {"StringEquals": source}},
+            secure("Logs")])},
+        "StorePolicy": {"Bucket": ref("Store"), "PolicyDocument": document([secure("Store")])}}
+    found = {key: properties for template in TEMPLATES for key, properties in typed(bundle[template], "S3::BucketPolicy").items()}
+    for name in sorted(policies.keys() | found.keys()):
+        if found.get(name) != policies.get(name):
+            yield f"foundation: the policy {name} differs from the reviewed one"
+    buckets = sorted(key for template in TEMPLATES for key in typed(bundle[template], "S3::Bucket"))
+    keys = sorted(key for template in TEMPLATES for key in typed(bundle[template], "KMS::Key"))
+    if buckets != ["Logs", "Store"] or keys != ["Key"] or any(typed(bundle["demo"], kind) for kind in ("S3::Bucket", "KMS::Key")):
+        yield "foundation: only the store, the bucket of the logs and the key of the store"
+
+
 def machine_arn():
     return {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Machine}"}
 
@@ -258,7 +362,7 @@ def machine_problems(bundle):
     demo, plan = bundle["demo"], bundle["plan"]
     resources = demo["Resources"]
     machine = resources["Machine"]["Properties"]
-    for name in ("Machine", "Retirement", "RetirementRole", "Release"):
+    for name in ("Machine", "Retirement", "RetirementRole"):
         if resources[name].get("Condition") != "On":
             yield f"demo: {name} must exist only while the machine is on"
     if machine.get("InstanceType") != plan["machine"]:
@@ -267,10 +371,15 @@ def machine_problems(bundle):
         yield "demo: without standard credits a busy processor has no spending limit"
     if machine.get("InstanceInitiatedShutdownBehavior") != "terminate":
         yield "demo: the machine must disappear when it shuts itself down"
-    if get(resources, "MachineDefaults", "Properties", "LaunchTemplateData") != {
-            "MetadataOptions": {"HttpEndpoint": "enabled", "HttpTokens": "required", "HttpPutResponseHopLimit": 1}} or machine.get("LaunchTemplate") != {
+    options = get(resources, "MachineDefaults", "Properties", "LaunchTemplateData", "MetadataOptions") or {}
+    if {key: value for key, value in options.items() if key != "InstanceMetadataTags"} != {
+            "HttpEndpoint": "enabled", "HttpTokens": "required", "HttpPutResponseHopLimit": 1} or machine.get("LaunchTemplate") != {
             "LaunchTemplateId": ref("MachineDefaults"), "Version": attribute("MachineDefaults", "LatestVersionNumber")}:
         yield "demo: the containers could read the credentials of the machine"
+    if options.get("InstanceMetadataTags") != "enabled" or len(get(resources, "MachineDefaults", "Properties", "LaunchTemplateData")) != 1:
+        yield "demo: the machine reads its date and its store from its own labels"
+    if "StoreGateway" not in resources["Machine"].get("DependsOn", []):
+        yield "demo: the machine would start before its only way to the store"
     if machine.get("NetworkInterfaces") != [{"DeviceIndex": "0", "SubnetId": ref("Subnet"), "GroupSet": [ref("MachineGroup")],
                                              "AssociatePublicIpAddress": True, "DeleteOnTermination": True}]:
         yield "demo: the machine must use only the reviewed network interface"
@@ -289,15 +398,11 @@ def machine_problems(bundle):
         yield "demo: the machine must be deleted on the approved date without anyone"
     if any("Default" in bundle[name]["Parameters"]["RetireAt"] for name in TEMPLATES):
         yield "demo: the retirement needs an explicit date"
-    arguments = [f"{name.upper()}=${{{name.capitalize()}Digest}}" for name in IMAGES]
-    released = "\n".join(["HOST=${Distribution.DomainName}", "REGISTRY=${Registry}", *arguments, "COMPOSE_VERSION=${ComposeVersion}",
-                          "COMPOSE_SHA256=${ComposeSha256}", "RETIRE_AT=${RetireAt}"])
-    if resources["Release"]["Properties"].get("Value") != {"Fn::Sub": [released, {"Registry": {"Fn::ImportValue": "urgency-demo-Registry"}}]}:
-        yield "demo: the machine must receive its release from the parameters of the stack"
-    for name in IMAGES:
-        digest = demo["Parameters"].get(name.capitalize() + "Digest") or {}
-        if digest.get("AllowedPattern") != f"^{DIGEST}$" or "Default" in digest:
-            yield f"demo: {name} must be chosen by digest"
+    text = "\n".join(lines) if isinstance(lines, list) and all(isinstance(line, str) for line in lines) else ""
+    for needed in ("meta-data/tags/instance/$1", "release/wanted", 'sha256sum --check --status <<< "$digest  deploy.tar.gz"', "find started -mmin +60"):
+        if needed not in text:
+            yield "demo: the machine must read its date and its release from the store, check each file and retire without them"
+            break
 
 
 def permission_problems(bundle):
@@ -310,13 +415,11 @@ def permission_problems(bundle):
                     {"Effect": "Allow", "Principal": {"Service": service}, "Action": "sts:AssumeRole", **guard}]},
                 "Policies": [{"PolicyName": name, "PolicyDocument": {"Version": "2012-10-17", "Statement": list(statements)}}]}
     expected = {
+        # Read the files, the release and the orders; write only the answers; take an order once. Nothing else of the provider.
         "MachineRole": role("ec2.amazonaws.com", "run-demo",
-            allow("ssm:GetParameter", {"Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/urgency-demo/release"}),
-            allow("ecr:GetAuthorizationToken", "*"),
-            allow(["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
-                  [{"Fn::ImportValue": f"urgency-demo-{name.capitalize()}RepositoryArn"} for name in IMAGES]),
-            allow(["ssm:UpdateInstanceInformation", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
-                   "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"], "*")),
+            allow("s3:GetObject", [imported("StoreArn", path) for path in ("files/*", "release/*", "orders/*")]),
+            allow("s3:PutObject", imported("StoreArn", "state/*")), allow("s3:DeleteObject", imported("StoreArn", "orders/*")),
+            allow(["kms:Decrypt", "kms:GenerateDataKey"], {"Fn::ImportValue": "urgency-demo-KeyArn"})),
         "RetirementRole": role("scheduler.amazonaws.com", "retire-machine", allow("ec2:TerminateInstances", machine_arn()),
             Condition={"StringEquals": {"aws:SourceAccount": ref("AWS::AccountId")}})}
     found = {key: {field: value for field, value in item.items() if field != "Tags"} for name in TEMPLATES
@@ -386,32 +489,44 @@ def cost_problems(bundle):
 
 
 def image_problems(bundle):
-    images = bundle["plan"]["images"]
+    plan = bundle["plan"]
+    images = plan["images"]
     if tuple(images) != IMAGES:
         yield "plan: unexpected image inventory"
-    repositories = typed(bundle["foundation"], "ECR::Repository")
-    if sorted(item["repository"] for item in images.values()) != sorted(item.get("RepositoryName") for item in repositories.values()):
-        yield "plan: the inventory and the repositories differ"
-    for key, item in repositories.items():
-        if get(item, "ImageScanningConfiguration", "ScanOnPush") is not True:
-            yield f"foundation: {key} has no scan on push"
-        if item.get("ImageTagMutability") != "IMMUTABLE":
-            yield f"foundation: {key} must have immutable tags"
+    if any(typed(bundle[name], kind) for name in TEMPLATES for kind in ("ECR::Repository", "SSM::Parameter")):
+        yield "foundation: the images travel as files of the store, never through a registry"
     for name, item in images.items():
-        recipe = bundle["recipes"][name]
         if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
             yield f"plan: {name} needs a base image with version and digest"
+        if item["digest"] is not None:
+            yield f"plan: {name} declares a published digest. Keep it in the release record"
+        if not item["context"]:
+            continue
+        recipe = bundle["recipes"][name]
         if re.findall(r"^FROM (\S+)", recipe, re.M) != item["base"]:
             yield f"plan: the base image of {name} differs from its Dockerfile"
         if re.findall(r"^EXPOSE (\d+)$", recipe, re.M) != ([str(item["port"])] if item["port"] else []):
             yield f"plan: the port of {name} differs from its Dockerfile"
-        if item["digest"] is not None:
-            yield f"plan: {name} declares a published digest. Keep it in the release record"
+    # The machine cannot reach the origin of PostgreSQL: it loads the pinned image under the name of infra/compose.cloud.yaml.
+    postgres = images.get("postgres") or {}
+    if (postgres.get("context"), postgres.get("port")) != (None, None) or postgres.get("base", [None])[0] not in bundle["pinned"]["compose.yaml"]:
+        yield "plan: postgres must be the image pinned in compose.yaml"
+    if "urgency-postgres:local" not in bundle["pinned"]["infra/compose.cloud.yaml"]:
+        yield "plan: the machine must run the loaded copy of postgres"
+    # An image that never runs: nothing in it needs root, and there is no process to check.
+    deploy = bundle["recipes"].get("deploy", "")
+    if re.findall(r"^(USER|HEALTHCHECK) (.+)$", deploy, re.M) != [("USER", "65534:65534"), ("HEALTHCHECK", "NONE")] or re.search(r"^(CMD|ENTRYPOINT|RUN) ", deploy, re.M):
+        yield "plan: deploy must not run anything, nor as root"
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", plan["compose"]["version"]) or plan["compose"]["source"] != TOOLS + "tag/" + plan["compose"]["version"]:
+        yield "plan: the version of Compose must be fixed, with its source"
+    if not re.fullmatch(rf"ghcr\.io/aquasecurity/trivy:[0-9.]+@{DIGEST}", plan["scanner"]):
+        yield "plan: the scanner of the images must be fixed by version and digest"
 
 
 def problems(bundle):
     found = []
-    for check in (structure_problems, label_problems, exposure_problems, machine_problems, permission_problems, cost_problems, image_problems):
+    for check in (structure_problems, label_problems, exposure_problems, storage_problems, machine_problems, permission_problems, cost_problems,
+                  image_problems):
         try:
             found += check(bundle)
         except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as error:
@@ -540,8 +655,6 @@ def parameter_problems(bundle, stack, listed):
             accepted = re.fullmatch("[0-9]+([.][0-9]+)?", values[name]) and rules["MinValue"] <= float(values[name]) <= rules["MaxValue"]
         if not accepted:
             yield f"{stack}: the value of {name} is not accepted by the template"
-        elif values[name] == "sha256:" + "0" * 64:
-            yield f"{stack}: {name} does not name a published image"
 
 
 def change_problems(bundle, phase, stack, documents, now=None):
@@ -564,11 +677,7 @@ def change_problems(bundle, phase, stack, documents, now=None):
     if running:
         found += window_problems(phase, approval, documents.get("windows"))
     if stack == "demo":
-        release = documents.get("release")
-        found += release_problems(release)
-        if not found:
-            found += [f"demo: {name.capitalize()}Digest is not the recorded image of {name}" for name in IMAGES
-                      if values[name.capitalize() + "Digest"] != release["images"][name]["digest"]]
+        found += release_problems(documents.get("release"), plan)
     return found
 
 
@@ -587,8 +696,9 @@ def window_problems(phase, approval, windows):
     return []
 
 
-def release_problems(release):
-    """A release record names what is published, its scans and the images to go back to."""
+def release_problems(release, plan):
+    """A release record names the files of the store, their scans, the Compose of the machine and the images to go back to.
+    Each digest is the checksum of the compressed file that the machine checks before loading it."""
     def table(value):
         return value if isinstance(value, dict) else {}
 
@@ -607,7 +717,7 @@ def release_problems(release):
         image = table(images[name])
         if image.get("platform") != PLATFORM:
             found.append(f"release: {name} needs the platform {PLATFORM}, the one of the machine")
-        if name == "deploy":  # Four text files of this repository. The scanner does not read it.
+        if name in UNSCANNED:
             continue
         scan = table(image.get("scan"))
         if scan.get("status") != "COMPLETE":
@@ -620,6 +730,9 @@ def release_problems(release):
                 found.append(f"release: {name} has critical findings")
             elif count and scan.get(level + "Accepted") is not True:
                 found.append(f"release: {name} has {level} findings without a recorded decision")
+    compose = table(release.get("compose"))
+    if compose.get("version") != plan["compose"]["version"] or not matches("[0-9a-f]{64}", compose.get("sha256")):
+        found.append("release: the Compose of the machine needs the planned version and its checksum")
     previous = release.get("previous")
     if not previous:
         return found + ([] if release.get("first") is True else ["release: missing previous images to go back to"])
@@ -642,8 +755,10 @@ IDENTITY = {
 }
 # Compared with the whole host, so that a longer name with an allowed beginning is reported.
 NEUTRAL = {"email address": {"users.noreply.github.com"},
-           # The last two use endings that are reserved for examples. The session tests need them.
-           "external domain": {"aws.amazon.com", "docs.aws.amazon.com", "127.0.0.1", "urgency.internal", "urgency.example", "other.invalid"}}
+           # The last two use endings that are reserved for examples. The session tests need them. 169.254.169.254 is the
+           # link-local address where each machine reads its own labels.
+           "external domain": {"aws.amazon.com", "docs.aws.amazon.com", "127.0.0.1", "169.254.169.254", "urgency.internal", "urgency.example",
+                               "other.invalid"}}
 # Compared with its path, because the host alone also serves personal pages.
 TOOLS = "https://github.com/docker/compose/releases/"
 # Generated by build tools, with many legitimate addresses. The other patterns still apply to them.

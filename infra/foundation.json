@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Spending alarms and private image repositories. First stack of every phase.",
+  "Description": "Spending alarms, the encrypted store of the files of the demo and its logs. First stack of every phase.",
   "Parameters": {
     "AlertAddress": {
       "Type": "String",
@@ -81,77 +81,146 @@
         "ResourceTags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
-    "WebRepository": {
-      "Type": "AWS::ECR::Repository",
+    "Key": {
+      "Type": "AWS::KMS::Key",
       "Properties": {
-        "RepositoryName": "urgency-web",
-        "ImageTagMutability": "IMMUTABLE",
-        "ImageScanningConfiguration": {"ScanOnPush": true},
-        "EncryptionConfiguration": {"EncryptionType": "AES256"},
-        "EmptyOnDelete": true,
+        "Description": "urgency-demo: files of the demo",
+        "EnableKeyRotation": true,
+        "PendingWindowInDays": 7,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}},
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        },
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
-    "AppRepository": {
-      "Type": "AWS::ECR::Repository",
+    "Logs": {
+      "Type": "AWS::S3::Bucket",
       "Properties": {
-        "RepositoryName": "urgency-app",
-        "ImageTagMutability": "IMMUTABLE",
-        "ImageScanningConfiguration": {"ScanOnPush": true},
-        "EncryptionConfiguration": {"EncryptionType": "AES256"},
-        "EmptyOnDelete": true,
+        "AccessControl": "LogDeliveryWrite",
+        "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerPreferred"}]},
+        "BucketEncryption": {"ServerSideEncryptionConfiguration": [{"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]},
+        "VersioningConfiguration": {"Status": "Enabled"},
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "one-day",
+              "Status": "Enabled",
+              "ExpirationInDays": 1,
+              "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+              "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}
+            },
+            {"Id": "markers", "Status": "Enabled", "ExpiredObjectDeleteMarker": true}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
-    "AssignmentsRepository": {
-      "Type": "AWS::ECR::Repository",
+    "LogsPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
       "Properties": {
-        "RepositoryName": "urgency-assignments",
-        "ImageTagMutability": "IMMUTABLE",
-        "ImageScanningConfiguration": {"ScanOnPush": true},
-        "EncryptionConfiguration": {"EncryptionType": "AES256"},
-        "EmptyOnDelete": true,
+        "Bucket": {"Ref": "Logs"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "delivery.logs.amazonaws.com"},
+              "Action": "s3:PutObject",
+              "Resource": {"Fn::Sub": "${Logs.Arn}/network/AWSLogs/${AWS::AccountId}/*"},
+              "Condition": {
+                "StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}, "s3:x-amz-acl": "bucket-owner-full-control"}
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "delivery.logs.amazonaws.com"},
+              "Action": ["s3:GetBucketAcl", "s3:ListBucket"],
+              "Resource": {"Fn::GetAtt": ["Logs", "Arn"]},
+              "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}
+            },
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [{"Fn::GetAtt": ["Logs", "Arn"]}, {"Fn::Sub": "${Logs.Arn}/*"}],
+              "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+            }
+          ]
+        }
+      }
+    },
+    "Store": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms", "KMSMasterKeyID": {"Fn::GetAtt": ["Key", "Arn"]}},
+              "BucketKeyEnabled": true
+            }
+          ]
+        },
+        "VersioningConfiguration": {"Status": "Enabled"},
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "replaced",
+              "Status": "Enabled",
+              "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+              "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "LoggingConfiguration": {"DestinationBucketName": {"Ref": "Logs"}, "LogFilePrefix": "store/"},
         "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
       }
     },
-    "BedsRepository": {
-      "Type": "AWS::ECR::Repository",
+    "StorePolicy": {
+      "Type": "AWS::S3::BucketPolicy",
       "Properties": {
-        "RepositoryName": "urgency-beds",
-        "ImageTagMutability": "IMMUTABLE",
-        "ImageScanningConfiguration": {"ScanOnPush": true},
-        "EncryptionConfiguration": {"EncryptionType": "AES256"},
-        "EmptyOnDelete": true,
-        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
-      }
-    },
-    "DeployRepository": {
-      "Type": "AWS::ECR::Repository",
-      "Properties": {
-        "RepositoryName": "urgency-deploy",
-        "ImageTagMutability": "IMMUTABLE",
-        "ImageScanningConfiguration": {"ScanOnPush": true},
-        "EncryptionConfiguration": {"EncryptionType": "AES256"},
-        "EmptyOnDelete": true,
-        "Tags": [{"Key": "project", "Value": "urgency-demo"}, {"Key": "retire-at", "Value": {"Ref": "RetireAt"}}]
+        "Bucket": {"Ref": "Store"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [{"Fn::GetAtt": ["Store", "Arn"]}, {"Fn::Sub": "${Store.Arn}/*"}],
+              "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+            }
+          ]
+        }
       }
     }
   },
   "Outputs": {
-    "Registry": {
-      "Value": {"Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}"},
-      "Export": {"Name": "urgency-demo-Registry"}
-    },
-    "WebRepositoryArn": {"Value": {"Fn::GetAtt": ["WebRepository", "Arn"]}, "Export": {"Name": "urgency-demo-WebRepositoryArn"}},
-    "AppRepositoryArn": {"Value": {"Fn::GetAtt": ["AppRepository", "Arn"]}, "Export": {"Name": "urgency-demo-AppRepositoryArn"}},
-    "AssignmentsRepositoryArn": {
-      "Value": {"Fn::GetAtt": ["AssignmentsRepository", "Arn"]},
-      "Export": {"Name": "urgency-demo-AssignmentsRepositoryArn"}
-    },
-    "BedsRepositoryArn": {"Value": {"Fn::GetAtt": ["BedsRepository", "Arn"]}, "Export": {"Name": "urgency-demo-BedsRepositoryArn"}},
-    "DeployRepositoryArn": {
-      "Value": {"Fn::GetAtt": ["DeployRepository", "Arn"]},
-      "Export": {"Name": "urgency-demo-DeployRepositoryArn"}
-    }
+    "Store": {"Value": {"Ref": "Store"}, "Export": {"Name": "urgency-demo-Store"}},
+    "StoreArn": {"Value": {"Fn::GetAtt": ["Store", "Arn"]}, "Export": {"Name": "urgency-demo-StoreArn"}},
+    "KeyArn": {"Value": {"Fn::GetAtt": ["Key", "Arn"]}, "Export": {"Name": "urgency-demo-KeyArn"}},
+    "Logs": {"Value": {"Ref": "Logs"}},
+    "LogsArn": {"Value": {"Fn::GetAtt": ["Logs", "Arn"]}, "Export": {"Name": "urgency-demo-LogsArn"}},
+    "LogsDomain": {"Value": {"Fn::GetAtt": ["Logs", "DomainName"]}, "Export": {"Name": "urgency-demo-LogsDomain"}}
   }
 }

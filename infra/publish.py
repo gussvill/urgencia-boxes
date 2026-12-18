@@ -9,26 +9,29 @@ python3 infra/publish.py services                        stop if a service of th
 python3 infra/publish.py label                           stop if the label project does not count yet as a cost label
 python3 infra/publish.py phase PHASE FOLDER              copy what was approved to the parameters
 python3 infra/publish.py set FOLDER STACK Name=Value...  write other parameters
-python3 infra/publish.py push FOLDER                     build, check, upload and record the images of this commit
+python3 infra/publish.py push FOLDER                     build, scan, upload to the store and record the images of this commit
 python3 infra/publish.py back FOLDER                     choose again the images that were published before
 python3 infra/publish.py change PHASE FOLDER STACK       review, show the changes and apply them after a confirmation
+python3 infra/publish.py release PHASE FOLDER            leave the chosen images in the store for the machine that is on
 python3 infra/publish.py plan                            put the public address under that plan, or keep it there
 python3 infra/publish.py leave                           cancel that plan and show when it ends
-python3 infra/publish.py inside verify|memory|restart    run a fixed command on the machine through Session Manager
+python3 infra/publish.py inside verify|memory|restart    leave a fixed order in the store and wait for the answer of the machine
 python3 infra/publish.py check open|limit|private        visit the public address and compare with what the guide expects
 python3 infra/publish.py check sessions|resumed|release FOLDER
 python3 infra/publish.py machines                        stop if a machine of the demo is still there
 python3 infra/publish.py retired FOLDER                  show which of the two ways retired the machine
+python3 infra/publish.py empty                           delete every file of the store, once demo is removed
 python3 infra/publish.py leftovers                       list what the stacks of the demo left behind
 python3 infra/publish.py output STACK NAME               print an output of a stack
-python3 infra/publish.py remove STACK                    delete a stack
+python3 infra/publish.py remove STACK                    delete a stack. foundation waits until its buckets are empty
 """
 
 from datetime import datetime, timedelta, timezone
+import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import stat
 import subprocess
 import sys
@@ -41,13 +44,11 @@ ROOT = validate.ROOT
 CHECKED = {}
 # Only what these stacks created: the label alone could also be on resources of others in a shared account.
 OWN = ("Name=tag:project,Values=urgency-demo", "Name=tag:aws:cloudformation:stack-name,Values=urgency-demo-demo")
-INSIDE = {"verify": "sudo /usr/local/sbin/urgency-sync verify",
-          "memory": "sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'",
-          "restart": "sudo docker restart urgency-demo-app-1",
-          "release": "sudo cat /var/lib/urgency-demo/healthy",
-          "visit": "curl -sS -o /dev/null -w 'code=%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' {url}/api/v1/sessions"}
-# Features of threat detection that charge for each machine or disk, which the estimate leaves out.
-CHARGED = {"RUNTIME_MONITORING": "watches the processes of the machine", "EBS_MALWARE_PROTECTION": "scans its disk"}
+# Features of threat detection that charge for each machine, disk or request to the store, which the estimate leaves out.
+CHARGED = {"RUNTIME_MONITORING": "watches the processes of the machine", "EBS_MALWARE_PROTECTION": "scans its disk",
+           "S3_DATA_EVENTS": "reads each request to the store"}
+# The machine reads the store every five minutes: an order waits at most one round and the time that it takes.
+ROUNDS, PAUSE = 30, 30
 PRIVATE_ROUTES = ("/healthz", "/actuator/health", "/internal/v1/assignments")
 
 
@@ -144,46 +145,91 @@ def push(folder):
     if run("git", "status", "--porcelain"):
         raise SystemExit("The tree has changes. The images must come from one commit")
     identity(folder)
-    commit, registry = run("git", "rev-parse", "HEAD"), output("foundation", "Registry")
+    commit, plan = run("git", "rev-parse", "HEAD"), validate.load()["plan"]
     path = folder / "release.json"
     known = validate.read(path, "release") if path.exists() else None
-    run("./gradlew", "assemble", "webCheck", quiet=False)
-    run("bash", "scripts/build-images.sh", quiet=False, env={**os.environ, "URGENCY_IMAGE_PLATFORM": validate.PLATFORM})
-    run("docker", "build", "--platform=" + validate.PLATFORM, "--network=none", "--tag", "urgency-deploy:local",
-        "--file", "infra/Dockerfile", ".", env={**os.environ, "BUILDX_NO_DEFAULT_ATTESTATIONS": "1"})
-    platforms = {name: run("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", f"urgency-{name}:local")
-                 for name in validate.IMAGES}
-    for name, platform in platforms.items():
-        if platform != validate.PLATFORM:
-            raise SystemExit(f"urgency-{name} is for {platform} and the machine needs {validate.PLATFORM}. Nothing was uploaded")
-    password = run("aws", "--region", validate.REGION, "ecr", "get-login-password")
-    run("docker", "login", "--username", "AWS", "--password-stdin", registry, data=password)
-    images = {}
-    for name, platform in platforms.items():
-        repository = "urgency-" + name
-        uploaded = aws("ecr", "list-images", "--repository-name", repository, "--query", "imageIds[].imageTag") or []
-        # A tag never changes. The first build of a commit is the one that stays: another content needs another commit.
-        if commit in uploaded:
-            print(f"{repository}: this commit was already uploaded, its image is kept")
-        else:
-            run("docker", "tag", repository + ":local", f"{registry}/{repository}:{commit}")
-            run("docker", "push", "--quiet", f"{registry}/{repository}:{commit}")
-        digest = aws("ecr", "describe-images", "--repository-name", repository, "--image-ids", "imageTag=" + commit,
-                     "--query", "imageDetails[0].imageDigest")
-        images[name] = {"digest": digest, "platform": platform, "scan": scan(repository, commit) if name != "deploy" else None}
+    # A commit is built once. Its record stays in the store, and another content needs another commit.
+    recorded = store("cp", f"s3://commits/{commit}.json", "-")
+    if recorded:
+        print("This commit was already uploaded, its files are kept")
+        published = json.loads(recorded)
+    else:
+        published = {"commit": commit, **build(plan, folder / "files")}
+        put("cp", "-", f"s3://commits/{commit}.json", data=json.dumps(published))
     previous = None
     if known and known["commit"] != commit:
         write(folder / f"release-{known['commit']}.json", known)
     if known:
         previous = known["previous"] if known["commit"] == commit else {
             "commit": known["commit"], "images": {name: image["digest"] for name, image in known["images"].items()}}
-    choose(folder, {"commit": commit, "images": images, "previous": previous, "first": previous is None})
+    choose(folder, {**published, "previous": previous, "first": previous is None})
+
+
+def build(plan, work):
+    """Build, check the platform and scan before anything is uploaded. Each image travels as a compressed file."""
+    run("./gradlew", "assemble", "webCheck", quiet=False)
+    run("bash", "scripts/build-images.sh", quiet=False, env={**os.environ, "URGENCY_IMAGE_PLATFORM": validate.PLATFORM})
+    run("docker", "build", "--platform=" + validate.PLATFORM, "--network=none", "--tag", "urgency-deploy:local",
+        "--file", "infra/Dockerfile", ".", env={**os.environ, "BUILDX_NO_DEFAULT_ATTESTATIONS": "1"})
+    # The machine cannot reach the origin of PostgreSQL: it gets the pinned image, under the name that it runs.
+    pinned = plan["images"]["postgres"]["base"][0]
+    run("docker", "pull", "--quiet", "--platform=" + validate.PLATFORM, pinned)
+    run("docker", "tag", pinned, "urgency-postgres:local")
+    platforms = {name: run("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", f"urgency-{name}:local")
+                 for name in validate.IMAGES}
+    for name, platform in platforms.items():
+        if platform != validate.PLATFORM:
+            raise SystemExit(f"urgency-{name} is for {platform} and the machine needs {validate.PLATFORM}. Nothing was uploaded")
+    work.mkdir(mode=0o700, exist_ok=True)
+    files, images = {}, {}
+    for name, platform in platforms.items():
+        archive = work / f"urgency-{name}.tar"
+        run("docker", "save", "--output", str(archive), f"urgency-{name}:local")
+        scanned = None if name in validate.UNSCANNED else scan(plan["scanner"], archive)
+        files[name] = work / f"urgency-{name}.tar.gz"
+        with archive.open("rb") as source, gzip.GzipFile(files[name], "wb", mtime=0) as target:
+            for block in iter(lambda: source.read(1 << 20), b""):
+                target.write(block)
+        archive.unlink()
+        images[name] = {"digest": checksum(files[name]), "platform": platform, "scan": scanned}
+    compose = tool(plan["compose"]["version"], work)
+    for name, path in files.items():
+        put("cp", str(path), f"s3://files/{images[name]['digest'].removeprefix('sha256:')}.tar.gz")
+        path.unlink()
+    put("cp", str(work / "compose"), f"s3://files/compose-{compose['sha256']}")
+    (work / "compose").unlink()
+    return {"images": images, "compose": compose}
+
+
+def scan(scanner, archive):
+    """The fixed version of the scanner reads the packages of the system and the libraries inside the image."""
+    answer = json.loads(run("docker", "run", "--rm", "--volume", f"{archive.parent}:/work:ro", "--volume", "urgency-demo-scanner:/root/.cache/trivy",
+                            scanner, "image", "--quiet", "--scanners", "vuln", "--format", "json", "--input", "/work/" + archive.name))
+    found = [item.get("Severity") for result in answer.get("Results") or [] for item in result.get("Vulnerabilities") or []]
+    return {"status": "COMPLETE", **{level: found.count(level.upper()) for level in ("critical", "high", "medium")}}
+
+
+def tool(version, work):
+    """Compose for the machine, checked against the checksum that its project publishes."""
+    address = f"{validate.TOOLS}download/{version}/docker-compose-linux-x86_64"
+    run("curl", "-fsSL", "--output", str(work / "compose"), address)
+    expected = run("curl", "-fsSL", address + ".sha256").split(" ")[0]
+    if checksum(work / "compose") != "sha256:" + expected:
+        raise SystemExit("The downloaded Compose differs from the checksum of its project. Nothing was uploaded")
+    return {"version": version, "sha256": expected}
+
+
+def checksum(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return "sha256:" + digest.hexdigest()
 
 
 def choose(folder, release):
     write(folder / "release.json", release)
-    assign(folder, "demo", {name.capitalize() + "Digest": image["digest"] for name, image in release["images"].items()})
-    print(f"Images of {release['commit']} chosen in release.json and demo.json")
+    print(f"Images of {release['commit']} chosen in release.json")
 
 
 def back(folder):
@@ -193,12 +239,26 @@ def back(folder):
     choose(folder, validate.read(folder / f"release-{previous['commit']}.json", "previous release"))
 
 
-def scan(repository, commit):
-    target = ("--repository-name", repository, "--image-id", "imageTag=" + commit)
-    aws("ecr", "wait", "image-scan-complete", *target)
-    answer = aws("ecr", "describe-image-scan-findings", *target)
-    counts = answer["imageScanFindings"].get("findingSeverityCounts", {})
-    return {"status": answer["imageScanStatus"]["status"], **{level: counts.get(level.upper(), 0) for level in ("critical", "high", "medium")}}
+def store(*arguments, data=None):
+    """One request to the store of the demo. None when it fails, as for an object that is not there."""
+    account()
+    bucket = output("foundation", "Store")
+    result = subprocess.run(["aws", "--region", validate.REGION, "s3", *(item.replace("s3://", f"s3://{bucket}/") for item in arguments),
+                             "--only-show-errors"], cwd=ROOT, input=data, capture_output=True, text=True, check=False)
+    return result.stdout if result.returncode == 0 else None
+
+
+def put(*arguments, data=None):
+    if store(*arguments, data=data) is None:
+        raise SystemExit(f"aws s3 {arguments[0]} failed")
+
+
+def deliver(release):
+    """The release that the machine reads: its public name and the checksum of each file that it loads."""
+    lines = [f"HOST={output('demo', 'PublicUrl').removeprefix('https://')}",
+             *(f"{name.upper()}={release['images'][name]['digest']}" for name in validate.IMAGES), f"COMPOSE_SHA256={release['compose']['sha256']}"]
+    put("cp", "-", "s3://release/wanted", data="\n".join(lines) + "\n")
+    print(f"The machine takes the images of {release['commit'][:7]} in its next round, within five minutes")
 
 
 def subscription():
@@ -227,7 +287,7 @@ def services():
             found += [f"GuardDuty {item['Name']} {CHARGED[item['Name']]}" for item in answer.get("Features") or []
                       if item.get("Name") in CHARGED and item.get("Status") == "ENABLED"]
     state = aws("inspector2", "batch-get-account-status", "--query", "accounts[0].resourceState") or {}
-    found += [f"Inspector scans {kind.upper()}" for kind in ("ec2", "ecr") if (state.get(kind) or {}).get("status") == "ENABLED"]
+    found += ["Inspector scans EC2"] if (state.get("ec2") or {}).get("status") == "ENABLED" else []
     if aws("configservice", "describe-configuration-recorder-status", "--query", "ConfigurationRecordersStatus[?recording]"):
         found.append("Config records each resource")
     hub = subprocess.run(["aws", "--region", validate.REGION, "--output", "json", "securityhub", "describe-hub"], cwd=ROOT,
@@ -311,18 +371,65 @@ def change(phase, folder, name):
         write(folder / "windows.json", {**(documents.get("windows") or {}), phase: validate.window(documents[phase])})
     aws("cloudformation", "execute-change-set", *target)
     aws("cloudformation", "wait", f"stack-{kind}-complete", "--stack-name", stack(name))
+    if name == "demo" and running:
+        # Only now the public name is known. The machine waits for it up to an hour.
+        deliver(documents["release"])
+    elif name == "demo":
+        put("rm", "s3://release/wanted")
+
+
+def release(phase, folder):
+    """Other images for the machine that is on, with the same checks as a change and without touching the stacks."""
+    documents = {path.stem: validate.read(path, path.stem) for path in sorted(folder.glob("*.json"))}
+    found = validate.problems(validate.load()) + validate.change_problems(validate.load(), phase, "demo", documents)
+    if not found and validate.values_of(documents["demo"]).get("Power") != "on":
+        found.append("demo: there is no machine to receive the images. Turn it on with publish.py change")
+    if found:
+        raise SystemExit("\n".join(found))
+    deliver(documents["release"])
+
+
+def versions(bucket):
+    return aws("s3api", "list-object-versions", "--bucket", bucket, "--max-items", "1000",
+               "--query", "[Versions, DeleteMarkers][].{Key: Key, VersionId: VersionId}") or []
+
+
+def empty():
+    """Every version of every file. The machine must be gone: it reads the store."""
+    if exists("demo"):
+        raise SystemExit("Remove demo first: its machine reads the store")
+    bucket, count = output("foundation", "Store"), 0
+    while listed := versions(bucket):
+        aws("s3api", "delete-objects", "--bucket", bucket, "--delete", json.dumps({"Objects": listed, "Quiet": True}))
+        count += len(listed)
+    print(f"The store is empty: {count} versions deleted")
 
 
 def remove(name):
+    if name == "foundation":
+        # A bucket with files cannot be deleted. The logs expire by themselves a day after they arrive.
+        if versions(output("foundation", "Store")):
+            raise SystemExit("The store still has files. Nothing was removed: empty it with publish.py empty")
+        if versions(output("foundation", "Logs")):
+            raise SystemExit("The bucket of the logs still has records, which expire a day after they arrive. Nothing was removed: try again tomorrow")
     aws("cloudformation", "delete-stack", "--stack-name", stack(name))
     aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", stack(name))
 
 
-def inside(name, quiet=False):
-    """A fixed command on the machine, through the same console that the person uses. Nothing else can be sent."""
-    command = INSIDE[name].replace("{url}", output("demo", "PublicUrl"))
-    return run("aws", "--region", validate.REGION, "ssm", "start-session", "--target", output("demo", "MachineId"),
-               "--document-name", "AWS-StartInteractiveCommand", "--parameters", json.dumps({"command": [command]}), quiet=quiet)
+def inside(name):
+    """A fixed order through the store. The machine runs it once in its next round and leaves the answer next to it."""
+    nonce = os.urandom(8).hex()
+    put("cp", "-", f"s3://orders/{name}", data=nonce + "\n")
+    for _ in range(ROUNDS):
+        answer = store("cp", f"s3://state/{name}", "-") or ""
+        if answer.startswith(f"ORDER={nonce}\n"):
+            text, _, result = answer.rstrip("\n").partition("\n")[2].rpartition("\n")
+            print(text)
+            if result != "RESULT=ok":
+                raise SystemExit(f"The machine could not run {name}")
+            return
+        time.sleep(PAUSE)
+    raise SystemExit(f"The machine did not take the order {name} in {ROUNDS * PAUSE // 60} minutes")
 
 
 def visit(path, method="GET", jar=None, headers=(), url=None):
@@ -386,10 +493,11 @@ def check(name, folder=None):
     elif name == "limit":
         codes = [visit("/api/v1/sessions", "POST")[0] for _ in range(30)]
         print("From here: " + ", ".join(f"{codes.count(code)} x {code}" for code in sorted(set(codes), key=str)))
-        other = re.findall(r"code=([0-9]{3})", inside("visit", quiet=True))
-        print("From the machine, another network: " + (other[-1] if other else "no answer"))
-        report([("This network reaches the limit: 429", 429 in codes), ("Another network is not limited", bool(other) and other[-1] != "429")],
-               "The limit of openings does not count each network on its own")
+        # Each one claims another address. The content network adds the real one after it, and that is the one that counts.
+        forged = [visit("/api/v1/sessions", "POST", headers=(f"X-Forwarded-For: 198.51.100.{number}",))[0] for number in range(1, 31)]
+        print("Claiming other addresses: " + ", ".join(f"{forged.count(code)} x {code}" for code in sorted(set(forged), key=str)))
+        report([("This network reaches the limit: 429", 429 in codes), ("An invented address does not escape it: 429", set(forged) == {429})],
+               "The limit of openings does not count the real address of each visitor")
     elif name == "private":
         report([(f"{path}: 403 or 404", visit(path)[0] in (403, 404)) for path in PRIVATE_ROUTES], "An internal route answers from outside")
     elif name == "sessions":
@@ -400,12 +508,14 @@ def check(name, folder=None):
         same = code == 200 and json.loads(body) == validate.read(folder / "session-1.json", "session")
         report([("The first session goes on", same)], "The session was lost")
     elif name == "release":
-        release = validate.read(folder / "release.json", "release")
+        chosen = validate.read(folder / "release.json", "release")
+        wanted = {f"{key.upper()}={image['digest']}" for key, image in chosen["images"].items()}
         for _ in range(20):
-            if f"APP={release['images']['app']['digest']}" in inside("release", quiet=True) and visit("/api/v1/health")[0] == 200:
-                print(f"The machine answers with the images of {release['commit'][:7]}")
+            # The machine leaves there the release that it runs once it answers.
+            if wanted <= set((store("cp", "s3://state/healthy", "-") or "").splitlines()) and visit("/api/v1/health")[0] == 200:
+                print(f"The machine answers with the images of {chosen['commit'][:7]}")
                 return
-            time.sleep(30)
+            time.sleep(PAUSE)
         raise SystemExit("After ten minutes the machine does not answer with the chosen images")
 
 
@@ -443,13 +553,20 @@ def leftovers():
                    "--query", "ResourceTagMappingList[].[ResourceARN, Tags]") or []
     own = [arn for arn, tags in mappings if any(tag.get("Key") == "aws:cloudformation:stack-name" and tag.get("Value") in names for tag in tags)]
     stacks = [name for name, _ in aws("cloudformation", "describe-stacks", "--query", "Stacks[].[StackName, StackStatus]") or [] if name in names]
-    for arn in own:
+    others = len(mappings) - len(own)
+    for arn in list(own):
         service, _, _, resource = arn.split(":", 5)[2:]
-        print(f"Left by the demo: {service} {resource}")
+        # A removed key waits a week, without use, before the provider deletes it.
+        state, day = aws("kms", "describe-key", "--key-id", arn, "--query", "KeyMetadata.[KeyState, DeletionDate]") if service == "kms" else (None, None)
+        if state == "PendingDeletion":
+            own.remove(arn)
+            print(f"Being deleted by the provider: {service} {resource}, on {day[:10]}")
+        else:
+            print(f"Left by the demo: {service} {resource}")
     for name in stacks:
         print(f"Stack still there: {name}")
-    if len(mappings) > len(own):
-        print(f"With the same label but not created by these stacks, so left alone: {len(mappings) - len(own)}")
+    if others:
+        print(f"With the same label but not created by these stacks, so left alone: {others}")
     if own or stacks:
         raise SystemExit("The demo left something behind")
     print("The demo left nothing behind")
@@ -468,6 +585,8 @@ def main(arguments):
             push(private(folder))
         case ["change", ("ENT-00" | "ENT-04") as phase, folder, ("foundation" | "demo") as name]:
             change(phase, private(folder), name)
+        case ["release", ("ENT-00" | "ENT-04") as phase, folder]:
+            release(phase, private(folder))
         case ["back", folder]:
             back(private(folder))
         case ["eligible"]:
@@ -490,6 +609,8 @@ def main(arguments):
             machines()
         case ["retired", folder]:
             retired(private(folder))
+        case ["empty"]:
+            empty()
         case ["leftovers"]:
             leftovers()
         case ["output", ("foundation" | "demo") as name, key]:
