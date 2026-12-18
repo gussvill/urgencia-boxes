@@ -61,7 +61,7 @@ class EventsHttpTest(
             val memory = EventProcessorTest.MemoryStore(directory)
             return object : EventStore by memory {
                 override fun <T> transaction(work: () -> T): T {
-                    if (outage.get()) throw DataAccessResourceFailureException("password=hunter2 host=db.internal")
+                    if (outage.get()) throw DataAccessResourceFailureException("internal detail host=db.internal relation=event_log")
                     return memory.transaction(work)
                 }
             }
@@ -221,7 +221,7 @@ class EventsHttpTest(
             val answers = listOf(post(session, "key-1", arrival, 503), history(session, 503))
             for (answer in answers) {
                 assertEquals("""{"code":"storage_unavailable"}""", answer.body())
-                assertFalse(answer.body().contains("hunter2"))
+                assertFalse(answer.body().contains("db.internal"))
             }
         } finally {
             outage.set(false)
