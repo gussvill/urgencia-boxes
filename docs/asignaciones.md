@@ -16,7 +16,7 @@ Este documento describe cómo Urgencia despacha la primera visita elegible, cóm
 
 ## Cierre definitivo
 
-El contrato admite un cierre definitivo por clave (`sealed_absent`) solo si el sistema de camas puede garantizar que esa clave nunca obtendrá un box (`plan/contratos/beds.openapi.yaml`, líneas 24 a 27, y `plan/02-CONTRATOS-SEGURIDAD.md`, línea 37). El simulador no da esa garantía y no la va a dar, así que en esta entrega:
+El contrato admite un cierre definitivo por clave (`sealed_absent`) solo si el sistema de camas puede garantizar que esa clave nunca obtendrá un box (descripción de `sealed_absent` en `contracts/beds.openapi.yaml`). El simulador no da esa garantía y no la va a dar, así que en esta entrega:
 
 - `POST /api/v1/simulation` con `sealed_absent` responde 409 `closure_unavailable` sin llamar a Asignaciones, y Asignaciones responde igual en su propia ruta sin llamar a camas.
 - `POST /api/v1/control` con `reauthorize` responde 409 `closure_not_proven`. No hay código de reautorización que se pueda activar con configuración.
@@ -90,7 +90,7 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 - SCN-005 (CA5): `scn005_*` en `AssignmentScenariosTest`, `OrderScenariosTest`, `PostgresServiceTest` y `PostgresOrdersTest` (dos fallos y un éxito, una reserva, métricas e historial una vez).
 - SCN-006 (CA6): `scn006_*` en `OrderScenariosTest` (orden agotada, visita en la cola y una alerta).
 - SCN-009: `scn009_*` en `RecoveryScenariosTest` (un resultado no entregado sobrevive al reinicio).
-- SCN-011 (X2b): `scn011_*` en `OrderScenariosTest` (dos horas de caída mueven el reloj y conservan la duda y su alerta).
+- SCN-011 (D1): `scn011_*` en `OrderScenariosTest` (dos horas de caída mueven el reloj y conservan la duda y su alerta).
 - SCN-022 (B3): `scn022_*` en `AssignmentScenariosTest`, `HttpGatewaysTest` y `OrderScenariosTest` (respuesta tardía, límite de 3 segundos incluido, la duda termina solo con un titular).
 - SCN-023 (B4): `scn023_*` en `AssignmentScenariosTest`, `OrdersApiTest`, `OrderScenariosTest`, `PostgresAssignmentsTest` y `PostgresOrdersTest` (un titular por box, también con dos respuestas simultáneas que nombran el mismo box, en memoria y en PostgreSQL; pestañas desactualizadas y simultáneas).
 - SCN-024 (B5): `scn024_*` en `AssignmentScenariosTest`, `OrderScenariosTest` y `OrdersApiTest` (atención iniciada, sin más envíos, box devuelto una vez).
@@ -98,7 +98,7 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 - SCN-026 (B7): `scn026_*` en `AssignmentScenariosTest`, `OrderScenariosTest` y `PostgresServiceTest` (las ocho secuencias de tres fallos de `b7-triples.csv`).
 - SCN-027 (D1): `scn027_*` en `RecoveryScenariosTest`, `AssignmentScenariosTest`, `AssignmentsApiTest`, `HttpGatewaysTest` y `OrderScenariosTest` (dos horas después, sin cierre definitivo nunca hay otra orden).
 - SCN-028 (D2): `scn028_*` en `AssignmentScenariosTest` y `OrderScenariosTest` (falta de capacidad tras un envío vencido conserva la duda).
-- SCN-035: `scn035_*` en `PostgresOrdersTest` (pausa y despacho simultáneos).
+- SCN-035 (X2b): `scn035_*` en `PostgresOrdersTest` (pausa y despacho simultáneos).
 - SCN-036 (CB1): `scn036_*` en `CircuitBreakerTest`, `RecoveryScenariosTest`, `AssignmentsApiTest`, `HttpGatewaysTest` y `OrderScenariosTest` (aperturas, plazo de 30 segundos reales, sonda única, reinicio, cierre entregado antes de la respuesta de la sonda y, en Urgencia, `resume` y cola de CA6 tras ese cierre).
 
 ## Límites conocidos
@@ -110,4 +110,4 @@ Las pruebas se identifican por escenario con el prefijo `scnNNN_` del nombre del
 - La lectura de 256 órdenes solo libera las que Asignaciones rechaza por la propia petición. Con 401, 403, 404, 429 o 5xx persistentes (por ejemplo, una credencial mal configurada) las más antiguas ocupan la lectura y las nuevas no salen hasta que se corrija.
 - Una orden que Asignaciones rechazó para siempre sigue en `transport_pending`: el contrato no tiene un estado para ese rechazo, así que la vista del despacho no lo muestra y solo queda en el registro y en la fila guardada.
 - El nombre del box de una alerta `box_conflict` se publica saneado: los caracteres fuera de `A-Z`, `a-z`, `0-9`, `_` y `-` se cambian por `_` y se corta en 128.
-- Las rutas de las órdenes se prueban por HTTP con la capa de sesiones real (`OrdersHttpTest`): cookie, token CSRF, turno activo y clave de la sesión. Asignaciones es ahí un doble, y que camas sirva el turno de una sesión se prueba en camas (`BedsSessionRunTest`); todavía no hay una prueba con los tres servicios levantados a la vez.
+- Las rutas de las órdenes se prueban por HTTP con la capa de sesiones real (`OrdersHttpTest`): cookie, token CSRF, turno activo y clave de la sesión. Asignaciones es ahí un doble, y que camas sirva el turno de una sesión se prueba en camas (`BedsSessionRunTest`). Con los tres servicios levantados a la vez, las órdenes las recorre `e2eTest` desde la consola: CA5, CA6, una sola solicitud de box y la caída de dos horas con su conciliación (`docs/operacion.md`, «Pruebas»).

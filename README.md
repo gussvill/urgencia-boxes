@@ -1,16 +1,50 @@
 # Urgencia y asignación de boxes
 
-La primera revisión permite compilar y arrancar tres servicios independientes, comprobar sus rutas de salud y abrir la consola React del turno. Los cuatro documentos OpenAPI de `contracts/` describen las interfaces previstas. La consola opera la cola, los eventos, el reloj y la importación según el contrato, como explica `docs/consola.md`, y con sus vistas Camas, Recuperación y Casos pide los boxes, controla la caída, la pausa y la protección, y ejecuta los casos CA1 a CA6, R7 y la jornada con su evidencia, como explica `docs/operacion.md`. La cola de atención y la reproducción del día están descritas en `docs/cola.md`; la asignación de boxes, con sus reintentos y su conciliación, en `docs/asignaciones.md`, y el simulador de camas y sus fallos en `docs/beds-simulator.md`. La API sirve los cinco escenarios del contrato, también `retry` y `outage`, como explica `docs/cola.md`.
+Servicio para la urgencia de un hospital ficticio. Registra los eventos de cada visita, ordena la cola de atención, sube la categoría de quien espera más del doble de su objetivo, emite alertas y pide boxes a un sistema de camas que falla y tarda. Lo forman tres servicios Kotlin independientes (Urgencia, Asignaciones y el simulador de Camas), una base PostgreSQL, un consumidor Kafka opcional y una consola React que opera la cola, los eventos, el reloj, la importación de un día, los boxes, la recuperación y los casos CA1 a CA6 y R7. Todos los datos son ficticios.
+
+| Documento | Contenido |
+| --- | --- |
+| `docs/setup.md` | Arranque local con Docker Compose, claves, perfiles, comprobación y parada |
+| `docs/eventos.md` | Reglas de visita, reloj virtual, cortes del historial e idempotencia |
+| `docs/cola.md` | Objetivos, ascensos, alertas, cola y reproducción de un día |
+| `docs/asignaciones.md` | Órdenes de box, reintentos, dudas, protección del turno y conciliación |
+| `docs/beds-simulator.md` | Simulador de Camas, modos, latencia y fallos |
+| `docs/mensajeria.md` | Entrega de eventos por Kafka |
+| `docs/consola.md` y `docs/operacion.md` | Consola, casos y recuperación |
+| `docs/security/` | Controles de seguridad de cada tarea |
+| `docs/aws.md` | Publicación en AWS, costos, reversión y desmontaje |
+| `docs/trazabilidad.md` | Los 15 requisitos y los 40 escenarios con sus casos de prueba y su evidencia |
+| `docs/defensa.md` | Guion de la defensa con sus comandos |
+
+## Inicio rápido
+
+Requisitos: JDK 21, Node.js 24 o posterior con npm, Python 3.11 o posterior, Bash y Docker Engine con Compose v2 y buildx. Las imágenes base se traen una vez, como explica `docs/setup.md`.
+
+```sh
+./dev up      # compila, construye las imágenes, genera claves locales y levanta todo
+curl -fsS http://127.0.0.1:8080/api/v1/health
+./dev down    # detiene los contenedores y conserva los datos
+```
+
+La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión, «Iniciar otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y la vista «Casos» ejecuta cada criterio con su evidencia.
 
 ## Verificación local
 
 Se probó con JDK 21, Gradle 9.8.2 mediante el Wrapper, Node.js 26.15 y npm 12.2. La primera instalación necesita acceso a los registros de dependencias. Ejecuta desde la raíz del repositorio.
 
+Sin Docker:
+
 ```sh
 ./gradlew clean check assemble webCheck moduleEvidence --task-id=URG-001
 ```
 
-Gradle compila Kotlin, ejecuta JUnit y las pruebas HTTP con puertos efímeros. El control web instala las versiones de `package-lock.json`, ejecuta Vitest, ESLint y TypeScript estricto y construye la aplicación con Vite. Los mínimos de líneas y ramas son del 80 % por capa. Los informes se generan en `build/reports/kover/report.xml` y `web/coverage/coverage-summary.json`.
+Gradle compila Kotlin, ejecuta JUnit y las pruebas HTTP con puertos efímeros. El control web instala las versiones de `package-lock.json`, ejecuta Vitest, ESLint y TypeScript estricto y construye la aplicación con Vite. Los mínimos de líneas y ramas son del 80 % por capa. Los informes se generan en `build/reports/kover/report.xml` y `web/coverage/coverage-summary.json`. `check` incluye `TraceabilityMatrixTest`, que falla si la matriz de `docs/trazabilidad.md` omite un escenario o nombra un caso que no existe.
+
+Todas las suites de esta revisión, con Docker:
+
+```sh
+./gradlew clean check assemble webCheck integrationTest infrastructureTest moduleEvidence --task-id=WEB-002
+```
 
 `./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo y suma las fallas distribuidas, que corren en segundo plano sobre sus propias pilas (ver `docs/consola.md`). Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre, las dos primeras piezas de la tabla, que no son dependencias del proyecto, y los dos archivos del paquete oficial de la jornada, porque reproduce ese día en la consola. Si falta alguna, la suite falla y no se omite.
 
@@ -31,9 +65,15 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 ./gradlew e2eTest
 ```
 
-El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`), WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`) y WEB-002 (`acceptanceTest` y `sessionTest`, descritas en `docs/operacion.md`; `componentTest` y `e2eTest` suman sus pantallas). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest`, `componentTest`, `acceptanceTest` y `sessionTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
+El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias: URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`), MSG-001 (`integrationTest`, descrita en `docs/mensajeria.md`), WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`), WEB-002 (`acceptanceTest` y `sessionTest`, descritas en `docs/operacion.md`) y OPS-002 (`infrastructureTest`, descrita en `docs/aws.md`). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest`, `integrationTest`, `e2eTest` e `infrastructureTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest`, `componentTest`, `acceptanceTest` y `sessionTest` no. Las selecciones QA-001, QA-002 y URG-006 nombran suites que esta revisión todavía no incluye (arquitectura, contratos, mutación, colecciones Newman, accesibilidad, carga, estrés, clon limpio e inventario de imágenes): pedirlas, como pedir una selección desconocida, detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local.
 
-MSG-001 añade `integrationTest` (descrita en `docs/mensajeria.md`): ejecuta las clases de `app` con la etiqueta `integration`, hoy `KafkaDeliveryTest` con un broker Kafka y una base de datos PostgreSQL reales, y necesita Docker. `./gradlew test` no la ejecuta.
+El contraste con el día oficial del desafío necesita sus dos archivos, que no están en el repositorio. Sin ellos esas pruebas se omiten; con ellos se ejecutan así:
+
+```sh
+export URGENCY_OFFICIAL_EVENTS=<ruta del archivo de eventos>
+export URGENCY_OFFICIAL_EXAMPLES=<ruta del archivo de ejemplos de aceptación>
+./gradlew :app:test --tests dev.urgencia.app.OfficialPackageContrastTest replayTest
+```
 
 QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker. Sus pilas son proyectos Compose propios en un puerto local que elige Docker, así que no ocupan el 8080; los recorridos de consola de `e2eTest` sí lo usan:
 
@@ -68,6 +108,24 @@ La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya la máquina con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
 
 La demo pública corre en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos vuelven al estado inicial, y la máquina se elimina sola en la fecha de retiro.
+
+## Modelo de estados
+
+Una visita avanza con cada evento aceptado y cada estado se alcanza una vez. Una visita cerrada solo admite una `llegada`, que abre otra visita.
+
+| Evento | Desde | Hacia |
+| --- | --- | --- |
+| `llegada` | sin visita abierta | `waiting_triage` |
+| `triage` (categoría 1 a 5) | `waiting_triage` | `waiting` |
+| `inicio_atencion` (con box) | `waiting` | `in_care` |
+| `alta` | `in_care` | `discharged` |
+| `hospitalizacion` | `in_care` | `hospitalized` |
+
+Un evento cuyo origen no es el estado actual se rechaza con `invalid_transition`, y uno fechado antes del último del mismo paciente, con `time_regression`. Un `event_id` repetido con el mismo contenido es `duplicate` y con otro contenido se rechaza con `event_id_conflict`. Rechazos y duplicados no crean transiciones, no mueven el reloj y no abren reservas. La categoría efectiva de C5, C4 y C3 sube una sola vez a la inmediata superior un segundo después de esperar el doble de su objetivo (0, 600, 3600, 7200 y 14400 segundos para C1 a C5), y el historial guarda el motivo.
+
+Una orden de box nace en Urgencia para la primera visita elegible de la cola y espera en `transport_pending` hasta que Asignaciones la recibe. En `processing` tiene a lo sumo tres envíos a Camas con la misma clave y el mismo paciente, de 3 segundos cada uno. Termina en `reserved` con resolución `confirmed` cuando Camas nombra a su titular, o en `pending` con una de tres resoluciones: `uncertain` si se agotaron los envíos sin titular (la visita sigue en la cola, bloqueada para otra orden, con una alerta `pending_box`), `no_capacity` si Camas no tenía boxes y no había duda previa (la visita puede pedir otra orden) y `permanent_error` si Camas rechazó la petición misma. Una duda solo termina con un titular inequívoco o con el inicio manual de la atención. Los demás estados del contrato están en `docs/asignaciones.md`.
+
+La protección de cada turno se abre con dos órdenes seguidas agotadas, o con una durante una caída simulada. Abierta, no se envía nada. La primera sonda se admite 30 segundos reales después y solo una lectura válida de Camas la cierra. La pausa y la reanudación son acciones explícitas: restaurar Camas no reanuda nada.
 
 ## Importación de eventos
 
@@ -105,18 +163,89 @@ Los duplicados se cuentan aparte de los aceptados y de los rechazados: 5 hasta m
 
 Las asignaciones históricas son observaciones. En la reproducción nunca se reserva un box adicional. Se registran 15 superposiciones de box hasta mediodía y 41 en el periodo completo, y se informan sin modificar el histórico.
 
+### El motor frente a los ejemplos originales
+
+Las cifras de referencia se comparan con el motor Kotlin que usa el servicio, no con un cálculo aparte:
+
+- **Las 11:05.** El escenario `queue` y el caso CA1 cargan las cuatro visitas. Las pruebas `scn001_` y `scn002_` de `QueueScenariosTest`, `CaseRunAcceptanceTest` y la consola en `e2eTest` comprueban el orden PAC-103, PAC-104, PAC-101, PAC-102 y el ascenso de PAC-104 tras 14 700 segundos, con el motivo `escalada de C4 a C3: espera 245 min > 2 x 120 min`. Los valores esperados están escritos como literales en las pruebas.
+- **Las 12:00 y la jornada completa.** `OfficialPackageContrastTest` pasa cada línea del archivo oficial por el adaptador y el procesador, una petición por línea. `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample` importa el día entero por la ruta de importación, en memoria (`replayTest`) y sobre PostgreSQL (`postgresTest`). Comparan los 161 registros, 152 aceptados, 5 duplicados y 4 rechazados del mediodía, los identificadores rechazados, la cola de 25 posiciones con su paciente, su categoría efectiva y su marca de ascenso, las 11 alertas de saturación con su hora y, al cierre, los 311 registros, 298 aceptados, 9 duplicados, 4 rechazados y 46 personas en espera.
+- **Resultado.** En las verificaciones hechas con el paquete disponible, el motor coincidió en todos esos valores y ninguna de esas pruebas quedó omitida (`docs/trazabilidad.md`, «Evidencia de cierre por tarea»).
+
+Las cifras del cierre de la jornada se obtuvieron primero con un recuento auxiliar sobre `eventos.jsonl`. Ese cálculo sirve para auditar las cifras esperadas, pero no es una prueba del producto: lo que se prueba es que el motor llega a ellas.
+
 ### Contrato de Camas y escenarios D1, B7 y D2
 
-La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml`. `POST /asignar` recibe `paciente_id` y `clave`. El simulador responde en 0 a 6 segundos y falla una de cada cinco llamadas con 503. El conector espera 3 segundos por envío y admite hasta dos reintentos con la misma clave. `GET /estado` lista las asignaciones.
+La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml`. `POST /asignar` recibe `paciente_id` y `clave`. El simulador responde en 0 a 6 segundos y falla una de cada cinco llamadas con 503. El conector espera 3 segundos por envío y admite hasta dos reintentos con la misma clave. `GET /estado` lista las asignaciones. La implementación con estado persistente está descrita en `docs/asignaciones.md`.
 
-En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos de prueba. La implementación con estado persistente corresponde a la tarea URG-005 y está descrita en `docs/asignaciones.md`.
+* **D1**: caída de exactamente 7200 segundos, de las 01:00 a las 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. Un salto de 10800 segundos no cumple la prueba. La cola y las alertas continúan, se pausa la integración y se concilia antes de reanudar de forma explícita, sin un cuarto envío. La conciliación tiene tres resultados: confirmada, ausencia solo con una garantía definitiva ajena a la API oficial, o incertidumbre que se mantiene. `scn011_twoHoursOfOutageMoveTheClockAndKeepTheDoubtAndItsAlert` recorre esa línea de tiempo (`fixtures/d1-timeline.csv`) en memoria y sobre PostgreSQL.
+* **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta. Las recorre `scn026_theEightTriplesLeaveOnePendingAndOneAlertEach` (`fixtures/b7-triples.csv`).
+* **D2**: quedarse sin capacidad tras un vencimiento no resuelve la incertidumbre. Que `GET /estado` no muestre al paciente no prueba una cancelación. Lo comprueba `scn028_d2_noCapacityAfterAnExpiredSendKeepsTheDoubt`.
 
-* **D1**: caída de exactamente 7200 segundos, de las 01:00 a las 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. Un salto de 10800 segundos no cumple la prueba. La cola y las alertas continúan, se pausa la integración y se concilia antes de reanudar de forma explícita, sin un cuarto envío. La conciliación tiene tres resultados: confirmada, ausencia solo con una garantía definitiva ajena a la API oficial, o incertidumbre que se mantiene.
-* **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta.
-* **D2**: quedarse sin capacidad tras un vencimiento no resuelve la incertidumbre. Que `GET /estado` no muestre al paciente no prueba una cancelación.
+## Decisiones
 
-## Decisiones y uso de IA
+- **Tres servicios.** Urgencia, Asignaciones y Camas son procesos separados, cada uno con su esquema y su rol en la base. Una caída de Camas no detiene la cola, los ascensos ni las alertas, y se puede ensayar sin tocar Urgencia.
+- **Orden de recepción.** Los eventos se aplican en el orden en que llegan, nunca por fecha. El reloj virtual es el máximo de las fechas aceptadas y un corte es el prefijo recibido hasta su hora. La hora local de `America/Santiago` se interpreta solo en el borde de importación; la API exige desplazamiento explícito.
+- **Idempotencia.** Un `event_id` repetido no vuelve a aplicarse. Cada acción lleva una `Idempotency-Key` propia de la sesión: repetirla devuelve la primera respuesta y otro contenido con la misma clave es un conflicto.
+- **Presupuesto antes del envío.** Cada envío a Camas se registra antes de salir. Un proceso que se detiene puede perder un envío, nunca repetirlo, y no existe un cuarto.
+- **Una duda no se cierra por omisión.** Una lista vacía, un 404 o una falta de capacidad no prueban que Camas no haya reservado. El cierre definitivo (`sealed_absent`) que el contrato permite no se ofrece, porque el simulador no puede garantizarlo.
+- **Protección por turno.** El circuito de cada turno se guarda en la base de Asignaciones y Resilience4j decide con esa fila, así que sobrevive a un reinicio y a varias réplicas.
+- **La consola no calcula.** Muestra lo que responde el servicio, hace una acción a la vez con su propia clave y, si pierde una respuesta, consulta el estado antes de ofrecer el reenvío.
+- **Kafka opcional.** El perfil `kafka` entrega los mismos eventos por la misma ruta que HTTP. Sin el perfil no existe ningún componente de Kafka.
+- **El paquete oficial fuera del repositorio.** Se reconoce por su huella y se contrasta con variables de entorno, sin copiarlo.
 
-Kotlin y Spring Boot separan los procesos para poder ensayar fallos de camas de forma independiente. La consola utiliza React y TypeScript estricto. Las horas locales del desafío se interpretan en `America/Santiago` solo en el borde de importación.
+## Uso de IA
 
-Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la consola, con el servicio simulado y en un navegador sobre el producto. Las pruebas funcionales de las asignaciones están en `docs/asignaciones.md` (sección «Pruebas») y sus controles en `docs/security/URG-005-controls.md`; las de la cola están en `docs/cola.md`.
+Borrador para que el autor lo confirme antes de enviarlo.
+
+- El código, las pruebas, los contratos OpenAPI, la infraestructura y esta documentación los escribieron asistentes de programación con IA generativa (modelos Claude), organizados por tareas, cada una con un alcance y unos criterios de aceptación escritos antes de empezar.
+- Cada tarea la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`.
+- Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
+- Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
+- El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó las tareas de seguridad, asignaciones, consola y publicación (SEC-001, URG-005, WEB-001 y OPS-002).
+- Por confirmar por el autor: qué partes leyó en detalle, qué ejecutó a mano y qué probó en la consola.
+
+## Correcciones propias
+
+Las revisiones y las pruebas encontraron errores del propio código antes de integrarlo. Cada corrección es un commit `fix` (`git log --oneline --grep '^fix'`). Algunos ejemplos:
+
+- La clave de idempotencia se busca entre las acciones de la sesión antes de resolver el turno activo: un reintento recibe su primera respuesta aunque la sesión ya haya abierto otro turno, y una clave usada por un escenario es un conflicto para un evento.
+- Leer el historial ya no escribe el turno, y cada turno tiene una sola revisión.
+- Un 403 de Camas a un envío pasó a contarse como un fallo reparable y no como un error definitivo.
+- Se quitaron la lectura, la resolución y la petición de un cierre definitivo: ninguna configuración puede activarlas y una orden incierta sigue incierta.
+- Camas comparte una sola identidad por clave entre su ruta pública y sus extensiones.
+- La consola ya no anuncia una restauración que no ocurrió cuando Camas sigue sin conexión por el modo del simulador.
+- Un mensaje de Kafka lee su recibo como HTTP lee su cabecera, y los de una sesión vencida se apartan sin reintentarse.
+- Una variable del paquete oficial definida pero vacía cuenta como ausente; antes detenía la compilación con una ruta vacía.
+
+## Limitaciones reales
+
+- La rama positiva de D1 (cierre `sealed_absent`, `reauthorize` y autorización de un solo uso) no está implementada: Urgencia responde `409 closure_unavailable` y `409 closure_not_proven`.
+- El archivo oficial del día no está en el repositorio ni en la imagen. El caso «jornada» de la consola reproduce el día solo cuando el despliegue entrega ese archivo (`URGENCY_JORNADA_FILE`, `docs/operacion.md`); sin él queda bloqueado, con su motivo. El contraste del día completo se hace en las pruebas con el paquete.
+- El contrato no permite indicar el turno al que van los eventos, el modo del simulador y los controles: actúan sobre el turno activo de la sesión. La consola detecta un cambio de turno en la lectura siguiente, pero no lo evita.
+- Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
+- Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
+- La publicación en AWS está preparada y revisada, pero no desplegada.
+- Las pruebas de arquitectura, mutación, colecciones Newman, accesibilidad y carga todavía no están en esta revisión; `docs/trazabilidad.md` marca sus escenarios como pendientes de integración.
+
+## Diferencias con el contrato
+
+- `sealed_absent` y `reauthorize` existen en el contrato y se responden con un rechazo explícito (ver «Limitaciones reales»).
+- El contrato no define la corrección de espera de un inicio de atención tardío: se publica como elemento `wait_correction` del historial (`docs/cola.md`).
+- Una orden que Asignaciones rechazó para siempre sigue en `transport_pending`, porque el contrato no tiene un estado para ese rechazo (`docs/asignaciones.md`).
+- El nombre del box de una alerta `box_conflict` se publica saneado.
+- La evidencia de una corrida que no es una importación ni un caso es solo su identidad, con `status` en `processing`.
+
+## Tiempo real
+
+El historial de git es el registro del tiempo. El primer commit es del 16-12-2026 a las 15:30 (hora de Chile); `git log --reverse --format=%ad | head -n 1` y `git log -1 --format=%ad` dan el primero y el último.
+
+Por confirmar por el autor: horas efectivas dedicadas.
+
+## Reversión
+
+- **Local.** `./dev down` detiene la demo y conserva el volumen y las claves. Para volver a otra revisión: `./dev down`, `git checkout <revisión>` y `./dev up`. Los datos son ficticios: si esa revisión no acepta el esquema guardado, se descartan los datos locales como explica `docs/setup.md` («Recuperación de claves faltantes»).
+- **AWS.** `python3 infra/publish.py back` vuelve a las imágenes anteriores y a los datos de justo antes de la actualización, y `PublicAccess=disabled` cierra la dirección de inmediato. Los pasos completos, la restauración de la base y el desmontaje están en `docs/aws.md`.
+
+## Trazabilidad y defensa
+
+`docs/trazabilidad.md` relaciona cada requisito y cada escenario con los casos de prueba que lo verifican, por nombre y archivo, y con la tarea y el commit donde pasaron. `docs/defensa.md` ordena la demostración en cinco minutos con sus comandos.

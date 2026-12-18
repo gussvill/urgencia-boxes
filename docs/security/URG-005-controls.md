@@ -35,8 +35,8 @@ las rutas de órdenes.
 | D2 | Nadie puede cerrar una clave para siempre: `sealed_absent` da 409 en Urgencia y en Asignaciones sin llamar a camas, `reauthorize` da 409 `closure_not_proven` y un resultado con esa resolución da 409 | `OrderService`, `AssignmentsApi`, `OrdersApi` | `scn027_*` en las dos suites; no hay configuración que lo active |
 | D3 | Una confirmación tardía se reconoce una sola vez, también dos horas después | `Assignments`, `OrderService.apply` | `scn027_d1_*`, resultado repetido seis veces en PostgreSQL |
 
-La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, líneas 24 a 27, y
-`plan/02-CONTRATOS-SEGURIDAD.md`, línea 37) no se puede ejercitar: el simulador no da la garantía que exige.
+La rama positiva del cierre definitivo (descripción de `sealed_absent` en `contracts/beds.openapi.yaml`)
+no se puede ejercitar: el simulador no da la garantía que exige.
 
 ## Protección del turno
 

@@ -12,6 +12,19 @@ Esta guía describe cómo levantar el entorno local de forma reproducible, cómo
 
 Las imágenes base (Temurin 21, nginx, PostgreSQL 18 y Kafka) se fijan por versión y digest. La construcción de las imágenes propias no usa red (`--pull=false` y `--network=none`), por lo que esas bases deben estar disponibles en la caché local de Docker antes del primer arranque. Compose nunca descarga las imágenes propias.
 
+En un equipo que no las tiene, se traen una vez con red. Cada referencia es la de `app/Dockerfile`, `web/Dockerfile` y `compose.yaml`, y la etiqueta se añade porque la construcción sin red la busca por nombre:
+
+```sh
+for ref in \
+  eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e \
+  nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90 \
+  postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1 \
+  apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69
+do
+  docker pull "$ref" && docker tag "${ref%%:*}@${ref#*@}" "${ref%@*}"
+done
+```
+
 ## Alcance
 
 El arranque deja en marcha:
