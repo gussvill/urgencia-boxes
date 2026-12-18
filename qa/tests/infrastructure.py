@@ -1230,6 +1230,13 @@ class GuideTest(InfrastructureCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.assertIn(expected, result.stderr.splitlines())
 
+    def test_blocks_ask_in_a_way_that_zsh_also_understands(self):
+        # In zsh, read -p reads from a coprocess instead of showing the question, and the block stops there.
+        blocks = [text for _, language, text in self.blocks if language == "sh"]
+        self.assertEqual(len([line for text in blocks for line in text.splitlines() if re.search(r"; read -r [A-Z]+$", line)]), 3)
+        for text in blocks:
+            self.assertNotRegex(text, r"\bread\b[^\n]*\s-[A-Za-z]*p", text)
+
     def test_orders_stop_before_changing_anything(self):
         private = str(self.private)
         (self.private / "cuenta.txt").write_text(self.ACCOUNT + "\n")

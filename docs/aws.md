@@ -210,7 +210,7 @@ Quien administra la cuenta da su número, que se guarda solo en esa carpeta. Cad
 ```sh
 export PRIVADO="${PRIVADO:-$HOME/urgencia-publicacion}"
 mkdir -p -m 0700 "$PRIVADO"
-read -r -p "Número de la cuenta autorizada: " CUENTA
+printf 'Número de la cuenta autorizada: '; read -r CUENTA
 printf '%s\n' "$CUENTA" > "$PRIVADO/cuenta.txt"
 . infra/session.sh
 ```
@@ -267,8 +267,8 @@ python3 infra/publish.py services
 ```sh
 . infra/session.sh
 python3 infra/publish.py phase ENT-00 "$PRIVADO"
-read -r -p "Correo personal para las alarmas: " CORREO
-read -r -p "Presupuesto de toda la cuenta (account) o solo de la demo (project): " ALCANCE
+printf 'Correo personal para las alarmas: '; read -r CORREO
+printf 'Presupuesto de toda la cuenta (account) o solo de la demo (project): '; read -r ALCANCE
 python3 infra/publish.py set "$PRIVADO" foundation AlertAddress="$CORREO" BudgetScope="$ALCANCE"
 python3 infra/publish.py change ENT-00 "$PRIVADO" foundation
 ```
