@@ -28,7 +28,7 @@ compartido de `beds`. Las amenazas son THR-002 (una orden enviada dos veces o un
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| D1 | Una duda termina solo con un titular inequívoco de esa clave o con el inicio manual de la atención | `Assignments.holder`, `OrderResult.follows` | lista vacía, lista ambigua, 404 de la extensión y falta de capacidad conservan la duda |
+| D1 | Una duda termina solo con un titular inequívoco de esa clave o con el inicio manual de la atención. Antes de otro envío de una duda, Asignaciones lee camas; una lectura que falla no cuenta y no se envía nada hasta que una responda | `Assignments.holder`, `Assignments.verify`, `OrderResult.follows` | lista vacía, lista ambigua, 404 de la extensión y falta de capacidad conservan la duda; lecturas fallidas antes de un envío: ningún envío hasta leer, sin cuarto envío ni otro titular |
 | D2 | Nadie puede cerrar una clave para siempre: `sealed_absent` da 409 en Urgencia y en Asignaciones sin llamar a camas, `reauthorize` da 409 `closure_not_proven` y un resultado con esa resolución da 409 | `OrderService`, `AssignmentsApi`, `OrdersApi` | `scn027_*` en las dos suites; no hay configuración que lo active |
 | D3 | Una confirmación tardía se reconoce una sola vez, también dos horas después | `Assignments`, `OrderService.apply` | `scn027_d1_*`, resultado repetido seis veces en PostgreSQL |
 
@@ -39,9 +39,9 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída | `Resilience4jCircuitBreaker` (Resilience4j cuenta la fila y decide el cierre), `bed_circuit` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest` |
-| P2 | La sonda espera 30 segundos reales medidos con el reloj monotónico y un vencimiento guardado: ni un reinicio ni cambiar la hora del equipo la adelantan | `RealWait`, fuera de Resilience4j | reloj de pared adelantado; reinicio con el vencimiento guardado |
-| P3 | Una sola sonda por turno entre réplicas, sin reservar nada | `bed_circuit` bajo candado | una segunda sonda mientras la primera sigue, también desde otra instancia; sonda abandonada que se recupera |
+| P1 | El circuito es por turno y se guarda con una revisión que solo crece; se abre con dos órdenes agotadas seguidas, o con una en caída. Un 403 o un 503 de camas a un envío es un fallo reparable: gasta ese envío y cuenta para el circuito | `Resilience4jCircuitBreaker` (Resilience4j cuenta la fila y decide el cierre), `bed_circuit`, `HttpBeds.assign` | `scn036_*` de `CircuitBreakerTest` y `RecoveryScenariosTest`; un camas que responde 403 a los tres envíos |
+| P2 | La sonda espera 30 segundos reales. El proceso que abrió el circuito los mide con el reloj monotónico, así que cambiar la hora del equipo no los acorta. Tras un reinicio, o en otra réplica, el plazo sale del vencimiento guardado y de la hora del equipo en ese momento: nunca supera 30 segundos, pero una hora adelantada mientras el servicio estaba parado, o una réplica con la hora adelantada, lo acorta | `RealWait`, fuera de Resilience4j | reloj de pared adelantado dentro del mismo proceso; reinicio con el vencimiento guardado |
+| P3 | Una sola sonda por turno entre réplicas, sin reservar nada. `reconcile` decide con la orden leída bajo el candado del turno; si el circuito se abrió durante una lectura ordinaria responde 409 `circuit_open`, y `probe_in_progress` solo con una sonda en curso | `bed_circuit` bajo candado, `Assignments.reconcile` | una segunda sonda mientras la primera sigue, también desde otra instancia; sonda abandonada que se recupera; un envío que termina mientras `reconcile` espera el candado; un circuito que se abre durante la lectura |
 
 ## Fronteras
 
@@ -51,7 +51,7 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
 | F2 | Las rutas privadas exigen la credencial de su servicio antes de resolver la ruta | `ServiceCredentialFilter` (SEC-001) | `ServiceCredentialTest` de cada módulo |
 | F3 | Los conectores esperan la respuesta completa dentro de un plazo, no siguen redirecciones, acotan el cuerpo (64 KiB en Urgencia, 256 KiB en Asignaciones) y no repiten nada por su cuenta | `HttpAssignments`, `HttpCaller` | servidores locales lentos, sin fin, enormes o que redirigen |
 | F4 | Un fallo de la base responde 503 `storage_unavailable` y el registro guarda solo el tipo de la excepción | `OrdersApi`, `OperationsApi`, `AssignmentsApi` | excepciones con texto sensible que no aparece en la respuesta |
-| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403. Una instancia sirve como máximo `beds.session-runs` turnos de sesión (1000 por defecto): uno nuevo por encima del máximo da el mismo 403 y los que ya conoce, también tras un reinicio, se siguen sirviendo | `BedsAvailability` | `BedsSessionRunTest` |
+| F5 | En el perfil compartido, camas sirve un turno de sesión (`run-` y un UUID) solo a quien trae la credencial de servicio; sin ella, o con otro nombre no listado, responde 403. Una instancia sirve a la vez como máximo `beds.session-runs` turnos de sesión (1000 por defecto) y cuenta solo los usados o guardados en las últimas `beds.session-idle-minutes` (360 por defecto). Uno nuevo por encima del máximo da el mismo 403; los guardados dentro de esa ventana conservan su plaza tras un reinicio, y uno ocioso que vuelve se sirve si hay plaza. La lista guardada se vuelve a leer como mucho una vez por minuto. Si el almacén no puede listar los turnos, responde 503, no 403 | `BedsAvailability`, `RunStore.recent` | `BedsSessionRunTest` |
 
 ## Pendiente
 
@@ -59,7 +59,12 @@ La rama positiva del cierre definitivo (`plan/contratos/beds.openapi.yaml`, lín
   sesiones reales y un doble de Asignaciones, y camas con un turno de sesión. Falta una prueba con los tres servicios
   levantados a la vez.
 - Camas confía en que quien tiene la credencial de servicio solo nombre turnos reales: no comprueba que la sesión
-  exista. El máximo de turnos de sesión acota cuántos puede crear, pero un turno guardado no caduca: al llegar al
-  máximo hay que subirlo o vaciar `beds.run_state`.
+  exista. El máximo de turnos de sesión acota cuántos sirve a la vez una instancia, y una plaza vuelve sola, sin
+  reiniciar, cuando su turno pasa `beds.session-idle-minutes` sin uso. No protege la disponibilidad: desde la consola,
+  sin credenciales, se pueden abrir sesiones y turnos nuevos (`POST /api/v1/simulation`) hasta llenar las plazas, y
+  mientras esa actividad siga dentro de la ventana los turnos nuevos de cualquier sesión reciben 403. Bajar la ventana
+  (`BEDS_SESSION_IDLE_MINUTES`) o subir el máximo (`BEDS_SESSION_RUNS`) se aplica al reiniciar camas y no borra nada.
+  Las filas de `beds.run_state` no se borran nunca: un turno ocioso conserva sus reservas y la tabla crece con cada
+  turno.
 - Una orden rechazada para siempre sigue en `transport_pending` sin otro aviso que el registro: el contrato no tiene
   un estado para ese rechazo.
