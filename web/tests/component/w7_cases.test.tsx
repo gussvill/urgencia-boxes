@@ -323,7 +323,8 @@ describe('W7 · the cases are run from the console, each one in a shift of its o
     expect(within(region).getAllByText(reason)).toHaveLength(2)
     expect(within(region).queryByText('Aprobado')).toBeNull()
     expect(within(region).queryByText(/Sin diferencias/)).toBeNull()
-    expect(kindOfShift()).toBe('Reproducción de un archivo, solo lectura')
+    // The day is a case that this tab started, and no file was imported: it is not told as the replay of a file.
+    expect(kindOfShift()).toBe('Caso de los criterios, ejecución aislada')
   })
 
   it('starts a case from a replay, which only reads', async () => {
