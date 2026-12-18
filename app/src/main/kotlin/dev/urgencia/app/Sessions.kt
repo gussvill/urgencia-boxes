@@ -144,8 +144,7 @@ class Sessions(
     private fun addRun(digest: String, ordinal: Int): Run =
         Run("run-${UUID.randomUUID()}", ordinal, 0).also { store.addRun(digest, it) }
 
-    private fun active(session: StoredSession?, now: Instant): StoredSession? =
-        session?.takeIf { now < it.lastSeenAt + IDLE_LIFETIME && now < it.openedAt + SESSION_LIFETIME }
+    private fun active(session: StoredSession?, now: Instant): StoredSession? = session?.takeIf { isActive(it, now) }
 
     private fun tokenOf(cookie: String?): String = SessionTokens.csrf(signingKey, cookie.orEmpty())
 
@@ -157,9 +156,16 @@ class Sessions(
 
     private fun exhausted(code: String, budget: Budget, now: Instant) = ApiFailure(429, code, budget.secondsLeft(now))
 
-    private companion object {
-        val OPENING_LIFETIME: Duration = Duration.ofMinutes(5)
-        val IDLE_LIFETIME: Duration = Duration.ofMinutes(60)
-        val SESSION_LIFETIME: Duration = Duration.ofHours(4)
+    companion object {
+        private val OPENING_LIFETIME: Duration = Duration.ofMinutes(5)
+        private val IDLE_LIFETIME: Duration = Duration.ofMinutes(60)
+        private val SESSION_LIFETIME: Duration = Duration.ofHours(4)
+
+        /**
+         * Whether the session still lives at [now]: it was seen less than an hour ago and was opened less than four
+         * hours ago. It is the rule for every entry that acts for a session, so none of them accepts what another refuses.
+         */
+        fun isActive(session: StoredSession, now: Instant): Boolean =
+            now < session.lastSeenAt + IDLE_LIFETIME && now < session.openedAt + SESSION_LIFETIME
     }
 }
