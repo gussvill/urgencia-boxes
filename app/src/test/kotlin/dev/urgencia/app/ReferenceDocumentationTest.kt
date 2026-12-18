@@ -44,7 +44,7 @@ class ReferenceDocumentationTest {
 
     @ParameterizedTest(name = "manifest row {0}")
     @ValueSource(strings = ["LEEME.txt", "ejemplos_aceptacion.json", "eventos.jsonl", "sistema_camas_simulado.md", "tiempos_objetivo.json"])
-    fun documentationKeepsEachSuppliedFileNextToItsDigest(name: String) {
+    fun scn031_documentationKeepsEachSuppliedFileNextToItsDigest(name: String) {
         val digest = manifest.toMap().getValue(name)
         val rows = documentFiles().flatMap { Files.readAllLines(it) }.filter { it.contains(name) }
         assertTrue(rows.any { it.contains(digest) }, "no documentation line carries both '$name' and its SHA-256")

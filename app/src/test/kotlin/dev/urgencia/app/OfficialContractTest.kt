@@ -49,7 +49,7 @@ class OfficialContractTest {
     private fun flat(value: String): String = value.replace(Regex("\\s+"), " ")
 
     @Test
-    fun fourContractsExistAsSeparateDocuments() {
+    fun scn031_fourContractsExistAsSeparateDocuments() {
         val names = listOf("urgencia", "assignments", "beds", "camas-oficial")
         val titles = names.map { text(load(it), "info", "title") }
         assertEquals(4, titles.toSet().size, titles.toString())
@@ -218,7 +218,7 @@ class OfficialContractTest {
     }
 
     @Test
-    fun officialDayIsRecognisedByItsFingerprintNotByNameOrSize() {
+    fun scn031_officialDayIsRecognisedByItsFingerprintNotByNameOrSize() {
         val spec = load("urgencia")
         assertTrue(contractText("urgencia").contains(officialSha))
         val sha = at(spec, "components", "schemas", "Evidence", "properties", "inputSha256")
@@ -327,7 +327,7 @@ class OfficialContractTest {
     }
 
     @Test
-    fun repositoryBaselineKeepsTheWrapperAndTheCoverageThresholds() {
+    fun scn031_repositoryBaselineKeepsTheWrapperAndTheCoverageThresholds() {
         val wrapper = Files.readString(root.resolve("gradle/wrapper/gradle-wrapper.properties"))
         assertTrue(wrapper.contains("gradle-9.8.2-bin.zip"), wrapper)
         assertTrue(Regex("distributionSha256Sum=[0-9a-f]{64}").containsMatchIn(wrapper), wrapper)
