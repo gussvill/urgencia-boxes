@@ -82,7 +82,7 @@ class HttpAssignmentsTest {
             Triple(200, "{\"operationId\":\"op-21\",\"attempts\":3,\"box\":null}", mapOf("operationId" to "op-21", "attempts" to 3, "box" to null)),
             Triple(409, "{\"code\":\"probe_not_due\",\"retryAfterSeconds\":17}", mapOf("code" to "probe_not_due", "retryAfterSeconds" to 17)),
             Triple(204, "", emptyMap()), Triple(200, "[]", emptyMap()), Triple(200, "{", emptyMap()), Triple(200, "{\"a\":1,\"a\":2}", emptyMap()),
-            Triple(503, "password", emptyMap()), Triple(302, "", emptyMap()),
+            Triple(503, "unavailable", emptyMap()), Triple(302, "", emptyMap()),
         )) {
             reply = { it.responseHeaders.add("Location", "$base/elsewhere"); it.send(status, body) }
             val answer = assignments().reconcile("run-1", "op-21")
@@ -114,7 +114,7 @@ class HttpAssignmentsTest {
         val none = OrderConfiguration().assignmentsGateway(" ", "assignments-credential")
         calls(none).forEach { assertNull(it()) }
         assertTrue(OrderConfiguration().assignmentsGateway(base, "assignments-credential") is HttpAssignments)
-        for (wrong in listOf("assignments:8082", "file:///tmp", "http://user:word@127.0.0.1", "http:///x")) {
+        for (wrong in listOf("assignments:8082", "file:///tmp", "http://someone@127.0.0.1", "http:///x")) {
             assertThrows(IllegalArgumentException::class.java, { HttpAssignments(wrong, "assignments-credential") }, wrong)
         }
     }

@@ -156,7 +156,7 @@ class AssignmentsApiTest : ServiceScenarios() {
     fun withoutItsDependenciesTheServiceSaysSoWithoutDetails() {
         val idle = AssignmentsApi(StaticListableBeanFactory().getBeanProvider(Assignments::class.java))
         assertCode(503, "service_unavailable", idle.state("op-1", "run-1"))
-        val failure = DataAccessResourceFailureException("password of assignments_app")
+        val failure = DataAccessResourceFailureException("detail-of-the-database")
         assertCode(503, "storage_unavailable", api.storage(failure))
     }
 }

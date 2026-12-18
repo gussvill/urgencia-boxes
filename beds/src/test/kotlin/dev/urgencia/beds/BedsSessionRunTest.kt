@@ -43,7 +43,7 @@ class BedsSessionRunTest {
         }
     }
 
-    private val credential = "synthetic-credential"
+    private val credential = UUID.randomUUID().toString()
     private val body = """{"paciente_id":"PAC-103","clave":"op-21"}"""
     private val session = "run-" + UUID.randomUUID()
     private val time = Time()

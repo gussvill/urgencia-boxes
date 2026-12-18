@@ -191,7 +191,7 @@ class OrdersApiTest {
 
     @Test
     fun aStorageFailureIsAnsweredWithoutItsDetail() {
-        for (cause in listOf(DataAccessResourceFailureException("password=secret host=db"), CannotCreateTransactionException("password=secret"))) {
+        for (cause in listOf(DataAccessResourceFailureException("detail-of-the-database"), CannotCreateTransactionException("detail-of-the-database"))) {
             val unavailable = object : EventStore by events {
                 override fun <T> transaction(work: () -> T): T = throw cause
             }
