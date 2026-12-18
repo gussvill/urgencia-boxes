@@ -155,11 +155,15 @@ class HttpBeds(
     override fun simulate(runId: String, mode: Mode): Command =
         command("/internal/v1/simulation", runId, linkedMapOf("runId" to runId, "mode" to mode.wire))
 
-    /** The private commands do not exist in the isolated profile, which only knows the official interface. */
+    /**
+     * The private commands do not exist in the isolated profile, which only knows the official interface. A refused
+     * credential, or a turn the bed system cannot serve now, changed nothing and can be asked again, as with a send.
+     */
     private fun command(path: String, runId: String, body: Map<String, String>): Command {
         if (!shared) return Command.REFUSED
         return when (http.post(path, context(runId), JsonText.write(body))?.status) {
             in 200..299 -> Command.DONE
+            403 -> Command.UNAVAILABLE
             in 400..499 -> Command.REFUSED
             else -> Command.UNAVAILABLE
         }
