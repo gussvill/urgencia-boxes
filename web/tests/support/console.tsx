@@ -14,7 +14,9 @@ export async function openConsole(shift: Shift) {
 
 type User = ReturnType<typeof userEvent.setup>
 
-export async function goTo(user: User, view: 'Cola' | 'Eventos' | 'Archivo' | 'Reloj y alertas' | 'Actividad') {
+type View = 'Cola' | 'Eventos' | 'Archivo' | 'Reloj y alertas' | 'Camas' | 'Recuperación' | 'Actividad' | 'Casos'
+
+export async function goTo(user: User, view: View) {
   await user.click(within(screen.getByRole('navigation', { name: 'Vistas' })).getByRole('button', { name: view }))
 }
 

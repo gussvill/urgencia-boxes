@@ -6,13 +6,21 @@ import { ClockView } from './ClockView'
 import { EventsView, type EventFormHandle } from './EventsView'
 import { FileView } from './FileView'
 import { QueueView, type Prepare } from './QueueView'
+import { RecoveryView } from './RecoveryView'
 
-const views = { queue: 'Cola', events: 'Eventos', file: 'Archivo', clock: 'Reloj y alertas', activity: 'Actividad' } as const
+const views = {
+  queue: 'Cola',
+  events: 'Eventos',
+  file: 'Archivo',
+  clock: 'Reloj y alertas',
+  recovery: 'Recuperación',
+  activity: 'Actividad',
+} as const
 type View = keyof typeof views
 
 const headingOf = (view: View) => document.getElementById(`view-${view}`)
 
-/** The five views of the shift. They stay mounted, so a draft survives a visit to another view. */
+/** The views of the shift. They stay mounted, so a draft survives a visit to another view. */
 export function Workspace() {
   const { run: { runId } } = useOpenShift()
   const [view, setView] = useState<View>('queue')
@@ -43,6 +51,7 @@ export function Workspace() {
     events: <EventsView key={runId} ref={events} />,
     file: <FileView key={runId} />,
     clock: <ClockView key={runId} />,
+    recovery: <RecoveryView key={runId} />,
     activity: <ActivityView key={runId} />,
   }
   const names = Object.keys(views) as View[]
