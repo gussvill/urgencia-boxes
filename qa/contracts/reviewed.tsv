@@ -2,4 +2,3 @@ kind	contract	method	route	status	reason
 undocumented-route	urgencia.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
 undocumented-route	assignments.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
 undocumented-route	camas-oficial.openapi.yaml	GET	/actuator/health/readiness	200	Readiness probe of the private network used by Compose; it is not part of the API and answers only the status.
-unobserved	assignments.openapi.yaml	*	*	*	The service in this build serves only its credential filter and readiness; the documented operations arrive with the assignments engine.
