@@ -20,7 +20,7 @@ class TraceabilityMatrixTest {
     private val scenarios = (1..40).map { "SCN-%03d".format(it) }
     private val requirements = (1..15).map { "REQ-%03d".format(it) }
     private val states = setOf("verificado", "parcial", "pendiente de integración")
-    private val laterTasks = setOf("QA-001", "QA-002")
+    private val laterTasks = setOf("QA-002")
     private val task = "[A-Z]{2,3}-\\d{3}"
 
     /** Where the test cases of the product are declared, and how each language names one. */
@@ -31,6 +31,21 @@ class TraceabilityMatrixTest {
         Regex("""\bdef\s+(test_scn_\d{3}\w*)""") to setOf("py"),
         Regex("""\b(?:describe|it|test|journey)\(\s*(['"`])((?:(?!\1).)*?SCN-\d{3}(?:(?!\1).)*)\1""") to setOf("ts", "tsx", "mjs", "js"),
     )
+
+    /**
+     * The suites that write their own JUnit report (newmanTest, mutationTest) name the case of a scenario in a module
+     * constant of Python, a string in parentheses that may be split over several lines and starts with SCN-NNN:.
+     * The name of the case is the whole string, as the report writes it.
+     */
+    private val reportCase = Regex("""(?m)^[A-Z][A-Z0-9_]*\s*=\s*\(((?:\s*"[^"\\\n]*")+)\s*\)""")
+    private val literal = Regex(""""([^"\\\n]*)"""")
+
+    private fun reportCases(text: String): List<String> =
+        reportCase.findAll(text)
+            .map { found -> literal.findAll(found.groupValues[1]).joinToString("") { it.groupValues[1] } }
+            .filter { Regex("""^SCN-\d{3}:""").containsMatchIn(it) }
+            .toList()
+
     private val scenarioToken = Regex("""(?i)scn[-_]?(\d{3})""")
 
     private class Row(val cells: List<String>) {
@@ -98,7 +113,8 @@ class TraceabilityMatrixTest {
                         val patterns = declarations.filter { extension in it.second }.map { it.first }
                         if (patterns.isEmpty()) return@forEach
                         val text = Files.readString(file)
-                        val names = patterns.flatMap { pattern -> pattern.findAll(text).map { it.groupValues.last() } }
+                        val names = patterns.flatMap { pattern -> pattern.findAll(text).map { it.groupValues.last() } } +
+                            (if (extension == "py") reportCases(text) else emptyList())
                         if (names.isNotEmpty()) found.getOrPut(root.relativize(file).toString().replace('\\', '/')) { mutableSetOf() }.addAll(names)
                     }
             }
