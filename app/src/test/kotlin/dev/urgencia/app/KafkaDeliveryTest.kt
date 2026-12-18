@@ -181,10 +181,13 @@ class KafkaDeliveryTest {
             KafkaBroker.send(topic, session.run, lines[0].body, "rcpt-7")
             caughtUp(topic, group)
             assertEquals(expected + "EV-1:duplicate:", received(session.run))
-            val after = json.readTree(read(port(restarted), session, "/api/v1/history"))
-            assertEquals(listOf("rejected", "rejected", "duplicate"), after.get("items").map { it.get("kind").asString() })
-            assertEquals(listOf("EV-3", "EV-6", "EV-1"), after.get("items").map { it.get("eventId").asString() })
-            assertEquals(listOf("EV-1", "EV-2", "EV-4", "EV-5"), after.get("transitions").map { it.get("correlationId").asString() })
+            val after = json.readValue(read(port(restarted), session, "/api/v1/history"), Map::class.java)
+            val items = (after["items"] as List<*>).map { it as Map<*, *> }
+            assertEquals(3, items.size)
+            assertEquals(listOf("rejected", "rejected", "duplicate"), items.map { it["kind"] })
+            assertEquals(listOf("EV-3", "EV-6", "EV-1"), items.map { it["eventId"] })
+            val moved = (after["transitions"] as List<*>).map { (it as Map<*, *>)["correlationId"] }
+            assertEquals(listOf("EV-1", "EV-2", "EV-4", "EV-5"), moved)
         } finally {
             restarted.close()
         }
