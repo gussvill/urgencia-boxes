@@ -211,12 +211,12 @@ class PostgresApplicationTest {
             queue.keys.toString(),
         )
         assertEquals(started.body(), scenario(port, session, "key-queue", "queue").body())
-        assertEquals(8, count("SELECT count(*) FROM received_event WHERE run_id = '$run'"))
-        assertEquals(1, count("SELECT count(*) FROM queue_escalation WHERE run_id = '$run'"))
-        assertEquals(3, count("SELECT count(*) FROM queue_alert WHERE run_id = '$run'"))
-        assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$run')"))
+        assertEquals(8, count(Tally.EVENTS, run))
+        assertEquals(1, count(Tally.ESCALATIONS, run))
+        assertEquals(3, count(Tally.ALERTS, run))
+        assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, run))
         assertEquals(422, scenario(port, session, "key-retry", "retry").statusCode())
-        assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$run')"))
+        assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, run))
     }
 
     @Test
@@ -266,10 +266,22 @@ class PostgresApplicationTest {
         HttpResponse.BodyHandlers.ofString(),
     )
 
-    private fun count(query: String): Int = DriverManager.getConnection(
+    /** The rows the tests count for a run. Each one is a whole statement with the id of the run as its only value. */
+    private enum class Tally(val statement: String) {
+        EVENTS("SELECT count(*) FROM received_event WHERE run_id = ?"),
+        ESCALATIONS("SELECT count(*) FROM queue_escalation WHERE run_id = ?"),
+        ALERTS("SELECT count(*) FROM queue_alert WHERE run_id = ?"),
+        RUNS_OF_ITS_SESSION("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = ?)"),
+        RUNS_OF_OTHER_SESSIONS("SELECT count(*) FROM run WHERE session_digest <> (SELECT session_digest FROM run WHERE run_id = ?)"),
+    }
+
+    private fun count(rows: Tally, runId: String): Int = DriverManager.getConnection(
         PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
     ).use { connection ->
-        connection.createStatement().use { statement -> statement.executeQuery(query).use { it.next(); it.getInt(1) } }
+        connection.prepareStatement(rows.statement).use { statement ->
+            statement.setString(1, runId)
+            statement.executeQuery().use { it.next(); it.getInt(1) }
+        }
     }
 
     @Test
@@ -297,8 +309,8 @@ class PostgresApplicationTest {
             assertEquals(409, import(port, session, "key-event", file).statusCode())
             // The same key in another session is another action.
             assertEquals(202, import(port, other, "import-key", file).statusCode())
-            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest <> (SELECT session_digest FROM run WHERE run_id = '$imported')"))
-            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$imported')"))
+            assertEquals(2, count(Tally.RUNS_OF_OTHER_SESSIONS, imported))
+            assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, imported))
 
             evidence = get(port, session, "runs/$imported/evidence")
             assertEquals("replay", json.readTree(evidence).get("mode").asString())
@@ -316,7 +328,7 @@ class PostgresApplicationTest {
             assertEquals(evidence, get(port, session, "runs/$imported/evidence"))
             assertEquals(202, import(port, session, "import-key", file).statusCode())
             assertEquals(imported, json.readTree(import(port, session, "import-key", file).body()).get("runId").asString())
-            assertEquals(2, count("SELECT count(*) FROM run WHERE session_digest = (SELECT session_digest FROM run WHERE run_id = '$imported')"))
+            assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, imported))
             assertEquals("replay", json.readTree(get(port, session, "queue")).get("mode").asString())
             assertEquals(409, post(port, session, "key-after", event("EV-2", "PAC-2", "llegada", "10:01")).statusCode())
         } finally {

@@ -34,9 +34,15 @@ class PostgresQueueTest : QueueScenariosTest() {
         fun sessionLayer(scenarios: ScenarioLoader): Sessions =
             Sessions(sessions, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2)), scenarios)
 
-        /** How many rows of [table] hold [value] in [column]. */
-        fun count(table: String, column: String, value: String): Long =
-            jdbc.sql("SELECT count(*) FROM $table WHERE $column = ?").param(value).query(Long::class.javaObjectType).single()
+        /** The rows a test counts. Each one is a whole statement with a single value to bind. */
+        enum class Rows(val statement: String) {
+            RUN("SELECT count(*) FROM run WHERE run_id = ?"),
+            EVENTS_OF_RUN("SELECT count(*) FROM received_event WHERE run_id = ?"),
+            ACTIONS_OF_KEY("SELECT count(*) FROM session_action WHERE action_key = ?"),
+        }
+
+        fun count(rows: Rows, value: String): Long =
+            jdbc.sql(rows.statement).param(value).query(Long::class.javaObjectType).single()
 
         override fun enroll(session: String, runId: String) = sessions.transaction {
             sessions.addSession(StoredSession(session, clock.now, clock.now, Budget(clock.now, 0)))
@@ -120,14 +126,14 @@ class PostgresQueueTest : QueueScenariosTest() {
         val abandoned = requireNotNull(failed) { "the load never started" }
         assertEquals(listOf(run), database.runsOf(session))
         assertEquals(1, database.events.activeRun(session)?.ordinal)
-        assertEquals(0L, database.count("run", "run_id", abandoned))
-        assertEquals(0L, database.count("received_event", "run_id", abandoned))
-        assertEquals(0L, database.count("session_action", "action_key", "key-halfway"))
+        assertEquals(0L, database.count(PostgresStorage.Rows.RUN, abandoned))
+        assertEquals(0L, database.count(PostgresStorage.Rows.EVENTS_OF_RUN, abandoned))
+        assertEquals(0L, database.count(PostgresStorage.Rows.ACTIONS_OF_KEY, "key-halfway"))
         // The key is free and the quota was not spent: the same request, now loaded, opens the second run.
         val started = database.sessionLayer(QueueScenarios(seeding)).startScenario(stored, "key-halfway", "queue")
         assertEquals(2, started.ordinal)
         assertEquals(9, started.revision)
         assertEquals(listOf(run, started.runId), database.runsOf(session))
-        assertEquals(8L, database.count("received_event", "run_id", started.runId))
+        assertEquals(8L, database.count(PostgresStorage.Rows.EVENTS_OF_RUN, started.runId))
     }
 }

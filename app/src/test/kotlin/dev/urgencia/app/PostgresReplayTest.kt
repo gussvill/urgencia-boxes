@@ -12,10 +12,24 @@ import tools.jackson.databind.json.JsonMapper
  */
 @Tag("postgres")
 class PostgresReplayTest : ReplayScenariosTest() {
-    private val tablesOfARun = listOf(
-        "run_state", "received_event", "run_profile", "queue_alert", "queue_escalation", "queue_correction", "replay_snapshot",
-    )
     private lateinit var jdbc: JdbcClient
+
+    /** The rows each table of a run keeps for the runs of the session other than the first. Whole statements, two values each. */
+    private enum class OfTheImports(val statement: String) {
+        STATE("SELECT count(*) FROM run_state t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        EVENTS("SELECT count(*) FROM received_event t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        PROFILE("SELECT count(*) FROM run_profile t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        ALERTS("SELECT count(*) FROM queue_alert t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        ESCALATIONS("SELECT count(*) FROM queue_escalation t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        CORRECTIONS("SELECT count(*) FROM queue_correction t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+        SNAPSHOTS("SELECT count(*) FROM replay_snapshot t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?"),
+    }
+
+    /** The rows of the session itself. Whole statements, one value each. */
+    private enum class OfTheSession(val statement: String) {
+        RUNS("SELECT count(*) FROM run WHERE session_digest = ?"),
+        ACTIONS("SELECT count(*) FROM session_action WHERE session_digest = ?"),
+    }
 
     override fun storage(): QueueScenariosTest.Storage {
         val storage = PostgresQueueTest.PostgresStorage(clock)
@@ -23,13 +37,11 @@ class PostgresReplayTest : ReplayScenariosTest() {
         return storage
     }
 
-    /** The rows a table keeps for the runs of the session other than the one it started with. */
-    private fun rowsOfTheImports(table: String): Int = jdbc.sql(
-        "SELECT count(*) FROM $table t JOIN run r ON r.run_id = t.run_id WHERE r.session_digest = ? AND r.run_id <> ?",
-    ).param(session).param(run).query(Long::class.javaObjectType).single().toInt()
+    private fun rowsOfTheImports(rows: OfTheImports): Int =
+        jdbc.sql(rows.statement).param(session).param(run).query(Long::class.javaObjectType).single().toInt()
 
-    private fun rowsOfTheSession(table: String): Int =
-        jdbc.sql("SELECT count(*) FROM $table WHERE session_digest = ?").param(session).query(Long::class.javaObjectType).single().toInt()
+    private fun rowsOfTheSession(rows: OfTheSession): Int =
+        jdbc.sql(rows.statement).param(session).query(Long::class.javaObjectType).single().toInt()
 
     @Test
     fun aFileThatFailsAfterSixteenRowsLeavesNoRowInAnyTable() {
@@ -39,21 +51,21 @@ class PostgresReplayTest : ReplayScenariosTest() {
 
         assertEquals(422, reply.status)
         assertEquals("""{"code":"clock_advance_exceeded"}""", reply.body)
-        assertEquals(tablesOfARun.map { it to 0 }, tablesOfARun.map { it to rowsOfTheImports(it) })
-        assertEquals(1, rowsOfTheSession("run"))
-        assertEquals(0, rowsOfTheSession("session_action"))
+        assertEquals(OfTheImports.entries.map { it to 0 }, OfTheImports.entries.map { it to rowsOfTheImports(it) })
+        assertEquals(1, rowsOfTheSession(OfTheSession.RUNS))
+        assertEquals(0, rowsOfTheSession(OfTheSession.ACTIONS))
     }
 
     @Test
     fun anImportedDayKeepsOneRowPerTableThatItNeeds() {
         assertEquals(202, import(syntheticDay()).status)
 
-        assertEquals(2, rowsOfTheSession("run"))
-        assertEquals(1, rowsOfTheSession("session_action"))
-        assertEquals(1, rowsOfTheImports("run_state"))
-        assertEquals(1, rowsOfTheImports("run_profile"))
-        assertEquals(16, rowsOfTheImports("received_event"))
-        assertEquals(2, rowsOfTheImports("replay_snapshot"))
+        assertEquals(2, rowsOfTheSession(OfTheSession.RUNS))
+        assertEquals(1, rowsOfTheSession(OfTheSession.ACTIONS))
+        assertEquals(1, rowsOfTheImports(OfTheImports.STATE))
+        assertEquals(1, rowsOfTheImports(OfTheImports.PROFILE))
+        assertEquals(16, rowsOfTheImports(OfTheImports.EVENTS))
+        assertEquals(2, rowsOfTheImports(OfTheImports.SNAPSHOTS))
     }
 
     @Test

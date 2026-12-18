@@ -24,6 +24,19 @@ class PostgresMigrationTest {
     private val firstRun = "run-first"
     private val json = JsonMapper()
 
+    /** What a table of a run may still hold of the two runs once their session is gone. Whole statements, two values each. */
+    private companion object {
+        val LEFT_OF_THE_RUNS = listOf(
+            "SELECT count(*) FROM run_state WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM received_event WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM run_profile WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM queue_alert WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM queue_escalation WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM queue_correction WHERE run_id = ? OR run_id = ?",
+            "SELECT count(*) FROM replay_snapshot WHERE run_id = ? OR run_id = ?",
+        )
+    }
+
     private fun migrate(target: String?): Int = Flyway.configure().dataSource(database.url, PostgresEventProcessorTest.Database.USER, database.appPassword)
         .schemas("urgency").defaultSchema("urgency").createSchemas(false).locations("classpath:db/migration")
         .also { if (target != null) it.target(target) }.load().migrate().migrationsExecuted
@@ -83,9 +96,7 @@ class PostgresMigrationTest {
         jdbc().sql("DELETE FROM web_session WHERE digest = ?").param(session).update()
 
         assertEquals(0, count("SELECT count(*) FROM run WHERE session_digest = ?", session))
-        for (table in listOf("run_state", "received_event", "run_profile", "queue_alert", "queue_escalation", "queue_correction", "replay_snapshot")) {
-            assertEquals(0, count("SELECT count(*) FROM $table WHERE run_id = ? OR run_id = ?", firstRun, replayRun), table)
-        }
+        for (statement in LEFT_OF_THE_RUNS) assertEquals(0, count(statement, firstRun, replayRun), statement)
         assertEquals(0, count("SELECT count(*) FROM session_action WHERE session_digest = ?", session))
     }
 }
