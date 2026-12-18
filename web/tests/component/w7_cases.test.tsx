@@ -70,6 +70,9 @@ function failedOne(runId: string, revision: number): Run {
   }
 }
 
+const lostOpening = 'El turno activo es otro y puede ser el que pidió esta acción. Si el envío original llegó, reenviarla con su clave '
+  + 'devuelve ese mismo turno. Si no llegó, abre uno nuevo que reemplaza al activo.'
+
 const checkOf: Record<CaseId, string> = { CA1: 'order', CA2: 'patientId', CA3: 'duplicates', CA4: 'rejected', CA5: 'attempts', CA6: 'attempts', R7: 'alerts', jornada: 'rows' }
 
 /** Any case with one failed check, which is enough to see that the console shows the case that ran. */
@@ -419,19 +422,53 @@ describe('W7 · a case that is not applied, or whose answer was lost, leaves no 
 
   it('treats the 503 of a case whose order was not placed as an action to repeat with its key, and does not call it refused', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
-    service.on('runCase', () => refusal(503, 'assignments_unavailable'))
+    const one = plain('CA5', 'run-30')
+    // The service opens the run of the case first, so that run is the active one when the order is not placed.
+    service.on('runCase', () => {
+      service.shift = one.shift
+      return refusal(503, 'assignments_unavailable')
+    })
     await runCase(user, 'CA5')
     await screen.findByText('No sabemos si el servicio aplicó esta acción.')
     expect(screen.queryByText(/El servicio rechazó la acción/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))
-    await screen.findByText('El turno activo sigue siendo el mismo. Puedes reenviar la acción: conserva su clave y no se aplicará dos veces.')
+    await screen.findByText(lostOpening)
+    expect(screen.getByText('El turno activo cambió fuera de esta página.')).toBeTruthy()
+    // The run that the case opened is the one that its repetition returns, so nothing stops the repetition.
+    expect(screen.getByRole('button', { name: 'Reenviar la misma acción' }).getAttribute('aria-disabled')).toBe('false')
+    // Leaving for the active run would forget the action, so that one stays stopped until the person decides.
+    expect(screen.getByRole('button', { name: 'Ver el turno activo' }).getAttribute('aria-disabled')).toBe('true')
+    expect(trigger().getAttribute('aria-disabled')).toBe('true')
 
-    opens(service, plain('CA5', 'run-30'))
+    opens(service, one)
     await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
     await within(await regionOf('CA5', 1)).findByText('No aprobado')
     const [first, again] = service.requests('runCase')
     expect(again?.key).toBe(first?.key)
     expect(rows('Ejecuciones de esta pestaña')).toEqual([['1', 'CA5', 'run-30', 'Ver la ejecución 1']])
+    expect(kindOfShift()).toBe('Caso de los criterios, ejecución aislada')
+    expect(screen.queryByText('El turno activo cambió fuera de esta página.')).toBeNull()
+    expect(screen.queryByText('No sabemos si el servicio aplicó esta acción.')).toBeNull()
+  })
+
+  it('repeats with its key a case that the service opened and whose answer was lost, once the person sees that the active shift is another', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    const one = plain('CA2', 'run-31')
+    service.on('runCase', () => {
+      service.shift = one.shift
+      throw new LostAnswer()
+    })
+    await runCase(user, 'CA2')
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText(lostOpening)
+    expect(screen.getByRole('button', { name: 'Reenviar la misma acción' }).getAttribute('aria-disabled')).toBe('false')
+
+    opens(service, one)
+    await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
+    await within(await regionOf('CA2', 1)).findByText('No aprobado')
+    const [lost, again] = service.requests('runCase')
+    expect(again?.key).toBe(lost?.key)
+    expect(rows('Ejecuciones de esta pestaña')).toEqual([['1', 'CA2', 'run-31', 'Ver la ejecución 1']])
   })
 
   it('stops a second case while the first one has no known result', async () => {
