@@ -330,8 +330,9 @@ export function createShift() {
       }, 'case'),
     /** The executions of this tab, the oldest first. */
     executions: (): Execution[] => recallExecutions(executions),
-    /** The operations and the evidence belong to the session, so they can be read even when their run is no longer active. */
+    /** An operation is read from the active run only: the service answers 404 for one that belongs to an earlier run. */
     readDispatch: (operationId: string): Promise<Dispatch> => call('readDispatch', { params: { operationId } }),
+    /** The evidence belongs to the session, so it can be read even when its run is no longer the active one. */
     readEvidenceOf: (runId: string): Promise<Evidence> => call('readEvidence', { params: { runId } }),
   }
 }
