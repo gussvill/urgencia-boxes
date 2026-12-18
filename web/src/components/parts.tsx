@@ -55,17 +55,21 @@ interface ConfirmationProps {
   onAccept: () => void
   /** Returns the focus to the control that asked. Escape and Cancelar end here. */
   onLeave: () => void
+  /** What the action changes. By default, that the visible shift stops being the active one. */
+  statement?: string
   children?: ReactNode
 }
 
-/** Asks before the visible shift stops being the active one, and takes the focus to the question. */
-export function Confirmation({ title, accept, onAccept, onLeave, children }: ConfirmationProps) {
+const replacesTheShift = 'El turno que ves deja de ser el activo. El servicio conserva su evidencia.'
+
+/** Asks before an action that cannot be undone, and takes the focus to the question. */
+export function Confirmation({ title, accept, onAccept, onLeave, statement = replacesTheShift, children }: ConfirmationProps) {
   const group = useRef<HTMLFieldSetElement>(null)
   useEffect(() => group.current?.querySelector<HTMLElement>('input, button')?.focus(), [])
   return (
     <fieldset ref={group} className="panel" onKeyDown={(event) => { if (event.key === 'Escape') onLeave() }}>
       <legend>{title}</legend>
-      <p>El turno que ves deja de ser el activo. El servicio conserva su evidencia.</p>
+      <p>{statement}</p>
       {children}
       <div className="actions">
         <button type="button" onClick={onAccept}>{accept}</button>

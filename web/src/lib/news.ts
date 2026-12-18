@@ -19,6 +19,8 @@ export function newsBetween(before: Cut, after: Cut): string[] {
   const head = after.queue.items[0]?.patientId
   const raisedBefore = new Set(before.queue.items.filter((visit) => visit.escalated).map((visit) => visit.visitId))
   const raises = after.queue.items.filter((visit) => visit.escalated && !raisedBefore.has(visit.visitId))
+  const reservedBefore = new Set(before.queue.items.filter((visit) => visit.boxStatus === 'reserved').map((visit) => visit.visitId))
+  const reserved = after.queue.items.filter((visit) => visit.boxStatus === 'reserved' && !reservedBefore.has(visit.visitId))
   const known = new Set(before.alerts.items.map((alert) => JSON.stringify(alert)))
   const alerts = after.alerts.items.filter((alert) => !known.has(JSON.stringify(alert)))
   return [
@@ -27,6 +29,8 @@ export function newsBetween(before: Cut, after: Cut): string[] {
     ...(raises.length > several
       ? [`${raises.length} visitas subieron de categoría.`]
       : raises.map((visit) => `${visit.patientId} sube a C${visit.category}.`)),
+    // A confirmed box is told once, when the visit gets it.
+    ...reserved.map((visit) => `${visit.patientId} tiene el box ${visit.box ?? 'asignado'} reservado.`),
     ...(alerts.length > several ? [`${alerts.length} alertas nuevas.`] : alerts.map((alert) => `Alerta: ${alertText(alert)}.`)),
   ]
 }

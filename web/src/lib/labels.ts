@@ -25,6 +25,8 @@ export const excess = (seconds: number) => (seconds > 0 ? `+${showDuration(secon
 
 const holds: Labels = { circuit_open: 'detenida por la protección de camas', manual_pause: 'detenida por la pausa del turno' }
 
+export const holdText = (reason: string): string => holds[reason] ?? reason
+
 export function boxOf({ box, boxStatus, blockedReason }: Pick<QueueItem, 'box' | 'boxStatus' | 'blockedReason'>): string {
   const texts: Record<QueueItem['boxStatus'], string> = {
     unassigned: 'Sin box',
@@ -69,6 +71,16 @@ export function resultText(result: EventResult, type: EventType, patient: string
 
 const states: Labels = {
   none: 'Sin visita',
+  processing: 'En curso',
+  pending: 'Pendiente de box',
+  reserved: 'Box reservado',
+  cancelled: 'Cancelada',
+  conflict: 'Conflicto de box',
+  released: 'Box devuelto',
+  no_capacity: 'Sin capacidad',
+  permanent_error: 'Error definitivo',
+  sealed_absent: 'Ausencia definitiva',
+  reauthorized: 'Reautorizada',
   waiting_triage: 'Esperando triage',
   waiting: 'En cola',
   in_care: 'En atención',
@@ -76,14 +88,25 @@ const states: Labels = {
   hospitalized: 'Hospitalización',
 }
 
-export const step = ({ fromState, toState }: Pick<HistoryTransition, 'fromState' | 'toState'>) =>
-  `${states[fromState] ?? fromState} → ${states[toState] ?? toState}`
+type Change = Pick<HistoryTransition, 'fromState' | 'toState'> & Partial<Pick<HistoryTransition, 'subject'>>
+
+/** Where an operation starts, there is no request yet, as where a visit starts there is no visit. */
+const stateOf = (state: string, subject: Change['subject']) =>
+  subject === 'operation' && state === 'none' ? 'Sin solicitud' : (states[state] ?? state)
+
+export const step = ({ fromState, toState, subject }: Change) => `${stateOf(fromState, subject)} → ${stateOf(toState, subject)}`
 
 const kinds: Labels = {
   accepted: 'Aceptado',
   duplicate: 'Duplicado',
   rejected: 'Rechazado',
   box_overlap: 'Box ya ocupado en el archivo (observación)',
+  escalation: 'Escalada de categoría',
+  reservation_attempt: 'Intento de reserva',
+  pending_box_opened: 'Pendiente de box abierto',
+  pending_box_closed: 'Pendiente de box cerrado',
+  manual_care_start: 'Inicio de atención manual',
+  wait_correction: 'Corrección de la espera',
 }
 
 export const kindOf = (kind: string) => kinds[kind] ?? kind
@@ -93,6 +116,19 @@ export const lineOutcomes = { accepted: 'Aceptada', duplicate: 'Duplicada', reje
 const limits: Labels = {
   run_quota: 'Se alcanzó el límite de turnos de la sesión.',
   session_quota: 'Se alcanzó el límite de sesiones nuevas.',
+}
+
+/** The refusals of the dispatch of boxes. None of them changes the shift. */
+const dispatchRefusals: Labels = {
+  stale_dispatch:
+    'La cola cambió desde la revisión que ves, o el turno activo es otro. La solicitud no se aplicó ni reservó nada: revisa la cola y vuelve a pedir el siguiente box.',
+  run_paused: 'Los despachos están en pausa y no admiten una solicitud nueva. Nada cambió.',
+  circuit_open: 'La protección de camas está abierta y no admite una solicitud nueva. Concilia antes de pedir otro box. Nada cambió.',
+  no_eligible_visit: 'No hay una visita elegible para pedir un box. Nada cambió.',
+  closure_unavailable: 'Esta instalación no ofrece un cierre definitivo. La consola no puede dar por ausente una reserva dudosa. Nada cambió.',
+  closure_not_proven: 'No hay un cierre demostrable de esa operación, así que no se concede otra autorización. Nada cambió.',
+  result_conflict: 'El servicio ya tiene otro resultado para esa operación. Nada cambió.',
+  probe_failed: 'La sonda de camas falló y la protección sigue abierta. Espera 30 s reales y concilia con una acción nueva.',
 }
 
 /** What a refusal means for the person. The code of the service is shown next to it. */
@@ -106,6 +142,12 @@ export function refusalText({ code, status, retryAfter }: ServiceFailure, renewe
     const next = retryAfter === undefined ? 'La acción no se aplicó.' : `Vuelve a intentarlo en ${retryAfter} s.`
     return `${limits[code] ?? 'Se alcanzó el límite de acciones de la sesión.'} ${next}`
   }
+  if (code === 'probe_not_due') {
+    const wait = retryAfter === undefined ? 'Espera un momento' : `Espera ${retryAfter} s reales`
+    return `La sonda de camas todavía no está habilitada y no se consultó nada. ${wait} y concilia de nuevo.`
+  }
+  const dispatch = dispatchRefusals[code]
+  if (dispatch) return dispatch
   if (code === 'idempotency_conflict') return 'El servicio ya recibió otra acción con esta clave. Confírmala de nuevo para enviarla con una clave nueva.'
   if (code === 'replay_read_only') return 'El turno activo es una reproducción de solo lectura y no admite esta acción. Nada cambió.'
   if (status === 409) return 'El servicio rechazó la acción por el estado actual del turno. Nada cambió.'

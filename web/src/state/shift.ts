@@ -1,6 +1,7 @@
 import { call, ServiceFailure, type CallOptions } from '../api/client'
-import type { Alerts, Evidence, History, Operations, Queue } from '../api/contract'
+import type { Alerts, Dispatch, Evidence, History, Operations, Queue, SimulationMode } from '../api/contract'
 import { newsBetween, summary } from '../lib/news'
+import { rememberExecution, type CaseId } from './cases'
 import { recallOrigin, rememberOrigin, type Origin } from './origin'
 
 /** Everything that the service says about the active run. The console shows it and calculates none of it. */
@@ -38,7 +39,16 @@ export interface News {
   text: string
 }
 
-type Action = 'startScenario' | 'recordEvent' | 'importEvents' | 'advanceClock'
+type Action =
+  | 'startScenario'
+  | 'recordEvent'
+  | 'importEvents'
+  | 'advanceClock'
+  | 'startDispatch'
+  | 'controlDispatch'
+  | 'urgenciaSetSimulation'
+  | 'runCase'
+type Control = Operations['controlDispatch']['body']['action']
 type Snapshot = { state: State; news: News[] }
 
 const pace = 2_000
@@ -222,15 +232,22 @@ export function createShift() {
   /**
    * Sends an action once. A refusal of the page token renews it, but the person has to confirm the action again.
    */
-  async function send<K extends Action>(id: K, body: CallOptions<K>['body'], key: string): Promise<Operations[K]['response']> {
+  async function send<K extends Action>(
+    id: K,
+    body: CallOptions<K>['body'],
+    key: string,
+    params?: CallOptions<K>['params'],
+  ): Promise<Operations[K]['response']> {
     try {
-      return await call(id, { body, csrfToken, key })
+      return await call(id, { body, csrfToken, key, params })
     } catch (reason) {
       const failure = failureOf(reason)
       if (failure.status === 401) close(true)
       if (failure.code === 'csrf_rejected') await readSession().catch(() => { csrfToken = undefined })
       // Another page opened a replay, and this one has not noticed it yet.
       if (failure.code === 'replay_read_only') await refresh()
+      // This page acted on a queue that moved on. The refusal has no effect, and the page shows the queue as it is now.
+      if (failure.code === 'stale_dispatch') await refresh()
       throw failure
     }
   }
@@ -297,6 +314,21 @@ export function createShift() {
     startScenario: (scenario: 'empty' | 'queue' | 'saturation', key: string) =>
       changeRun(() => send('startScenario', { scenario }, key), origins[scenario]),
     importEvents: (bytes: Uint8Array<ArrayBuffer>, key: string) => changeRun(() => send('importEvents', bytes, key), 'replay'),
+    /** Asks for the first eligible visit of the revision that the person sees. The service refuses it when the queue moved. */
+    startDispatch: (seen: { runId: string; revision: number }, key: string) =>
+      act('startDispatch', { expectedRunId: seen.runId, expectedRevision: seen.revision }, key),
+    control: (action: Control, key: string) => act('controlDispatch', { action }, key),
+    setSimulation: (mode: SimulationMode, key: string) => act('urgenciaSetSimulation', { mode }, key),
+    /** Starts a case in a run of its own, which replaces the active one. This tab remembers the execution. */
+    runCase: (caseId: CaseId, key: string) =>
+      changeRun(async () => {
+        const started = await send('runCase', {}, key, { caseId })
+        rememberExecution(caseId, started.runId)
+        return started
+      }, 'case'),
+    /** The operations and the evidence belong to the session, so they can be read even when their run is no longer active. */
+    readDispatch: (operationId: string): Promise<Dispatch> => call('readDispatch', { params: { operationId } }),
+    readEvidenceOf: (runId: string): Promise<Evidence> => call('readEvidence', { params: { runId } }),
   }
 }
 
