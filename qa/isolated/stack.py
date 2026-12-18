@@ -70,10 +70,11 @@ class Stack:
         return self
 
     def down(self):
+        # Within the 180 s that the build waits for a run it stops (BackgroundSuites in build.gradle.kts).
         try:
             subprocess.run(["docker", "compose", "--project-name", self.project, "-f", "compose.yaml", "-f", OVERLAY,
                             "--profile", "*", "down", "--volumes", "--remove-orphans"],
-                           cwd=ROOT, env=self.env, capture_output=True, timeout=180, check=False)
+                           cwd=ROOT, env=self.env, capture_output=True, timeout=120, check=False)
         finally:
             self.private.cleanup()
 

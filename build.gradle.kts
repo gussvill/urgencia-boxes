@@ -524,15 +524,17 @@ abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, Aut
     private fun file(name: String) = parameters.directory.get().file("build/qa/isolated/$name").asFile
 
     fun start(name: String, vararg command: String) {
-        val log = file("$name.log")
-        log.parentFile.mkdirs()
-        val process = ProcessBuilder(*command)
-            .directory(parameters.directory.get().asFile)
-            .redirectErrorStream(true)
-            .redirectOutput(log)
-            .apply { environment()["URGENCY_PREBUILT"] = "true" }
-            .start()
-        check(running.putIfAbsent(name, process) == null) { "$name started twice" }
+        synchronized(running) {
+            check(!running.containsKey(name)) { "$name started twice" }
+            val log = file("$name.log")
+            log.parentFile.mkdirs()
+            running[name] = ProcessBuilder(*command)
+                .directory(parameters.directory.get().asFile)
+                .redirectErrorStream(true)
+                .redirectOutput(log)
+                .apply { environment()["URGENCY_PREBUILT"] = "true" }
+                .start()
+        }
     }
 
     /** Waits for a run and gives its output, and whether it ended well. */
@@ -571,12 +573,13 @@ abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, Aut
     }
 
     /**
-     * Stops the runs still going when the build ends, which remove their stacks first. A run whose suites never read it,
-     * because the build failed before, prints its output here, so that failure does not hide this one.
+     * Stops the runs still going when the build ends, which remove their stacks first: a run waits at most 120 s for
+     * Compose to remove each stack (qa/isolated/stack.py), and the build waits 180 s for it. A run whose suites never
+     * read it, because the build failed before, prints its output here, so that failure does not hide this one.
      */
     override fun close() {
         running.values.filter { it.isAlive }.forEach { it.destroy() }
-        running.values.forEach { if (!it.waitFor(150, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() }
+        running.values.forEach { if (!it.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() }
         running.keys.filter { it !in finished }.sorted().forEach { name ->
             val log = file("$name.log")
             val text = if (log.isFile) log.readText().trimEnd() else ""
