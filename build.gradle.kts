@@ -1,4 +1,8 @@
 import info.solidsoft.gradle.pitest.PitestPluginExtension
+import info.solidsoft.gradle.pitest.PitestTask
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import javax.inject.Inject
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.tasks.options.Option
@@ -63,6 +67,11 @@ subprojects {
         // A rehearsal instance has four CPUs. Each mutated class runs in a fresh, short-lived minion JVM, so the
         // client compiler and the serial collector start it faster than the defaults.
         threads.set(4)
+        // The three services run PIT at the same time (pitestServices), so a test may take several times what it took
+        // alone. A mutant counts as timed out only past three times its normal time plus ten seconds: a reviewed
+        // survivor never becomes TIMED_OUT because the machine is busy, which would leave its review stale.
+        timeoutFactor.set(java.math.BigDecimal("3.0"))
+        timeoutConstInMillis.set(10_000)
         jvmArgs.set(listOf("-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"))
         outputFormats.set(setOf("XML"))
         timestampedReports.set(false)
@@ -353,12 +362,88 @@ tasks.register("architectureTest") {
     dependsOn(":app:architectureTest", ":assignments:architectureTest", ":beds:architectureTest")
 }
 
+/** One run of PIT as its pitest task would start it. Its output is kept until the three runs have ended. */
+class PitRun(
+    val path: String,
+    private val main: String,
+    private val classes: List<File>,
+    private val words: List<String>,
+    private val options: List<String>,
+    private val java: String,
+    private val directory: File,
+    private val variables: Map<String, Any>,
+) {
+    val output = ByteArrayOutputStream()
+
+    /** Runs it to the end and returns the seconds it took. */
+    fun start(exec: ExecOperations): Long {
+        val begun = System.nanoTime()
+        exec.javaexec {
+            mainClass.set(main)
+            classpath(classes)
+            args(words)
+            jvmArgs(options)
+            executable = java
+            workingDir = directory
+            environment(variables)
+            standardOutput = output
+            errorOutput = output
+        }
+        return (System.nanoTime() - begun) / 1_000_000_000
+    }
+}
+
+/** What a task of this script needs to start other programs while it runs. */
+interface ProgramLauncher {
+    @get:Inject
+    val exec: ExecOperations
+}
+
+// QA-001: PIT of the three services at the same time. Each run is the one its own pitest task would start: the same
+// arguments, built by the plugin from the pitest block of the service, the same launcher, classpath and JVM. The plugin
+// only builds them in its private argumentsForPit, which is read here; a version of the plugin without it fails the
+// build. A run of PIT waits mostly for its slowest class, so three of them at once take about as long as the slowest
+// one. Its output is printed whole when the three have ended, one service after the other.
+val servicePits = listOf("app", "assignments", "beds").map { project(":$it").tasks.named<PitestTask>("pitest") }
+val pitestServices = tasks.register("pitestServices") {
+    group = "verification"
+    description = "Run PIT on the three services at the same time, each as its pitest task would"
+    // What each pitest task needs before it runs, without the pitest tasks themselves.
+    dependsOn(provider { servicePits.map { it.get().taskDependencies } })
+    val launcher = objects.newInstance<ProgramLauncher>()
+    doNotTrackState("The reports are judged by mutationTest, which always runs again")
+    doLast {
+        val arguments = PitestTask::class.java.getDeclaredMethod("argumentsForPit").apply { isAccessible = true }
+        // Everything is read from the pitest tasks on this thread, which holds the locks of their projects.
+        val runs = servicePits.map { it.get() }.map { pit ->
+            PitRun(
+                pit.path, pit.mainClass.get(), pit.launchClasspath.files.toList(),
+                (arguments.invoke(pit) as List<*>).map { it.toString() },
+                pit.mainProcessJvmArgs.orNull?.takeIf { it.isNotEmpty() } ?: pit.jvmArgs.orEmpty(),
+                pit.javaLauncher.get().executablePath.asFile.absolutePath, pit.workingDir, pit.environment.toMap(),
+            )
+        }
+        val pool = Executors.newFixedThreadPool(runs.size)
+        val ended = try {
+            runs.map { run -> pool.submit<Long> { run.start(launcher.exec) } }.map { runCatching { it.get() } }
+        } finally {
+            pool.shutdown()
+        }
+        runs.zip(ended).forEach { (run, seconds) ->
+            println("> PIT ${run.path}")
+            print(run.output.toString(Charsets.UTF_8))
+            println("> PIT ${run.path}: " + seconds.fold({ "ended in $it s" }, { "failed: ${it.cause?.message ?: it.message}" }))
+        }
+        ended.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw GradleException("PIT failed", it.cause ?: it) }
+    }
+}
+
 // QA-001: PIT on the three services, then the gate that accepts only detected or reviewed mutants.
 tasks.register<Exec>("mutationTest") {
     group = "verification"
     description = "Run PIT on the rules and boundaries of the three services and the controlled changes, and gate the " +
         "undetected mutants against qa/mutation/reviewed.tsv"
-    dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest", controlledTests)
+    dependsOn(pitestServices, controlledTests)
     inputs.file("qa/mutation/reviewed.tsv")
     inputs.file("qa/mutation/controls.json")
     inputs.file("qa/mutation/gate.py")
