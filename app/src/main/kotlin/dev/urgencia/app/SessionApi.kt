@@ -1,6 +1,7 @@
 package dev.urgencia.app
 
 import jakarta.servlet.http.HttpServletRequest
+import java.util.stream.Stream
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -54,8 +55,10 @@ class SessionApi(private val sessions: Sessions, private val evidence: ObjectPro
         @PathVariable runId: String,
     ): Map<String, Any?> {
         val run = sessions.ownedRun(session, runId)
-        // Each service that keeps evidence answers for its own runs and the others answer null.
-        return evidence.orderedStream().map { it.of(run.runId) }.filter { it != null }.findFirst().orElse(null)
+        // A bean marked as primary answers alone. Otherwise each service that keeps evidence answers for its own
+        // runs and the others answer null.
+        val keepers = evidence.getIfUnique()?.let { Stream.of(it) } ?: evidence.orderedStream()
+        return keepers.map { it.of(run.runId) }.filter { it != null }.findFirst().orElse(null)
             ?: (document(run) + mapOf("status" to "processing", "mode" to "live", "source" to "scenario"))
     }
 
