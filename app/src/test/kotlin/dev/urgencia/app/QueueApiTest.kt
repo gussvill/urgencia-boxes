@@ -190,7 +190,7 @@ class QueueApiTest {
 
     @Test
     fun aStorageFailureIsAnsweredUnavailableByEveryRouteWithoutItsDetail() {
-        val detail = "password=hunter2 host=db.internal"
+        val detail = "internal detail host=db.internal relation=queue"
         val scope = RunScope { session }
 
         for (cause in listOf(DataAccessResourceFailureException(detail), CannotCreateTransactionException(detail))) {
@@ -215,7 +215,7 @@ class QueueApiTest {
                 assertEquals(503, answer.status)
                 assertEquals("""{"code":"storage_unavailable"}""", answer.contentAsString)
                 assertTrue(answer.contentType?.startsWith(MediaType.APPLICATION_JSON_VALUE) == true)
-                assertFalse(answer.contentAsString.contains("hunter2"))
+                assertFalse(answer.contentAsString.contains("db.internal"))
             }
         }
     }
