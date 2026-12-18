@@ -406,9 +406,11 @@ paths:
       description: Aceptar solo UTF-8, máximo 2 MiB (2097152 bytes) y 5000 líneas, un evento por línea. Comprobar tamaño,
         cantidad y estructura antes de activar otro turno. Informar los rechazos de negocio en la evidencia. Procesar en orden
         de recepción, sin crear reservas adicionales por los inicios del archivo. Para el JSONL del desafío, interpretar fecha_hora
-        sin zona en formato YYYY-MM-DDTHH:mm con America/Santiago. Evaluar R7 tras cada evento admitido y procesar hasta la
-        última línea. El turno en vivo procesa los umbrales sin eventos al ejecutar advanceClock. Crear un turno replay de
-        solo lectura. Con el archivo oficial, generar y persistir snapshots.noon y snapshots.final a partir de una sola importación
+        sin zona en formato YYYY-MM-DDTHH:mm con America/Santiago. Aceptar también la forma con segundos y desfase explícito,
+        como 2026-12-16T00:00:00-03:00, solo si el desfase es el de America/Santiago en ese instante; es el mismo evento que
+        su hora sin zona. Otro desfase responde 422 invalid_import y rechaza el archivo completo. Evaluar R7 tras cada evento
+        admitido y procesar hasta la última línea. El turno en vivo procesa los umbrales sin eventos al ejecutar advanceClock.
+        Crear un turno replay de solo lectura. Con el archivo oficial, generar y persistir snapshots.noon y snapshots.final a partir de una sola importación
         de las 311 líneas. No adelantar a las 08:14 el aviso histórico de las 08:18. Un nuevo archivo o un escenario crea
         otro turno y conserva la evidencia anterior.
       security:

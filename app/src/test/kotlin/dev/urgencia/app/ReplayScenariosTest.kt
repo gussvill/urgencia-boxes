@@ -458,6 +458,45 @@ abstract class ReplayScenariosTest {
         assertEquals(202, import(List(5000) { good }.joinToString("\n").toByteArray()).status)
     }
 
+    // A row may carry the offset of Santiago at its instant instead of the bare wall time.
+
+    private fun withOffsets(bytes: ByteArray): ByteArray =
+        Regex(""""fecha_hora":"(2026-12-\d{2}T\d{2}:\d{2})"""").replace(bytes.toString(Charsets.UTF_8)) { """"fecha_hora":"${it.groupValues[1]}:00-03:00"""" }
+            .toByteArray()
+
+    /** What a replay shows, without what names the run, the file or the moment of the reading. */
+    private fun shown(value: Any?): Any? = when (value) {
+        is Map<*, *> -> value.filterKeys { it !in setOf("runId", "inputSha256", "serverTime") }.mapValues { shown(it.value) }
+        is List<*> -> value.map(::shown)
+        else -> value
+    }
+
+    @Test
+    fun scn014_aFileWithTheOffsetOfSantiagoReplaysLikeTheSameFileWithoutZone() {
+        val zoneless = syntheticDay()
+        val offsets = withOffsets(zoneless)
+        assertTrue(offsets.toString(Charsets.UTF_8).contains(""""fecha_hora":"2026-12-16T13:00:00-03:00""""))
+
+        val plain = evidence(importDay(zoneless))
+        val zoned = evidence(importDay(offsets))
+
+        assertEquals(sha256(offsets), zoned["inputSha256"])
+        assertEquals(shown(plain), shown(zoned))
+        assertEquals(14, zoned["accepted"])
+    }
+
+    @Test
+    fun scn014_aRowWithAnotherOffsetRefusesTheWholeFileWith422() {
+        val good = line("visit-1", "PAC-1", "llegada", "10:00")
+        for (time in listOf("2026-12-16T10:00:00-04:00", "2026-12-16T13:00:00Z", "2026-12-16T10:00:00+00:00")) {
+            val elsewhere = """{"event_id":"visit-2","paciente_id":"PAC-2","tipo":"llegada","fecha_hora":"$time"}"""
+            val reply = import("$good\n$elsewhere\n".toByteArray())
+            assertEquals(422 to """{"code":"invalid_import"}""", reply.status to reply.body, time)
+            assertEquals(listOf(run), storage.runsOf(session), time)
+            assertEquals(0, service.queueOfRun(run)["revision"], time)
+        }
+    }
+
     @Test
     fun aRunThatWasNotImportedKeepsNoReplayEvidence() {
         assertNull(replay.of(run))

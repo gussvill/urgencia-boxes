@@ -254,6 +254,25 @@ class QueueHttpTest(
         assertEquals("live", read(session, "queue", "GET /api/v1/queue").text("mode"))
     }
 
+    /** The two rows of the plan's import, with the offset of Santiago, then the same rows with another offset. */
+    @Test
+    fun anImportWithTheOffsetOfSantiagoIsAcceptedAndAnotherOffsetAnswers422() {
+        fun day(offset: String) = listOf(
+            """{"event_id":"SYN-O1","paciente_id":"SYN-P901","tipo":"llegada","fecha_hora":"2026-12-16T00:00:00$offset"}""",
+            """{"event_id":"SYN-O2","paciente_id":"SYN-P901","tipo":"triage","fecha_hora":"2026-12-16T00:00:00$offset","categoria":3}""",
+        ).joinToString("\n", postfix = "\n").toByteArray()
+        val session = open()
+        event(session)
+
+        val elsewhere = import(session, day("-04:00"), 422)
+        assertEquals("""{"code":"invalid_import"}""", elsewhere.body())
+        assertEquals(session.run, read(session, "history", "GET /api/v1/history").text("runId"))
+
+        val replay = import(session, day("-03:00")).text("runId")
+        assertEquals(replay, read(session, "history", "GET /api/v1/history").text("runId"))
+        assertEquals("replay", read(session, "queue", "GET /api/v1/queue").text("mode"))
+    }
+
     @Test
     fun aSessionThatUsedItsQuotaOfRunsCannotImportAnotherAndKeepsWhatItHas() {
         val session = open()

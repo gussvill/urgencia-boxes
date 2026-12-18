@@ -29,6 +29,15 @@ object EventTime {
         return local.atOffset(offset)
     }
 
+    /**
+     * Reads the time of an import line: the zoneless wall time of [parseLocal], or the canonical form with an offset
+     * when that offset is the one America/Santiago has at that instant. Another offset names another place, and its
+     * line is refused as a whole. The offset also tells apart the two instants of a wall time that a clock change
+     * repeats.
+     */
+    fun parseImport(value: String): OffsetDateTime? =
+        parseLocal(value) ?: parse(value)?.takeIf { santiago.rules.getOffset(it.toInstant()) == it.offset }
+
     fun parse(value: String): OffsetDateTime? {
         if (!canonical.matches(value)) return null
         return try {

@@ -13,7 +13,8 @@ class ImportedEvent(val wallTime: String, val event: Map<String, Any?>)
 
 /**
  * Boundary adapter for the challenge JSONL. It consumes exactly one single-line JSON object without duplicate keys
- * and rewrites only `fecha_hora`, from zoneless Santiago wall time to seconds plus explicit offset.
+ * and rewrites only `fecha_hora`, from zoneless Santiago wall time to seconds plus explicit offset. A time that
+ * already carries the offset of Santiago at that instant is written the same way; any other offset is refused.
  */
 object JsonlEventAdapter {
     private const val TIME_FIELD = "fecha_hora"
@@ -27,7 +28,8 @@ object JsonlEventAdapter {
 
     /**
      * Parses the line once. Returns null when the line is not valid single-object JSON (malformed, truncated,
-     * duplicate keys, trailing content, limits of the JSON reader) or when `fecha_hora` fails validation.
+     * duplicate keys, trailing content, limits of the JSON reader) or when `fecha_hora` fails validation: neither a
+     * zoneless wall time of Santiago nor a canonical time with the offset Santiago has at that instant.
      *
      * The wire time keeps the Santiago offset, except for historical wall times whose local offset has seconds
      * (very old dates): the wire grammar has no such offsets, so the same instant is written in UTC. The wall time
@@ -41,7 +43,7 @@ object JsonlEventAdapter {
             return null
         } ?: return null
         val wallTime = fields[TIME_FIELD] as? String ?: return null
-        val instant = EventTime.parseLocal(wallTime) ?: return null
+        val instant = EventTime.parseImport(wallTime) ?: return null
         val wireTime = if (instant.offset.totalSeconds % 60 == 0) instant else instant.withOffsetSameInstant(ZoneOffset.UTC)
         val normalised = LinkedHashMap(fields)
         normalised[TIME_FIELD] = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(wireTime)

@@ -140,6 +140,8 @@ class OfficialContractTest {
         strings = [
             "America/Santiago",
             "YYYY-MM-DDTHH:mm",
+            "solo si el desfase es el de America/Santiago en ese instante",
+            "Otro desfase responde 422 invalid_import",
             "UTF-8",
             "2097152 bytes",
             "5000 líneas",

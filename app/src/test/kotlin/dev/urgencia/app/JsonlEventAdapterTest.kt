@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 
 /**
@@ -142,6 +143,70 @@ class JsonlEventAdapterTest {
             OffsetDateTime.parse("1900-01-12T22:12:45Z"),
             EventTime.parse("1900-01-12T22:12:45Z"),
         )
+    }
+
+    // An import line may also carry the offset of Santiago at its instant. It is the same event as its wall time.
+
+    private fun arrivalAt(time: String) = """{"event_id":"SYN-O1","paciente_id":"SYN-P001","tipo":"llegada","fecha_hora":"$time"}"""
+
+    @ParameterizedTest(name = "{0} is {1}")
+    @CsvSource(
+        "2026-12-16T00:00:00-03:00, 2026-12-16T00:00",
+        "2026-12-16T11:05:00.000-03:00, 2026-12-16T11:05",
+        "2026-06-15T10:00:00-04:00, 2026-06-15T10:00",
+        "2026-04-04T22:59:00-03:00, 2026-04-04T22:59",
+        "2026-09-06T01:00:00-03:00, 2026-09-06T01:00",
+    )
+    fun theOffsetOfSantiagoAtThatInstantIsAcceptedAsTheSameEventAsItsWallTime(withOffset: String, wallTime: String) {
+        val zoneless = need(AdapterBridge.normalizeLine(arrivalAt(wallTime)), wallTime)
+        val decoded = need(AdapterBridge.decode(arrivalAt(withOffset)), withOffset)
+        assertEquals(zoneless, decoded.second)
+        assertEquals(withOffset, decoded.first, "the provenance keeps the text as received")
+    }
+
+    @Test
+    fun theOffsetTellsApartTheTwoInstantsOfAWallTimeThatTheClockRepeats() {
+        assertNull(AdapterBridge.normalizeLine(arrivalAt("2026-04-04T23:30")), "without a zone it is two instants")
+        val summer = need(AdapterBridge.normalizeLine(arrivalAt("2026-04-04T23:30:00-03:00")))
+        val winter = need(AdapterBridge.normalizeLine(arrivalAt("2026-04-04T23:30:00-04:00")))
+        assertEquals("2026-04-04T23:30:00-03:00", summer["fecha_hora"])
+        assertEquals("2026-04-04T23:30:00-04:00", winter["fecha_hora"])
+    }
+
+    @ParameterizedTest(name = "refuses [{0}]")
+    @ValueSource(
+        strings = [
+            "2026-12-16T00:00:00-04:00",
+            "2026-06-15T10:00:00-03:00",
+            "2026-12-16T03:00:00Z",
+            "2026-12-16T03:00:00+00:00",
+            "2026-12-16T00:00:00+03:00",
+            "2026-09-06T00:30:00-04:00",
+            "2026-09-06T00:30:00-03:00",
+            "2026-12-16T00:00-03:00",
+            "2026-12-16T00:00:00-03",
+            "2026-12-16 00:00:00-03:00",
+        ],
+    )
+    fun anotherOffsetOrAnotherShapeOfTheTimeIsRefused(time: String) {
+        assertNull(AdapterBridge.normalizeLine(arrivalAt(time)))
+        assertNull(EventTime.parseImport(time))
+    }
+
+    /** The zoneless form reads as it did: every wall time of a year, clock changes included, gives what parseLocal gives. */
+    @Test
+    fun theZonelessFormIsReadAsBefore() {
+        var wall = java.time.LocalDateTime.parse("2026-01-01T00:00")
+        val end = java.time.LocalDateTime.parse("2027-01-01T00:00")
+        var refused = 0
+        while (wall < end) {
+            val text = wall.toString()
+            val local = AdapterBridge.parseLocal(text)
+            assertEquals(local, EventTime.parseImport(text), text)
+            if (local == null) refused++
+            wall = wall.plusMinutes(15)
+        }
+        assertEquals(8, refused, "the four repeated and the four missing quarters of an hour of 2026")
     }
 
     private val hostileHead = """{"event_id":"SYN-H","paciente_id":"SYN-P","tipo":"llegada","fecha_hora":"2026-12-16T11:05","""
