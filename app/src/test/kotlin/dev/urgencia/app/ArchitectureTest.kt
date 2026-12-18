@@ -60,10 +60,11 @@ class ArchitectureTest {
     /** Each store adapter and the configuration classes that build it; everything else uses the port. */
     private fun adapters(base: String) = mapOf(
         "JdbcSessionStore" to emptyList(),
-        "JdbcEventStore" to at(base, "QueueConfiguration"),
+        "JdbcEventStore" to at(base, "QueueConfiguration", "CaseConfiguration"),
         "JdbcOrderStore" to at(base, "OrderConfiguration", "QueueConfiguration"),
         "JdbcQueueStore" to at(base, "QueueConfiguration"),
         "JdbcRunSessions" to at(base, "KafkaIntakeConfiguration"),
+        "JdbcCaseStore" to at(base, "CaseConfiguration"),
     )
 
     @Test
