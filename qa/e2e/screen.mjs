@@ -122,7 +122,8 @@ export const factsOf = (scope) =>
 
 /** Asks the service the same as the page, with the cookie of its session. */
 export async function read(context, path) {
-  const answer = await context.request.get(`/api/v1/${path}`)
+  const url = `/api/v1/${path}`
+  const answer = await context.request.get(url)
   assert.equal(answer.status(), 200, `GET ${path}`)
   return answer.json()
 }
