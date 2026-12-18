@@ -195,9 +195,13 @@ class Assignments(
         }
     }
 
-    /** Reads the bed system once before spending more budget on a doubt. Only a holder named without doubt ends it. */
+    /**
+     * Reads the bed system before spending more budget on a doubt. Only a holder named without doubt ends it. A
+     * reading that fails read nothing: the order rests and reads again, and nothing is sent before a reading succeeds.
+     */
     private fun verify(operation: Operation): Boolean {
         val reading = beds.read(operation.key)
+        if (reading == Unreadable) return rest(operation)
         return decide(operation) { circuit, current ->
             store.save(current.copy(verify = false, leaseUntil = null, nextAt = now()))
             apply(circuit, reading, current.key)
@@ -224,8 +228,10 @@ class Assignments(
     fun reconcile(key: Key): Reconciliation {
         val token = UUID.randomUUID().toString()
         val refused = store.transaction {
-            val found = store.find(key) ?: return@transaction Missing
+            // A key that does not exist takes no lock, so it creates no protection for a run without orders.
+            store.find(key) ?: return@transaction Missing
             val circuit = store.lock(key.runId)
+            val found = store.find(key) ?: return@transaction Missing
             if (breaker.permits(circuit)) return@transaction if (found.uncertain) null else Reconciled(found, false)
             when (val claim = breaker.claim(circuit, token)) {
                 is NotDue -> TooSoon(claim.seconds)
@@ -241,8 +247,8 @@ class Assignments(
     private fun conclude(circuit: Circuit, token: String, reading: Reading, key: Key): Reconciliation {
         val probing = circuit.probe == token
         if (!probing) {
-            // An open protection here means that it opened, or that this probe lost its place, during the reading.
-            if (!breaker.permits(circuit)) return ProbeRunning
+            // The protection opened during an ordinary reading, or this probe lost its place: only a probe reads now.
+            if (!breaker.permits(circuit)) return if (circuit.probeUntil?.let { it > now() } == true) ProbeRunning else CircuitOpen
             if (reading == Unreadable) return NoReading
             apply(circuit, reading, key)
             return Reconciled(requireNotNull(store.find(key)), false)
