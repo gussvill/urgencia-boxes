@@ -101,8 +101,9 @@ comportamiento del proveedor.
   Cualquiera con acceso al bucket en la cuenta puede leerlos en ese plazo.
 - No hay usuarios ni contraseñas: cualquiera que conozca la dirección abre su propia sesión anónima. Los controles de
   [SEC-001](SEC-001-controls.md) le impiden leer o cambiar el turno de otra sesión, escribir sin el origen publicado y su
-  token, y llegar a las rutas internas. Hoy solo puede crear turnos vacíos. La cola, las asignaciones y el historial aún no
-  existen, y su aislamiento se probará al integrarlos.
+  token, y llegar a las rutas internas. Dentro de su sesión puede cargar escenarios, importar eventos, pedir despachos
+  de box y operar la simulación de Camas; los límites y el aislamiento de esas acciones están en
+  [SEC-001](SEC-001-controls.md) y [URG-005](URG-005-controls.md).
 - Una sola dirección no agota el límite común de aperturas, pero dos o más que insistan a la vez sí pueden. Mientras
   insistan nadie más abre sesiones, y las abiertas siguen funcionando. Las lecturas no tienen límite por dirección.
 - Los visitantes que salen por la misma dirección, como los de una oficina, comparten su límite de aperturas.
