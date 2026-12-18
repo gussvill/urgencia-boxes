@@ -84,14 +84,15 @@ class EventProcessor(
 
     /**
      * Applies the events of an imported file in order, as one transaction, to an empty run that becomes a replay.
-     * Returns null when the whole file was applied, or the code of the refusal that left the run untouched.
+     * Returns null when the whole file was applied, or the code of the refusal that left the run untouched. The
+     * [source] is `import` for a file that a session sends and `case` for the day of the case `jornada`.
      */
-    fun replay(runId: String, sha256: String, lines: Int, events: List<IncomingEvent>): String? = try {
+    fun replay(runId: String, sha256: String, lines: Int, events: List<IncomingEvent>, source: String = "import"): String? = try {
         store.transaction {
             val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
             val first = store.lock(runId, now)
             if (first.receipts > 0 || queue.profile(runId) != null) return@transaction "run_not_empty"
-            queue.open(runId, RunProfile(RunMode.REPLAY, "import", sha256, lines))
+            queue.open(runId, RunProfile(RunMode.REPLAY, source, sha256, lines))
             val session = queue.session(first) { emptyList() }
             var cut = false
             events.forEachIndexed { index, event ->

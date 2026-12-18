@@ -20,7 +20,7 @@ internal class CaseCheck(val name: String, val expected: String, observation: St
  */
 internal object CaseEvidence {
     const val NO_PACKAGE = "Falta el archivo de jornada."
-    private const val NOT_MET = "El resultado no cumple lo que exige el caso."
+    const val NOT_MET = "El resultado no cumple lo que exige el caso."
 
     /** The orders have an answer that is not a step on the way. */
     private val answered = setOf("reserved", "pending", "no_capacity", "conflict")
@@ -46,6 +46,37 @@ internal object CaseEvidence {
             "runId" to queue["runId"], "status" to if (passed) "passed" else "failed", "revision" to queue["revision"],
             "mode" to queue["mode"], "source" to "case", "caseId" to case.wire, "checks" to checks.map(CaseCheck::document),
             "queue" to queue, "alerts" to alerts, "history" to history,
+        )
+        if (!passed) document["reason"] = NOT_MET
+        return document
+    }
+
+    /**
+     * The evidence of the case `jornada` from the run that replayed the file of the day: [rows] events stored for the
+     * [lines] of the file, its two cuts and the views of its last revision. The day passes only with the counts of the
+     * official day and with every line of the file in the run.
+     */
+    fun day(
+        rows: Int,
+        lines: Int,
+        inputSha256: String?,
+        snapshots: Map<String, Any?>,
+        queue: Map<String, Any?>,
+        alerts: Map<String, Any?>,
+        history: Map<String, Any?>,
+    ): Map<String, Any?> {
+        val noon = snapshots["noon"] as? Map<*, *>
+        val checks = listOf(
+            CaseCheck("rows", "311", "$rows"),
+            CaseCheck("noonWaiting", "25", "${(noon?.get("queue") as? List<*>)?.size}"),
+            CaseCheck("alerts", "11", "${rows(alerts, "items").count { it["type"] == "saturation" }}"),
+        )
+        val passed = checks.all { it.passed } && rows == lines && noon != null && snapshots["final"] != null
+        val document = linkedMapOf<String, Any?>(
+            "runId" to queue["runId"], "status" to if (passed) "passed" else "failed", "revision" to queue["revision"],
+            "mode" to "replay", "source" to "case", "caseId" to CaseId.JORNADA.wire, "checks" to checks.map(CaseCheck::document),
+            "queue" to queue, "alerts" to alerts, "history" to history,
+            "snapshots" to linkedMapOf("noon" to noon, "final" to snapshots["final"]), "inputSha256" to inputSha256,
         )
         if (!passed) document["reason"] = NOT_MET
         return document

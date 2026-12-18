@@ -10,7 +10,7 @@ export const cases = [
   { id: 'CA5', title: 'CA5 · Camas con fallos transitorios', input: 'PAC-103 en C2 y el simulador de camas en «falla dos veces». El caso pide el siguiente box.' },
   { id: 'CA6', title: 'CA6 · Camas sin conexión', input: 'PAC-103 en C2 y el simulador de camas sin conexión. El caso pide el siguiente box.' },
   { id: 'R7', title: 'R7 · Saturación', input: 'Cinco visitas C3 con triage entre las 10:30 y las 10:55, y el reloj a las 11:55.' },
-  { id: 'jornada', title: 'Jornada completa', input: 'El archivo de la jornada oficial. Esta instalación no lo tiene, así que el caso queda bloqueado.' },
+  { id: 'jornada', title: 'Jornada completa', input: 'El archivo de la jornada oficial, que entrega el despliegue. Sin él, el caso queda bloqueado.' },
 ] as const
 
 export type CaseId = (typeof cases)[number]['id']

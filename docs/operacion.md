@@ -21,7 +21,7 @@ La apertura del turno, sus eventos y la respuesta guardada bajo la clave van en 
 | CA5 | Una visita C2 y el modo `fail_twice` | Tres intentos, dos reintentos, una clave, una reserva, sin aviso de pendiente |
 | CA6 | La misma visita y el modo `offline` | Tres intentos, dos reintentos, una clave, sin reserva, un aviso, estado `pending` y resolución `uncertain` |
 | R7 | Cinco C3 y el reloj en 11:55 | Avisos de saturación a las 10:55 y 11:55 |
-| jornada | Nada | Bloqueado con el motivo `Falta el archivo de jornada.` |
+| jornada | El archivo del día que entrega el despliegue | 311 filas, 25 visitas esperando al mediodía y 11 avisos de saturación; sin archivo, bloqueado con el motivo `Falta el archivo de jornada.` |
 
 Los valores esperados están escritos como literales en `CaseEvidence` y se comparan con lo que muestran la cola, los avisos y el historial del turno. No se copian de lo observado.
 
@@ -35,7 +35,7 @@ La evidencia de estos dos casos es `processing` mientras la orden no tiene un de
 
 ### La jornada
 
-El paquete de la jornada oficial no está en el repositorio. El caso abre un turno `replay` vacío, que es de solo lectura (`409 replay_read_only` para cualquier acción), y su evidencia es `blocked` con el motivo. Un bloqueo no acredita el caso: no lleva comprobaciones. La rama positiva no está implementada.
+El paquete de la jornada oficial no está en el repositorio ni en la imagen. El despliegue entrega el archivo del día con la propiedad `urgency.jornada.file` (`URGENCY_JORNADA_FILE`): un archivo regular de hasta 2 MiB que el servicio lee al abrir el caso. Con él, el caso reproduce el día en un turno `replay` con el mismo proceso y los mismos cortes de una importación (`EventProcessor.replay` con origen `case`), y su evidencia trae `inputSha256`, los cortes `noon` y `final` y la cola, los avisos y el historial de la última revisión. Las tres comprobaciones son literales de `CaseEvidence`: 311 filas, 25 visitas esperando en el corte del mediodía y 11 avisos de saturación; el caso pasa solo si las tres coinciden y el turno tiene todas las líneas del archivo. Con otro archivo el resultado es `failed` con lo observado. Sin archivo, o con uno que no es un día de eventos, el caso abre un turno `replay` vacío y su evidencia es `blocked` con el motivo. El turno es de solo lectura (`409 replay_read_only` para cualquier acción). Un bloqueo no acredita el caso: no lleva comprobaciones.
 
 ## La evidencia de un caso
 
@@ -81,7 +81,7 @@ Tres vistas de la consola operan lo anterior. Ninguna calcula un resultado: mues
 
 - La rama positiva de D1 (cierre `sealed_absent`, `reauthorize`, autorización de un solo uso) no se prueba ni se ofrece, por decisión del propietario. Camas no la implementa: URG-005 responde `409 closure_unavailable` y `409 closure_not_proven`.
 - CA5 y CA6 se prueban en Kotlin con un doble de Asignaciones que contesta lo que dice la prueba, y de punta a punta en `e2eTest` con el simulador de Camas. En el modo normal el simulador sortea sus fallos, así que una solicitud puede necesitar más de un intento: la prueba de punta a punta fija el modo «Éxito» cuando cuenta intentos.
-- El paquete oficial de la jornada no se usa: ningún archivo suyo ni su ruta entra al repositorio.
+- Ningún archivo del paquete oficial ni su ruta entra al repositorio: el despliegue entrega el archivo del día y la suite Newman lo monta solo cuando la medición lo entrega.
 - La consola no ofrece el cierre definitivo, la ausencia definitiva ni la reautorización, aunque el contrato las nombre.
 - El contrato no permite indicar el turno al que va el modo del simulador ni el control de despachos, así que llegan al turno activo del servicio. Si otra pestaña lo cambió, la consola lo avisa al leer después del envío, pero no lo evita.
 - Si se pierde la respuesta de un caso y la persona ve después el turno activo con «Ver el turno activo», esa ejecución no entra en la lista de la pestaña, porque la pestaña no sabe qué caso abrió ese turno. Su evidencia sigue en el servicio.

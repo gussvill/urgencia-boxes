@@ -1,5 +1,6 @@
 package dev.urgencia.app
 
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
@@ -15,7 +16,9 @@ import tools.jackson.databind.json.JsonMapper
  * The explicit cases of the criteria. A case opens a new run for the session, in the same transaction that stores the
  * answer under the key of the action, and fills it with the events of its script. The cases that order a box then ask
  * Camas for their mode and order the box, which is what the run shows when Asignaciones answers. The evidence of the
- * run is the check of the case, calculated from the public projections of one revision of the run.
+ * run is the check of the case, calculated from the public projections of one revision of the run. The case `jornada`
+ * replays the file of the day that the deployment hands to the service, with the cuts of an import, and is blocked
+ * without it.
  */
 @Component
 class CaseService(
@@ -27,6 +30,7 @@ class CaseService(
     private val reading: QueueService,
     private val clock: Clock,
     private val opening: RunOpening,
+    private val days: DayFile = DayFile.NONE,
 ) : RunEvidence {
     @Autowired
     constructor(
@@ -38,9 +42,10 @@ class CaseService(
         reading: QueueService,
         clocks: ObjectProvider<Clock>,
         opening: RunOpening,
+        days: ObjectProvider<DayFile>,
     ) : this(
         processor, store, queue.getIfAvailable { QueueRecorder.NONE }, cases, orders, reading,
-        clocks.getIfAvailable { Clock.systemUTC() }, opening,
+        clocks.getIfAvailable { Clock.systemUTC() }, opening, days.getIfAvailable { DayFile.NONE },
     )
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -75,8 +80,18 @@ class CaseService(
         store.lock(runId, now())
         cases.open(runId, case)
         val script = CaseScripts.of(case)
-        // Without the package of the day the case can only be a replay with nothing in it.
-        if (script == null) queue.open(runId, RunProfile(RunMode.REPLAY, SOURCE, null, null)) else processor.seed(runId, script.events, script.until, script.allowed)
+        if (script != null) {
+            processor.seed(runId, script.events, script.until, script.allowed)
+        } else {
+            val day = days.read()?.let(::day)
+            // Without the file of the day the case can only be a replay with nothing in it.
+            if (day == null) {
+                queue.open(runId, RunProfile(RunMode.REPLAY, SOURCE, null, null))
+            } else {
+                val refusal = processor.replay(runId, day.sha256, day.lines, day.events, SOURCE)
+                check(refusal == null) { "The file of the day was refused: $refusal" }
+            }
+        }
         val reply = Reply(202, json.writeValueAsString(mapOf("runId" to runId)))
         store.record(session, key, opened, store.run(runId, now()).revision, StoredReply(digest, reply.status, reply.body))
         return reply
@@ -102,6 +117,17 @@ class CaseService(
         return if (ordered.status == 202) null else unplaced("dispatch", ordered)
     }
 
+    /** The events of the file of the day, or null when one of its lines is not an event. */
+    private fun day(bytes: ByteArray): Day? {
+        val text = runCatching { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }.getOrNull() ?: return null
+        val lines = text.split('\n').let { if (it.last().isEmpty()) it.dropLast(1) else it }.map { it.removeSuffix("\r") }
+        if (lines.isEmpty()) return null
+        val events = lines.map { line -> JsonlEventAdapter.normalizeLine(line)?.let(EventInput::event) ?: return null }
+        return Day(events, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), lines.size)
+    }
+
+    private class Day(val events: List<IncomingEvent>, val sha256: String, val lines: Int)
+
     /** The order was not placed, and nothing says that it never will be: the same request goes on from this step. */
     private fun unplaced(step: String, refusal: Reply): Reply {
         log.warn("case_order_unplaced {} {}", step, refusal.status)
@@ -116,7 +142,7 @@ class CaseService(
     @RequiresOwnedRun
     override fun of(runId: String): Map<String, Any?>? {
         val case = store.transaction { cases.caseOf(runId) } ?: return null
-        if (case == CaseId.JORNADA) return CaseEvidence.blocked(runId, revision(runId))
+        if (case == CaseId.JORNADA) return day(runId) ?: CaseEvidence.blocked(runId, revision(runId))
         repeat(READS) {
             val projected = reading.queueOfRun(runId)
             val alerts = reading.alertsOfRun(runId)
@@ -127,6 +153,23 @@ class CaseService(
             }
         }
         return CaseEvidence.processing(case, runId, revision(runId))
+    }
+
+    /**
+     * The evidence of the day of [runId], or null when its run replays no file. The views and the cuts come from one
+     * transaction: the run is read-only, so they share the last revision.
+     */
+    private fun day(runId: String): Map<String, Any?>? = store.transaction {
+        val profile = queue.profile(runId)
+        val lines = profile?.lines ?: return@transaction null
+        val state = store.run(runId, now())
+        val events = store.events(runId, state.receipts)
+        val records = queue.records(runId)
+        val snapshots = queue.snapshots(runId).mapValues { json.readValue(it.value, Map::class.java) }
+        CaseEvidence.day(
+            events.size, lines, profile.inputSha256, snapshots, QueueView.queue(state, events, records, RunMode.REPLAY),
+            QueueView.alerts(state, records, RunMode.REPLAY), QueueView.history(state, events, records),
+        )
     }
 
     private fun revision(runId: String): Int = store.transaction { store.run(runId, now()).revision }
