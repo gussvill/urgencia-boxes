@@ -719,6 +719,35 @@ abstract class OrderScenariosTest {
         assertNull(queue()["nextEligibleVisitId"], "the run stays paused until somebody resumes it")
     }
 
+    /**
+     * CA6 of the plan: restore, the verified probe, reconcile and resume, one right after the other. Asignaciones tells
+     * the closed protection while the probe is answered, and the answer repeats that version without the protection.
+     * The resume then finds the protection closed and the visit that came during the outage is the next one.
+     */
+    @Test
+    fun scn036_afterTheVerifiedProbeAndTheResumeTheVisitOfTheOutageIsTheNextOne() {
+        waiting("PAC-103", "01:00", 2)
+        control("outage")
+        val operation = ordered()
+        accepted(operation, state("pending", "uncertain", 3, 5) + mapOf("circuitOpen" to true, "circuitRevision" to 1))
+        control("pause")
+        waiting("PAC-902", "01:00", 5)
+        assertEquals(mapOf("paused" to true), body(control("restore")))
+
+        assignments.reconciled = { id ->
+            accepted(id, state("pending", "uncertain", 3, 6) + mapOf("circuitOpen" to false, "circuitRevision" to 2))
+            GatewayAnswer(200, state("pending", "uncertain", 3, 6) + mapOf("operationId" to id, "probePerformed" to true))
+        }
+        assertEquals(mapOf("paused" to true, "operationId" to operation, "probePerformed" to true), body(control("reconcile")))
+        assertEquals(mapOf("paused" to false), body(control("resume")))
+
+        val after = queue()
+        assertEquals(listOf(false, false), listOf(after["paused"], after["circuitOpen"]))
+        assertEquals(visit("PAC-902"), after["nextEligibleVisitId"])
+        assertEquals(listOf("pending", false), item("PAC-103").let { listOf(it["boxStatus"], it["eligible"]) })
+        assertEquals(6, order(operation).version)
+    }
+
     @Test
     fun scn027_withoutADefinitiveClosureThereIsNeverAnotherOrder() {
         waiting("PAC-103", "01:00", 2)

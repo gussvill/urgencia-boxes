@@ -192,6 +192,35 @@ abstract class RecoveryScenariosTest : ServiceScenarios() {
         assertEquals(3, sends(exhausted).size)
     }
 
+    /**
+     * CA6 after the outage: restore, the verified probe, reconcile and resume come one after the other. Urgencia has to
+     * know that the protection closed when the probe answers, not after the next turn of the worker, or the resume
+     * that follows still sees it open.
+     */
+    @Test
+    fun scn036_cb1_theProbeThatClosesTheProtectionTellsUrgenciaBeforeItAnswers() {
+        service.simulate("run-1", Mode.OFFLINE)
+        val key = exhaust("op-1")
+        assertEquals(listOf(true, 1), urgency.results(key).last().let { listOf(it["circuitOpen"], it["circuitRevision"]) })
+        val told = urgency.results(key).size
+        later(Duration.ofSeconds(30))
+        beds.reading = { Listed(emptyList()) }
+
+        val answer = service.reconcile(key) as Reconciled
+        assertTrue(answer.probed)
+        assertEquals(listOf(false, 2), circuit().let { listOf(it.open, it.revision) })
+        val closing = urgency.results(key).drop(told)
+        assertEquals(
+            listOf(listOf(false, 2, answer.operation.version)),
+            closing.map { listOf(it["circuitOpen"], it["circuitRevision"], it["resultVersion"]) },
+        )
+        // The worker finds nothing left to tell.
+        later()
+        work(key)
+        assertEquals(told + 1, urgency.results(key).size)
+        assertNull(store.transaction { store.nextNotice(key) })
+    }
+
     @Test
     fun scn036_cb1_aProbeThatFailsWaitsAnotherThirtySeconds() {
         service.simulate("run-1", Mode.OFFLINE)

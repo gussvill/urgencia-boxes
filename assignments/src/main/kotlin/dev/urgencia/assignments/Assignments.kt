@@ -241,7 +241,11 @@ class Assignments(
         }
         if (refused != null) return refused
         val reading = beds.read(key)
-        return store.transaction { conclude(store.lock(key.runId), token, reading, key) }
+        val concluded = store.transaction { conclude(store.lock(key.runId), token, reading, key) }
+        // The probe closed the protection. Urgencia hears it before the answer, because a resume can follow the answer
+        // at once and has to find the protection closed. A worker that delivers the same version again changes nothing.
+        if (concluded is Reconciled && concluded.probed) deliverAll(concluded.operation)
+        return concluded
     }
 
     private fun conclude(circuit: Circuit, token: String, reading: Reading, key: Key): Reconciliation {
