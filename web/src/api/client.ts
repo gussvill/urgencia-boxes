@@ -51,7 +51,7 @@ export async function call<K extends OperationId>(id: K, options: CallOptions<K>
   const waiting = new AbortController()
   const timer = setTimeout(() => waiting.abort(), patience[method])
   try {
-    const answer = await fetch(path.replace('{runId}', encodeURIComponent(options.params?.runId ?? '')), {
+    const answer = await fetch(addressOf(path, options.params), {
       method,
       headers,
       body: body === undefined || body instanceof Uint8Array ? body : JSON.stringify(body),
@@ -70,6 +70,11 @@ export async function call<K extends OperationId>(id: K, options: CallOptions<K>
   }
 }
 
+/** The route with each `{name}` of the path replaced by the value of the same name. */
+function addressOf(path: string, params: Record<string, string> | undefined): string {
+  return path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params?.[name] ?? ''))
+}
+
 function parse(text: string): object | undefined {
   try {
     const value: unknown = JSON.parse(text)
@@ -82,8 +87,8 @@ function parse(text: string): object | undefined {
 function failureOf(answer: Response, content: object | undefined): ServiceFailure {
   const { status } = answer
   if (status < 400) return new ServiceFailure('unreadable_answer', { status })
-  const { code, message, traceId } = (content ?? {}) as Partial<ErrorDocument>
-  const wait = Number(answer.headers.get('Retry-After') ?? NaN)
+  const { code, message, traceId, retryAfterSeconds } = (content ?? {}) as Partial<ErrorDocument> & { retryAfterSeconds?: number }
+  const wait = Number(answer.headers.get('Retry-After') ?? retryAfterSeconds ?? NaN)
   return new ServiceFailure(code ?? `http_${status}`, {
     status,
     detail: message,

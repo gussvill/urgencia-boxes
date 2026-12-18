@@ -8,6 +8,8 @@ export type OperationId = keyof Operations
 /** A request as the service receives it. */
 export interface Received {
   runId: string | undefined
+  /** The operation or the case that the path names. */
+  target: string | undefined
   body: unknown
   key: string | null
   csrfToken: string | null
@@ -98,10 +100,11 @@ export class Service {
   }
 
   private async fetch(path: string, init: RequestInit): Promise<Response> {
-    const { id, operation, runId } = match(path, init.method ?? 'GET')
+    const { id, operation, runId, target } = match(path, init.method ?? 'GET')
     const headers = new Headers(init.headers)
     const request: Received = {
       runId,
+      target,
       body: typeof init.body === 'string' ? JSON.parse(init.body) as unknown : init.body,
       key: headers.get('Idempotency-Key'),
       csrfToken: headers.get('X-CSRF-Token'),
@@ -133,15 +136,21 @@ export class Service {
   }
 }
 
-function match(path: string, method: string): { id: OperationId; operation: Operation; runId: string | undefined } {
-  const run = /^\/api\/v1\/runs\/([^/]+)\/evidence$/.exec(path)?.[1]
-  const template = run ? '/api/v1/runs/{runId}/evidence' : path
-  const operation = contract.paths[template]?.[method.toLowerCase() as 'get' | 'post']
+const templates: [RegExp, string][] = [
+  [/^\/api\/v1\/runs\/([^/]+)\/evidence$/, '/api/v1/runs/{runId}/evidence'],
+  [/^\/api\/v1\/dispatches\/([^/]+)$/, '/api/v1/dispatches/{operationId}'],
+  [/^\/api\/v1\/cases\/([^/]+)$/, '/api/v1/cases/{caseId}'],
+]
+
+function match(path: string, method: string): { id: OperationId; operation: Operation; runId: string | undefined; target: string | undefined } {
+  const found = templates.map(([pattern, template]) => ({ value: pattern.exec(path)?.[1], template })).find(({ value }) => value)
+  const operation = contract.paths[found?.template ?? path]?.[method.toLowerCase() as 'get' | 'post']
   if (!operation) {
     problems.push(`${method} ${path} is not in the contract`)
     throw new TypeError('Failed to fetch')
   }
-  return { id: operation.operationId as OperationId, operation, runId: run }
+  const target = found ? decodeURIComponent(found.value ?? '') : undefined
+  return { id: operation.operationId as OperationId, operation, runId: found?.template.includes('{runId}') ? target : undefined, target }
 }
 
 function check(id: OperationId, operation: Operation, reply: Answer): void {

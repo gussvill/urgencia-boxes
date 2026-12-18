@@ -44,7 +44,8 @@ export interface Contract {
 /** The public operations that the console calls. */
 const used = [
   'getBootstrap', 'createSession', 'startScenario', 'readQueue', 'recordEvent', 'importEvents', 'readHistory',
-  'readAlerts', 'advanceClock', 'readEvidence',
+  'readAlerts', 'advanceClock', 'readEvidence', 'startDispatch', 'readDispatch', 'controlDispatch', 'urgenciaSetSimulation',
+  'runCase',
 ]
 
 export const contractFile = resolve(import.meta.dirname, '../../contracts/urgencia.openapi.yaml')

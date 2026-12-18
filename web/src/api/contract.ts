@@ -24,6 +24,19 @@ export type Clock = {
   now: string
 }
 
+export type Dispatch = {
+  operationId: string
+  status: 'processing' | 'reserved' | 'pending' | 'cancelled' | 'transport_pending'
+  attempts: number
+  box: string | null
+  reservations: number
+  resultVersion: number
+  resolution: Resolution
+  closureId?: string
+  errorCode?: string
+  blockedReason?: HoldReason
+}
+
 export type Error = {
   code: string
   message?: string
@@ -121,6 +134,8 @@ export type HistoryTransition = {
   reason: string
   correlationId: string
 }
+
+export type HoldReason = 'circuit_open' | 'manual_pause'
 
 export type ImportLine = {
   line: number
@@ -313,6 +328,52 @@ export interface Operations {
     body: undefined
     response: Evidence
   }
+  startDispatch: {
+    params: undefined
+    body: {
+      expectedRunId: string
+      expectedRevision: number
+    }
+    response: {
+      operationId: string
+    }
+  }
+  readDispatch: {
+    params: { operationId: string }
+    body: undefined
+    response: Dispatch
+  }
+  controlDispatch: {
+    params: undefined
+    body: {
+      action: 'pause' | 'outage' | 'restore' | 'reconcile' | 'resume' | 'reauthorize'
+      operationId?: string
+      closureId?: string
+    }
+    response: {
+      paused: boolean
+      operationId?: string
+      authorizationId?: string
+      probePerformed?: true
+    }
+  }
+  urgenciaSetSimulation: {
+    params: undefined
+    body: {
+      mode: SimulationMode
+      operationId?: string
+    }
+    response: {
+      mode: SimulationMode
+    }
+  }
+  runCase: {
+    params: { caseId: string }
+    body: Record<string, never>
+    response: {
+      runId: string
+    }
+  }
 }
 
 export const operations = {
@@ -395,5 +456,45 @@ export const operations = {
     contentType: undefined,
     csrf: false,
     idempotent: false,
+  },
+  startDispatch: {
+    method: 'POST',
+    path: '/api/v1/dispatches',
+    success: 202,
+    contentType: 'application/json',
+    csrf: true,
+    idempotent: true,
+  },
+  readDispatch: {
+    method: 'GET',
+    path: '/api/v1/dispatches/{operationId}',
+    success: 200,
+    contentType: undefined,
+    csrf: false,
+    idempotent: false,
+  },
+  controlDispatch: {
+    method: 'POST',
+    path: '/api/v1/control',
+    success: 200,
+    contentType: 'application/json',
+    csrf: true,
+    idempotent: true,
+  },
+  urgenciaSetSimulation: {
+    method: 'POST',
+    path: '/api/v1/simulation',
+    success: 200,
+    contentType: 'application/json',
+    csrf: true,
+    idempotent: true,
+  },
+  runCase: {
+    method: 'POST',
+    path: '/api/v1/cases/{caseId}',
+    success: 202,
+    contentType: 'application/json',
+    csrf: true,
+    idempotent: true,
   },
 } as const

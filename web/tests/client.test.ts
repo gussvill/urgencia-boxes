@@ -31,6 +31,24 @@ describe('the client of the service', () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/runs/run-7/evidence')
   })
 
+  it('writes the operation in the path', async () => {
+    respond('{}', { status: 200 })
+    await call('readDispatch', { params: { operationId: 'op-21' } })
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/dispatches/op-21')
+  })
+
+  it('writes the case in the path', async () => {
+    respond('{"runId":"run-9"}', { status: 202 })
+    await call('runCase', { params: { caseId: 'CA5' }, body: {}, csrfToken: 'csrf', key: 'key-3' })
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/cases/CA5')
+  })
+
+  it('takes the wait of a refusal from its document when the header is missing', async () => {
+    respond('{"code":"probe_not_due","retryAfterSeconds":17}', { status: 409 })
+    const failure = await failureOf(call('controlDispatch', { body: { action: 'reconcile' }, csrfToken: 'csrf', key: 'key-2' }))
+    expect(failure).toMatchObject({ status: 409, code: 'probe_not_due', retryAfter: 17, uncertain: false })
+  })
+
   it('reads the code, the message, the reference and the wait of a refusal', async () => {
     respond('{"code":"write_quota","message":"Demasiadas acciones","traceId":"trace-1"}', { status: 429, headers: { 'Retry-After': '30' } })
     const failure = await failureOf(advance())
