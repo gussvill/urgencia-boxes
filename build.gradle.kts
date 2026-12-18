@@ -1,11 +1,17 @@
 import info.solidsoft.gradle.pitest.PitestPluginExtension
 import info.solidsoft.gradle.pitest.PitestTask
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.Locale
 import java.util.concurrent.Executors
 import javax.inject.Inject
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.tasks.options.Option
+import org.gradle.build.event.BuildEventsListenerRegistry
+import org.gradle.tooling.events.FinishEvent
+import org.gradle.tooling.events.OperationCompletionListener
+import org.gradle.tooling.events.task.TaskFinishEvent
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -15,6 +21,35 @@ plugins {
     id("org.jetbrains.kotlinx.kover") version "0.9.11"
     id("info.solidsoft.pitest") version "1.19.0" apply false
 }
+
+// QA-001: the time each task of the build took, so that the log of a run shows where its time limit goes. The list
+// is printed once, when the build ends, in the order the tasks started; a line printed while tasks run would land
+// under the header of the running task.
+abstract class TaskTimes : BuildService<BuildServiceParameters.None>, OperationCompletionListener, AutoCloseable {
+    private val ended = ConcurrentLinkedQueue<Triple<String, Long, Long>>()
+
+    override fun onFinish(event: FinishEvent) {
+        if (event !is TaskFinishEvent) return
+        ended.add(Triple(event.descriptor.taskPath, event.result.startTime, event.result.endTime))
+    }
+
+    override fun close() {
+        if (ended.isEmpty()) return
+        val first = ended.minOf { it.second }
+        println("task-times: the tasks ran for %.1f s".format(Locale.ROOT, (ended.maxOf { it.third } - first) / 1000.0))
+        ended.filter { it.third - it.second >= 1000 }.sortedBy { it.second }.forEach { (path, start, end) ->
+            val seconds = listOf(end - start, start - first).map { it / 1000.0 }
+            println("task-times: %7.1f s from %6.1f s %s".format(Locale.ROOT, seconds[0], seconds[1], path))
+        }
+    }
+}
+
+/** Where a script tells Gradle what it wants to hear of the tasks of the build. */
+abstract class BuildEvents @Inject constructor(val registry: BuildEventsListenerRegistry)
+
+objects.newInstance<BuildEvents>().registry.onTaskCompletion(
+    gradle.sharedServices.registerIfAbsent("taskTimes", TaskTimes::class) {},
+)
 
 subprojects {
     apply(plugin = "org.jetbrains.kotlin.jvm")
