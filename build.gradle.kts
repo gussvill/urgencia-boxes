@@ -766,13 +766,20 @@ tasks.register<Exec>("infrastructureTest") {
     doNotTrackState("A live rehearsal must run every time")
 }
 
-// URG-006: what a clean clone of the commit holds, read from its files without building anything.
+// URG-006: what a clean clone holds and which images exist, read from files. Neither suite builds or starts anything.
 tasks.register<Exec>("cleanCloneTest") {
     group = "verification"
     description = "Clone the commit and check that it has what its build needs and names no local or private material"
     commandLine("python3", "-B", "qa/tests/clean_clone.py")
     // The clone is made from the commit, which Gradle does not track as an input.
     doNotTrackState("A clean clone must be made every time")
+}
+
+tasks.register<Exec>("imageInventoryTest") {
+    group = "verification"
+    description = "Compare the images that Compose, the Dockerfiles and the publication use with docs/imagenes.md"
+    commandLine("python3", "-B", "qa/tests/image_inventory.py")
+    doNotTrackState("The inventory is read from the whole tree")
 }
 
 // QA-001: architecture rules of the three services, run by their own Test tasks (tag architecture).

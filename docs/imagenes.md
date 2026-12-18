@@ -1,0 +1,35 @@
+# Inventario de imágenes
+
+Estas son todas las imágenes que el repositorio construye o ejecuta, ni una más ni una menos. Las cuatro propias del producto se construyen aquí con `scripts/build-images.sh` y Compose nunca las descarga (`pull_policy: never`). Toda imagen que viene de un registro está fijada por versión y por digest sha256, así que su etiqueta no puede cambiar de contenido.
+
+`imageInventoryTest` (`qa/tests/image_inventory.py`, sin red y sin el demonio de Docker) compara esta tabla con los archivos de Compose, también como Docker Compose los resuelve, los Dockerfile, `scripts/build-images.sh`, `infra/plan.json` (lo que sube la publicación y el revisor que usa) y la lista de imágenes que `docs/setup.md` manda traer. Falla si sobra o falta una imagen, si una imagen de un registro no lleva versión y digest o usa una etiqueta como `latest`, si la base de una imagen propia no es la de su Dockerfile o si una clase no corresponde al uso. Para repetirla sola:
+
+```sh
+./gradlew imageInventoryTest
+```
+
+## Clases
+
+- `propia`: imagen del producto que construye `scripts/build-images.sh` desde su Dockerfile.
+- `tercero`: imagen de un registro que ejecuta Docker Compose.
+- `base`: imagen de un registro sobre la que se construye una imagen propia.
+- `publicación`: imagen que solo prepara `infra/publish.py` para la máquina publicada en AWS.
+- `herramienta`: imagen de un registro que usa la publicación para revisar las demás.
+
+## Imágenes
+
+| Imagen | Clase | Origen | Base | Uso |
+| --- | --- | --- | --- | --- |
+| `urgency-web:local` | propia | `web/Dockerfile` | `nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90` | Consola y proxy público: servicio `web` de `compose.yaml` y observador de `qa/newman/compose.qa.yaml` |
+| `urgency-app:local` | propia | `app/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Urgencia: servicio `app` |
+| `urgency-assignments:local` | propia | `assignments/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Asignaciones: servicio `assignments` |
+| `urgency-beds:local` | propia | `beds/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Camas: servicios `beds` y `beds-official` (perfil `official-qa`) |
+| `postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1` | tercero | Docker Hub | — | Base de datos: servicio `db` |
+| `apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69` | tercero | Docker Hub | — | Broker de eventos: servicio `kafka` (perfil `kafka`) |
+| `nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90` | base | Docker Hub | — | Base de `urgency-web:local` |
+| `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | base | Docker Hub | — | Base de las tres imágenes Kotlin |
+| `urgency-deploy:local` | publicación | `infra/Dockerfile` | `scratch` | Archivos que la máquina publicada copia; no ejecuta nada |
+| `urgency-postgres:local` | publicación | copia de `postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1` | — | Servicio `db` de `infra/compose.cloud.yaml`: la máquina no llega al registro y carga esta copia |
+| `ghcr.io/aquasecurity/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222` | herramienta | GitHub Container Registry | — | Revisión de vulnerabilidades de las imágenes antes de publicarlas (`infra/plan.json`) |
+
+Las imágenes propias no tienen digest en el repositorio: se construyen en cada equipo a partir del mismo commit. La publicación registra el digest de cada imagen construida al subirla, como explica `docs/aws.md`.
