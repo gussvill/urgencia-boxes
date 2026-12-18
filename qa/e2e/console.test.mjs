@@ -9,7 +9,7 @@ import { after, before, describe, it } from 'node:test'
 import { address, createProduct, launchBrowser } from './product.mjs'
 import {
   advanceUntil, alerts, button, chooseFile, confirm, covered, draft, evidenceOf, eventually, factOf, factsOf, goTo, importFile,
-  lastResult, openShift, read, record, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, visit, watch,
+  keyboard, lastResult, openShift, read, record, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, touch, visit, watch,
 } from './screen.mjs'
 
 const uncertain = 'No sabemos si el servicio aplicó esta acción.'
@@ -89,14 +89,14 @@ describe('Console over the running product', () => {
   }
 
   /** The screen, the queue and the alerts of the service at one cut, all against the values the test writes down. */
-  async function compareCut(context, page, cut) {
-    await goTo(page, 'Reloj y alertas')
+  async function compareCut(context, page, cut, go = goTo) {
+    await go(page, 'Reloj y alertas')
     await eventually(async () => assert.deepEqual(await alerts(page), cut.alerts.map((alert) => `Exceso del objetivo · ${alert}`)))
     const { items } = await read(context, 'alerts')
     assert.equal(items.length, cut.alerts.length)
     const queue = await read(context, 'queue')
     assert.deepEqual(queue.items.map((item) => [item.patientId, item.category, item.waitSeconds, item.excessSeconds]), cut.service)
-    await goTo(page, 'Cola')
+    await go(page, 'Cola')
     await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), cut.screen))
   }
 
@@ -540,6 +540,7 @@ describe('Console over the running product', () => {
   journey('W7 runs the cases from the console, reads their evidence and keeps every execution apart', async (context) => {
     const page = await openShift(context)
     const runs = []
+    const startedRun = (await read(context, 'queue')).runId
     for (const [index, id] of ['CA1', 'CA2', 'CA3', 'CA4', 'R7'].entries()) {
       await runCase(page, titles[id])
       const region = evidenceOf(page, id, index + 1)
@@ -790,6 +791,349 @@ describe('Console over the running product', () => {
     await page.keyboard.press('Enter')
     await seen(text(page, 'El reloj del turno marca 16-12-2026 00:00:01.'))
   })
+
+  /** An instant of the service as the console writes it, in the zone of Santiago, which in December is three hours behind UTC. */
+  const wallOf = (instant) => {
+    const [date, time] = new Date(Date.parse(instant) - 3 * 3_600_000).toISOString().slice(0, 19).split('T')
+    return `${date.split('-').reverse().join('-')} ${time}`
+  }
+
+  /** The head of the shift as the console shows it, against the queue that the service answers. */
+  const agreeOnHead = (context, page, kind) => eventually(async () => {
+    const queue = await read(context, 'queue')
+    assert.deepEqual(await factsOf(page.locator('main > header')), {
+      'Hora del turno': wallOf(queue.simulatedAt), 'Tipo de turno': kind, Revisión: String(queue.revision),
+    })
+  })
+
+  /**
+   * The three indicators of the recovery, against the state that the service reports and, when the test has one, the
+   * state that it expects.
+   */
+  async function agreeOnRecovery(context, page, expected) {
+    const [mode, paused, open] = await controls(context)
+    if (expected) assert.deepEqual([mode, paused, open], expected)
+    await eventually(async () => assert.deepEqual(await indicators(page), [
+      mode === 'offline' ? 'Activa' : 'No activa', paused ? 'Activa' : 'No activa', open ? 'Abierta' : 'Cerrada',
+    ]))
+  }
+
+  const waitingLine = elevenOhFive.screen.map(([position, patient, category, , , , box]) => [position, patient, category, box])
+
+  /** What each case of the criteria must observe, as the criteria give it and not as the service reads it. */
+  const criteria = {
+    CA1: { checks: { order: 'PAC-103,PAC-104,PAC-101,PAC-102', categories: '2,3,3,4' }, visits: 4, orders: [0, 0], queue: waitingLine },
+    CA2: {
+      checks: {
+        patientId: 'PAC-104', category: '3', originalCategory: '4', waitSeconds: '14700', escalations: '1',
+        reason: 'escalada de C4 a C3: espera 245 min > 2 x 120 min',
+      },
+      visits: 4,
+      orders: [0, 0],
+      queue: waitingLine,
+    },
+    CA3: { checks: { duplicates: '1', visits: '1', transitions: '2', overdueAlerts: '1' }, visits: 1, orders: [0, 0] },
+    CA4: { checks: { rejected: '1', waitingTriage: '1', transitions: '1' }, visits: 0, orders: [0, 0] },
+    CA5: {
+      checks: { attempts: '3', retries: '2', distinctKeys: '1', reservations: '1', pendingAlerts: '0', status: 'reserved' },
+      visits: 1,
+      orders: [3, 2],
+    },
+    CA6: {
+      checks: {
+        attempts: '3', retries: '2', distinctKeys: '1', reservations: '0', pendingAlerts: '1', status: 'pending', resolution: 'uncertain',
+        visible: 'true',
+      },
+      visits: 1,
+      orders: [3, 2],
+    },
+  }
+
+  /** The evidence of a case on the screen, against the evidence that the service keeps and the values of the criteria. */
+  async function agreeOnCase(context, page, id, number) {
+    const wanted = criteria[id]
+    const region = evidenceOf(page, id, number)
+    await seen(text(region, 'Aprobado'), slow)
+    const run = await currentRun(context)
+    const checks = Object.entries(wanted.checks)
+    await eventually(async () => {
+      const evidence = await read(context, `runs/${run}/evidence`)
+      assert.deepEqual([evidence.status, evidence.caseId, evidence.source, evidence.mode], ['passed', id, 'case', 'live'])
+      assert.deepEqual(evidence.checks.map(({ name, expected, observed, passed }) => [name, expected, observed, passed]),
+        checks.map(([name, value]) => [name, value, value, true]))
+      const { metrics } = evidence.history
+      assert.deepEqual([evidence.queue.items.length, metrics.attempts, metrics.retries], [wanted.visits, ...wanted.orders])
+
+      const shown = await rows(page, 'Esperado y observado')
+      assert.deepEqual(shown.map(([name, expected, observed, matches]) => [name.match(/\((\w+)\)$/)?.[1], expected, observed, matches]),
+        checks.map(([name, value]) => [name, value, value, 'Sí']))
+      assert.deepEqual(shown.map((cells) => cells.slice(1)), evidence.checks.map(({ expected, observed }) => [expected, observed, 'Sí']))
+      const facts = await factsOf(region)
+      assert.deepEqual([facts.Caso, facts.Turno, facts.Revisión, facts.Resultado], [id, run, String(evidence.revision), 'Aprobado'])
+      assert.deepEqual(await factsOf(region, 1), {
+        'Visitas en la cola': String(wanted.visits),
+        Alertas: String(evidence.alerts.items.length),
+        Transiciones: String(evidence.history.transitions.length),
+        'Intentos de reserva': String(wanted.orders[0]),
+        Reintentos: String(wanted.orders[1]),
+      })
+    })
+    await seen(text(region, 'Sin diferencias: lo observado coincide con lo esperado.'))
+    if (wanted.queue) assert.deepEqual(await rows(page, 'Cola de la ejecución'), wanted.queue)
+    return run
+  }
+
+  /** What each case leaves in the views that a person reads next, read with the same hands. */
+  const afterCase = {
+    async CA1(context, page, device) {
+      await compareCut(context, page, elevenOhFive, (here, view) => device.goTo(here, view))
+      assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], `16-12-2026 ${elevenOhFive.time}`)
+      await device.goTo(page, 'Actividad')
+      const { metrics } = await read(context, 'history')
+      assert.deepEqual([metrics.overdueVisits, metrics.excessSeconds], [3, 9_900])
+      assert.deepEqual(
+        [await factOf(page, 'Visitas que superaron su objetivo').textContent(), await factOf(page, 'Exceso acumulado').textContent()],
+        ['3', '165 min'],
+      )
+    },
+    async CA2(context, page, device) {
+      await compareCut(context, page, elevenOhFive, (here, view) => device.goTo(here, view))
+      await device.press(page, 'button', 'PAC-104')
+      await seen(text(page, 'escalada de C4 a C3: espera 245 min > 2 x 120 min'))
+    },
+    async CA3(context, page, device) {
+      await device.goTo(page, 'Cola')
+      const { items } = await read(context, 'queue')
+      assert.deepEqual(items.map((item) => item.patientId), ['PAC-101'])
+      await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row[1]), ['PAC-101']))
+      await device.goTo(page, 'Actividad')
+      await eventually(async () => {
+        const kinds = (await rows(page, 'Otras anotaciones')).map(([, kind]) => kind)
+        assert.equal(kinds.filter((kind) => kind === 'Duplicado').length, 1)
+      })
+    },
+    async CA4(context, page, device) {
+      await device.goTo(page, 'Cola')
+      const queue = await read(context, 'queue')
+      assert.deepEqual([queue.items, queue.waitingTriage.map((person) => person.patientId)], [[], ['PAC-104']])
+      await seen(button(page, 'Preparar triage de PAC-104'))
+      assert.deepEqual(await rows(page, 'Cola de espera'), [])
+      await device.goTo(page, 'Actividad')
+      await eventually(async () => {
+        const refused = (await rows(page, 'Otras anotaciones')).filter(([, kind]) => kind === 'Rechazado')
+        assert.deepEqual(refused.map(([, , patient]) => patient), ['PAC-104'])
+      })
+    },
+    async CA5(context, page, device) {
+      await device.goTo(page, 'Camas')
+      await eventually(async () => {
+        const [only, ...others] = await requestsOf(page)
+        assert.deepEqual([others.length, only?.slice(1, 4)], [0, ['PAC-103', '3', 'Reserva confirmada']])
+        assert.match(only[4], /^BOX-[A-Za-z0-9-]+, titular PAC-103$/)
+        assert.equal(only[5], 'Sin aviso')
+      }, slow)
+      assert.equal(await factOf(page, 'Modo actual').textContent(), 'Falla dos veces y luego responde')
+      const queue = await read(context, 'queue')
+      assert.deepEqual([queue.simulationMode, queue.items.length, queue.items[0].boxStatus], ['fail_twice', 1, 'reserved'])
+      assert.deepEqual((await alertsOf(context)).filter((alert) => alert.type === 'pending_box'), [])
+      await device.goTo(page, 'Actividad')
+      assert.deepEqual([await factOf(page, 'Intentos de reserva').textContent(), await factOf(page, 'Reintentos').textContent()], ['3', '2'])
+    },
+    async CA6(context, page, device) {
+      await device.goTo(page, 'Camas')
+      await eventually(async () => {
+        const [only, ...others] = await requestsOf(page)
+        assert.deepEqual([others.length, only?.slice(1, 5)], [
+          0,
+          ['PAC-103', '3', 'Incierta: no se sabe si Camas reservó el box. No se infiere ausencia ni una caída general.', 'Pendiente: PAC-103 no tiene un box confirmado'],
+        ])
+        assert.match(only[5], /^Pendiente de box · PAC-103 · /)
+      }, slow)
+      assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión')
+      assert.equal(await page.getByRole('button', { name: /cierre|reautoriz|ausencia/i }).count(), 0)
+      assert.equal((await alertsOf(context)).filter((alert) => alert.type === 'pending_box').length, 1)
+      await device.goTo(page, 'Reloj y alertas')
+      await eventually(async () => assert.equal((await alerts(page)).filter((alert) => alert.startsWith('Pendiente de box')).length, 1))
+      await device.goTo(page, 'Recuperación')
+      await agreeOnRecovery(context, page)
+      assert.equal((await controls(context))[0], 'offline')
+    },
+  }
+
+  /**
+   * SCN-010. An evaluator opens a shift, registers events, moves the clock, causes the failures of Camas, recovers and
+   * runs the six cases of the criteria with the hands that a device gives. After each action the screen says what the
+   * service says and what the criteria expect.
+   */
+  async function operate(context, device) {
+    await device.watch(context)
+    const page = await visit(context)
+    await device.open(page)
+    await agreeOnHead(context, page, 'Operación en vivo')
+    await seen(text(page, 'La cola está vacía.'))
+    const opened = await read(context, 'queue')
+    assert.deepEqual([opened.mode, opened.items, opened.waitingTriage, opened.inCare, opened.pendingOperations], ['live', [], [], [], []])
+    assert.deepEqual(await controls(context), ['normal', false, false])
+
+    // The arrival of a patient, and her triage a moment later, with the fields of the form written one by one.
+    await device.goTo(page, 'Eventos')
+    await device.write(page, 'Paciente', 'PAC-103')
+    await device.write(page, 'Fecha y hora del turno', '2026-12-16 01:00:00')
+    await device.press(page, 'button', 'Confirmar llegada')
+    await seen(text(lastResult(page), 'Aceptado: llegada de PAC-103.'))
+    const arrived = await read(context, 'queue')
+    assert.deepEqual(arrived.waitingTriage.map((person) => person.patientId), ['PAC-103'])
+    assert.equal((await read(context, 'history')).transitions.length, 1)
+    await device.goTo(page, 'Cola')
+    await seen(button(page, 'Preparar triage de PAC-103'))
+    await agreeOnHead(context, page, 'Operación en vivo')
+    assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], '16-12-2026 01:00:00')
+
+    await device.goTo(page, 'Eventos')
+    await device.choose(page, 'Tipo de evento', 'Triage')
+    await device.write(page, 'Paciente', 'PAC-103')
+    await device.choose(page, 'Categoría', 'C2')
+    await device.write(page, 'Fecha y hora del turno', '2026-12-16 01:00:00')
+    await device.press(page, 'button', 'Confirmar triage')
+    await seen(text(lastResult(page), 'Aceptado: triage de PAC-103.'))
+    const triaged = await read(context, 'queue')
+    const [queued] = triaged.items
+    assert.deepEqual(
+      [triaged.items.length, triaged.waitingTriage.length, queued.patientId, queued.category, queued.targetSeconds, queued.waitSeconds, queued.excessSeconds],
+      [1, 0, 'PAC-103', 2, 600, 0, 0],
+    )
+    assert.equal((await read(context, 'history')).transitions.length, 2)
+    await device.goTo(page, 'Cola')
+    await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), [
+      ['1', 'PAC-103', 'C2', '0 min', '10 min', 'Dentro del objetivo', 'Sin box', 'Siguiente elegible'],
+    ]))
+    assert.equal(triaged.nextEligibleVisitId, queued.visitId)
+
+    // The clock moves by seconds, by a step and until an hour. A visit is over its target one second after it, not before.
+    await device.goTo(page, 'Reloj y alertas')
+    const clockIs = async (time) => {
+      await seen(text(page, `El reloj del turno marca 16-12-2026 ${time}.`))
+      assert.equal(wallOf((await read(context, 'queue')).simulatedAt), `16-12-2026 ${time}`)
+    }
+    await device.write(page, 'Segundos', '300')
+    await device.press(page, 'button', 'Avanzar segundos')
+    await clockIs('01:05:00')
+    await device.press(page, 'button', 'Avanzar 5 minutos')
+    await clockIs('01:10:00')
+    await seen(text(page, 'El turno no tiene alertas.'))
+    assert.deepEqual(await alertsOf(context), [])
+    await device.press(page, 'button', 'Avanzar 1 segundo')
+    await clockIs('01:10:01')
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await device.write(page, 'Avanzar hasta', '2026-12-16 03:00:00')
+    await device.press(page, 'button', 'Avanzar hasta esa hora')
+    await clockIs('03:00:00')
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    assert.deepEqual((await alertsOf(context)).map((alert) => [alert.type, alert.patientId, wallOf(alert.at)]), [
+      ['overdue', 'PAC-103', '16-12-2026 01:10:01'],
+    ])
+    await device.goTo(page, 'Cola')
+    await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), [
+      ['1', 'PAC-103', 'C2', '120 min', '10 min', '+110 min', 'Sin box', 'Siguiente elegible'],
+    ]))
+    assert.deepEqual((await read(context, 'queue')).items.map((item) => [item.waitSeconds, item.excessSeconds]), [[7200, 6600]])
+    await agreeOnHead(context, page, 'Operación en vivo')
+
+    // The outage, the pause, the restoration, the reconciliation and the explicit resumption.
+    await device.goTo(page, 'Recuperación')
+    await agreeOnRecovery(context, page, ['normal', false, false])
+    await device.press(page, 'button', 'Activar la caída')
+    await seen(text(page, 'Caída simulada activa. La pausa no está activa.'))
+    await agreeOnRecovery(context, page, ['offline', false, false])
+    await device.press(page, 'button', 'Pausar despachos')
+    await seen(text(page, 'Despachos en pausa. La caída y la protección no cambiaron.'))
+    await agreeOnRecovery(context, page, ['offline', true, false])
+    await device.press(page, 'button', 'Restaurar el servicio')
+    await seen(text(page, 'Servicio restablecido. La protección no se cierra por restaurar. La pausa sigue activa.'))
+    await agreeOnRecovery(context, page, ['normal', true, false])
+    const reconciled = page.waitForResponse((answer) => answer.url().endsWith('/api/v1/control') && answer.request().postData().includes('reconcile'))
+    await device.press(page, 'button', 'Conciliar')
+    assert.equal((await reconciled).status(), 200)
+    await agreeOnRecovery(context, page, ['normal', true, false])
+    assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
+
+    await device.press(page, 'button', 'Reanudar despachos')
+    await seen(page.getByRole('group', { name: 'Confirmar la reanudación', exact: true }))
+    await device.leave(page)
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Reanudar despachos')
+    assert.equal((await read(context, 'queue')).paused, true)
+    await device.press(page, 'button', 'Reanudar despachos')
+    await device.press(page, 'button', 'Reanudar los despachos')
+    await seen(text(page, 'Despachos reanudados para las visitas elegibles. Las dudas siguen bloqueadas y nada se duplica.'))
+    await agreeOnRecovery(context, page, ['normal', false, false])
+    assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
+
+    // The simulator of Camas is the other way to fail, and restoring the service does not end it.
+    await device.goTo(page, 'Camas')
+    await device.choose(page, 'Modo del simulador', 'Sin conexión')
+    await device.press(page, 'button', 'Aplicar el modo')
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión'))
+    await device.goTo(page, 'Recuperación')
+    await agreeOnRecovery(context, page, ['offline', false, false])
+    await device.press(page, 'button', 'Restaurar el servicio')
+    const stays = 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'
+    await seen(text(page, stays))
+    await agreeOnRecovery(context, page, ['offline', false, false])
+    assert.deepEqual(await page.locator('p.result:visible').allTextContents(), [stays])
+    await device.goTo(page, 'Camas')
+    await device.choose(page, 'Modo del simulador', 'Normal')
+    await device.press(page, 'button', 'Aplicar el modo')
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Normal'))
+    await device.goTo(page, 'Recuperación')
+    await agreeOnRecovery(context, page, ['normal', false, false])
+
+    // The six cases, each one in a shift of its own, and then the executions of this tab side by side.
+    const runs = []
+    const startedRun = (await read(context, 'queue')).runId
+    for (const [index, id] of ['CA1', 'CA2', 'CA3', 'CA4', 'CA5', 'CA6'].entries()) {
+      await device.goTo(page, 'Casos')
+      await device.pick(page, titles[id])
+      await device.press(page, 'button', 'Ejecutar el caso elegido')
+      if (index === 0) {
+        // The first time the person thinks it over: leaving the question runs nothing and gives the focus back.
+        await seen(page.getByRole('group', { name: 'Confirmar la ejecución de CA1', exact: true }))
+        await device.leave(page)
+        assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Ejecutar el caso elegido')
+        assert.equal((await read(context, 'queue')).runId, startedRun)
+        await device.press(page, 'button', 'Ejecutar el caso elegido')
+      }
+      await device.press(page, 'button', 'Ejecutar y dejar este turno')
+      runs.push(await agreeOnCase(context, page, id, index + 1))
+      await agreeOnHead(context, page, 'Caso de los criterios, ejecución aislada')
+      await afterCase[id](context, page, device)
+    }
+    assert.equal(new Set(runs).size, 6)
+
+    await device.goTo(page, 'Casos')
+    assert.deepEqual((await rows(page, 'Ejecuciones de esta pestaña')).map(([number, id, run]) => [number, id, run]),
+      runs.map((run, index) => [String(index + 1), `CA${index + 1}`, run]))
+    await device.press(page, 'button', 'Ver la ejecución 1')
+    const first = evidenceOf(page, 'CA1', 1)
+    await seen(text(first, 'Aprobado'))
+    assert.equal((await factsOf(first)).Turno, runs[0])
+    await device.press(page, 'button', 'Comparar ejecuciones')
+    const evidences = await Promise.all(runs.map((run) => read(context, `runs/${run}/evidence`)))
+    await eventually(async () => assert.deepEqual(await rows(page, 'Comparación de ejecuciones'), evidences.map((evidence, index) => {
+      const total = Object.keys(criteria[evidence.caseId].checks).length
+      return [String(index + 1), evidence.caseId, runs[index], 'Aprobado', `${total} de ${total}`, 'Ninguna']
+    })))
+    assert.deepEqual(evidences.map((evidence) => evidence.checks.filter(({ passed }) => passed).length),
+      evidences.map((evidence) => evidence.checks.length))
+    await device.find(page, 'link', 'Exportar la evidencia')
+    assert.equal(await page.getByRole('link', { name: 'Exportar la evidencia', exact: true }).getAttribute('download'), 'evidencia-CA1-ejecucion-1.json')
+    await device.verify(page)
+  }
+
+  journey('SCN-010 an evaluator with the keyboard only operates events, the clock, failures, recovery and the six cases',
+    (context) => operate(context, keyboard))
+
+  journey('SCN-010 an evaluator with a finger on a screen of 320 pixels operates the same with taps',
+    (context) => operate(context, touch), { viewport: { width: 320, height: 640 }, hasTouch: true })
 
   for (const [name, options] of [
     ['a width of 320 pixels', { viewport: { width: 320, height: 640 } }],
