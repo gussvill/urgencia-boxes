@@ -500,7 +500,10 @@ def check(name, folder=None):
         # Each one claims another address. The content network adds the real one after it, and that is the one that counts.
         forged = [visit("/api/v1/sessions", "POST", headers=(f"X-Forwarded-For: 198.51.100.{number}",))[0] for number in range(1, 31)]
         print("Claiming other addresses: " + ", ".join(f"{forged.count(code)} x {code}" for code in sorted(set(forged), key=str)))
-        report([("This network reaches the limit: 429", 429 in codes), ("An invented address does not escape it: 429", set(forged) == {429})],
+        # The limit gives one opening back every three seconds, so a few pass while these are sent, each in under a second.
+        # An invented address that escaped it would start with ten openings of its own, and none would reach 429.
+        report([("This network reaches the limit: 429", 429 in codes),
+                ("An invented address does not escape it: at least 20 of 30 in 429", forged.count(429) >= 20)],
                "The limit of openings does not count the real address of each visitor")
     elif name == "private":
         report([(f"{path}: 403 or 404", visit(path)[0] in (403, 404)) for path in PRIVATE_ROUTES], "An internal route answers from outside")

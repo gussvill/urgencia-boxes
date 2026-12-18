@@ -1351,9 +1351,10 @@ class GuideTest(InfrastructureCase):
         outputs = {"PublicUrl": "https://" + PUBLIC_HOST, "MachineId": "simulated-Machine", "MachineAddress": "simulated-Machine-PublicIp"}
         stacks = {"demo": {"parameters": {"Power": "on", "PublicAccess": "enabled"}, "outputs": outputs, "keys": []},
                   "foundation": {"parameters": {}, "outputs": {"Store": "simulated-Store", "Logs": "simulated-Logs"}, "keys": ["Key"]}}
-        state = {"stacks": stacks, "changes": {}, "objects": {}, "keys": {"simulated-Key": "Enabled"}, "plan": None, "label": None, "posts": 0,
-                 "openings": [], "sessions": {}}
-        (self.events.parent / "state.json").write_text(json.dumps(state))
+        state = {"stacks": stacks, "changes": {}, "objects": {}, "keys": {"simulated-Key": "Enabled"}, "plan": None, "label": None, "clock": 0,
+                 "limits": {}, "openings": [], "sessions": {}}
+        path = self.events.parent / "state.json"
+        path.write_text(json.dumps(state))
 
         def check(*arguments, **changes):
             result = self.publish(*arguments, **changes)
@@ -1361,10 +1362,21 @@ class GuideTest(InfrastructureCase):
         limit, private = "The limit of openings does not count the real address of each visitor", str(self.private)
         self.assertEqual(check("check", "open"), (0, ""))
         self.assertEqual(check("check", "private"), (0, ""))
-        # Without a limit, and with one that an invented address escapes.
-        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="none"), (1, limit))
-        self.assertEqual(check("check", "limit", SIMULATED_LIMIT="first"), (1, limit))
-        self.assertEqual(check("check", "limit"), (0, ""))
+
+        def limited(**changes):
+            rested = json.loads(path.read_text())
+            rested["clock"] += 60000  # A minute later the limit is full again.
+            path.write_text(json.dumps(rested))
+            result = self.publish("check", "limit", **changes)
+            return result.returncode, result.stdout.splitlines()[1], result.stderr.strip()
+        # Without a limit, and with one that an invented address escapes, none of those reaches 429. With the limit, one opening
+        # comes back every three seconds, so sent one every half second a few pass. Slower than one a second more than ten
+        # pass, and the check can no longer vouch for the limit.
+        for changes, code, forged in (({"SIMULATED_LIMIT": "none"}, 1, "30 x 403"), ({"SIMULATED_LIMIT": "first"}, 1, "30 x 403"),
+                                      ({"SIMULATED_PACE": "500"}, 0, "5 x 403, 25 x 429"), ({"SIMULATED_PACE": "1000"}, 0, "10 x 403, 20 x 429"),
+                                      ({"SIMULATED_PACE": "1100"}, 1, "11 x 403, 19 x 429")):
+            with self.subTest(**changes):
+                self.assertEqual(limited(**changes), (code, "Claiming other addresses: " + forged, limit if code else ""))
         # An order that the machine could not run is reported with its answer.
         self.assertEqual(check("inside", "verify"), (0, ""))
         self.assertEqual(check("inside", "verify", SIMULATED_ORDER="failed"), (1, "The machine could not run verify"))
@@ -1388,7 +1400,6 @@ class GuideTest(InfrastructureCase):
                                                       "With the same label but not created by these stacks, so left alone: 1"])
         # Each request to the store leaves a record that lives three or four days. A refusal looks only at the logs, so asking
         # again every day never leaves the record that the next attempt would find.
-        path = self.events.parent / "state.json"
         records = len(json.loads(path.read_text())["logs"])
         self.assertGreater(records, 0, "The orders above used the store")
         for _ in range(2):

@@ -337,7 +337,7 @@ python3 infra/publish.py inside memory
 | `check open` | `POST` sin sesión ni token | Un rechazo en JSON de Urgencia, no una página de error de CloudFront |
 | `check open` | Ruta interna | 404 |
 | `check open` | Máquina sin pasar por CloudFront | Sin conexión |
-| `check limit` | Treinta `POST` seguidos a `/api/v1/sessions` desde aquí y treinta más, cada uno con otra dirección inventada en `X-Forwarded-For` | Los de aquí llegan a 429 y los que inventan una dirección también |
+| `check limit` | Treinta `POST` seguidos a `/api/v1/sessions` desde aquí y treinta más, cada uno con otra dirección inventada en `X-Forwarded-For` | Los de aquí llegan a 429, y de los que inventan una dirección al menos 20 de 30 también. El límite devuelve una apertura cada 3 segundos, así que algunos 403 son normales; si la dirección inventada lo evitara, ninguno llegaría a 429. Con más de un segundo por envío pasan más de diez y la orden falla aunque el límite funcione: repetirla desde una conexión más rápida |
 | `inside memory` | Memoria de los contenedores | Anotarla. Si cabe con margen en 2 GB, la siguiente fase puede usar una máquina menor |
 
 9. Entre 20 y 40 minutos después de la hora de retiro, comprobar que la máquina desapareció sin que nadie la borrara y por qué camino. La máquina se apaga un cuarto de hora antes y la programación llama a la hora: deben figurar los dos. Si falta uno, el otro fue el único que actuó. Anotarlo y revisar G4 de los [controles](security/OPS-002-controls.md) antes de ENT-04:

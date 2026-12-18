@@ -66,7 +66,8 @@ class Simulation:
         self.program, self.folder = program, Path(os.environ["SIMULATED"])
         self.path = self.folder / "state.json"
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {
-            "stacks": {}, "changes": {}, "objects": {}, "keys": {}, "plan": None, "label": None, "posts": 0, "openings": [], "sessions": {}}
+            "stacks": {}, "changes": {}, "objects": {}, "keys": {}, "plan": None, "label": None, "clock": 0, "limits": {}, "openings": [],
+            "sessions": {}}
 
     def run(self, arguments):
         getattr(self, self.program)(arguments)
@@ -155,12 +156,18 @@ class Simulation:
         if (method, path) == ("POST", "/api/v1/sessions"):
             if headers.get("Content-Type") != "application/json" or options.get("-d") != "{}":
                 return 422, '{"code":"invalid_body"}'
-            # Ten openings at once for each address. A change of the stack takes minutes, and the limit gives them back.
-            # The content network adds the real address after any that the visitor writes.
-            self.state["posts"] += 1
+            # Nginx gives each address ten openings at once and then one every three seconds, in its own arithmetic: 20r/m
+            # is 333 thousandths a second and burst=9 is 9000. A refused opening does not count. The content network adds
+            # the real address after any that the visitor writes. SIMULATED_PACE is the milliseconds between two openings.
+            now = self.state["clock"] = self.state["clock"] + int(os.environ.get("SIMULATED_PACE", "0"))
             limit = os.environ.get("SIMULATED_LIMIT")
-            if self.state["posts"] > 10 and limit != "none" and not (limit == "first" and "X-Forwarded-For" in headers):
-                return 429, '{"code":"session_quota"}'
+            if limit != "none":
+                address = headers["X-Forwarded-For"] if limit == "first" and "X-Forwarded-For" in headers else "here"
+                last, excess = self.state["limits"].get(address, (now, -1000))
+                excess = max(excess - 333 * (now - last) // 1000 + 1000, 0)
+                if excess > 9000:
+                    return 429, '{"code":"session_quota"}'
+                self.state["limits"][address] = [now, excess]
             token = headers.get("X-CSRF-Token")
             if token not in self.state["openings"] or headers.get("Origin") != "https://" + PUBLIC_HOST:
                 return 403, '{"code":"csrf_rejected"}'
@@ -346,7 +353,8 @@ class Simulation:
     def cloudformation_execute_change_set(self, options):
         change = self.state["changes"].pop(options["change-set-name"])
         name, parameters = change["stack"], change["parameters"]
-        self.state["stacks"][name], self.state["posts"] = change, 0
+        # A change of the stack takes minutes, and the limit gives every opening back.
+        self.state["stacks"][name], self.state["limits"] = change, {}
         self.state["keys"].update({"simulated-" + key: "Enabled" for key in change["keys"]})
         detail = [parameters["MonthlyLimitUsd"], parameters["BudgetScope"]] if name == "foundation" else [parameters["Power"], parameters["PublicAccess"]]
         self.event(" ".join([name, change["kind"], *detail]))
