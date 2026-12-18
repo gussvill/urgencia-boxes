@@ -2607,6 +2607,8 @@ paths:
           $ref: '#/components/responses/Http403'
         '404':
           $ref: '#/components/responses/Http404'
+        '503':
+          $ref: '#/components/responses/Http503'
   /internal/v1/operations/{operationId}/results:
     post:
       tags:
@@ -3040,10 +3042,18 @@ paths:
           $ref: '#/components/responses/Http404'
         '409':
           $ref: '#/components/responses/Http409'
+        '413':
+          description: El cuerpo supera 16384 bytes. Código payload_too_large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/Http415'
         '422':
           $ref: '#/components/responses/Http422'
+        '503':
+          $ref: '#/components/responses/Http503'
 components:
   securitySchemes:
     ServiceToken:

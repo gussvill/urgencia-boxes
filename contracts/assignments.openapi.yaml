@@ -112,6 +112,8 @@ paths:
           $ref: '#/components/responses/Http400'
         '403':
           $ref: '#/components/responses/Http403'
+        '413':
+          $ref: '#/components/responses/Http413'
         '415':
           $ref: '#/components/responses/Http415'
         '422':
@@ -206,6 +208,8 @@ paths:
                 incompatible:
                   value:
                     code: identity_mismatch
+        '413':
+          $ref: '#/components/responses/Http413'
         '415':
           $ref: '#/components/responses/Http415'
         '422':
@@ -341,6 +345,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Http503'
       description: Una reserva confirmada se reconoce una vez. Una ausencia solo es definitiva con una garantía verificable
         por clave que impide cualquier confirmación posterior. Un 404, una respuesta tardía no concluyente o un fallo de transporte
         dejan la resolución incierta. La visita sigue bloqueada para nuevas solicitudes, aun cuando se reanude el despacho
@@ -498,6 +504,8 @@ paths:
               example:
                 code: probe_not_due
                 retryAfterSeconds: 17
+        '413':
+          $ref: '#/components/responses/Http413'
         '415':
           $ref: '#/components/responses/Http415'
         '422':
@@ -557,6 +565,8 @@ paths:
           $ref: '#/components/responses/Http404'
         '409':
           $ref: '#/components/responses/Http409'
+        '413':
+          $ref: '#/components/responses/Http413'
         '415':
           $ref: '#/components/responses/Http415'
         '422':
@@ -1048,6 +1058,12 @@ components:
             $ref: '#/components/schemas/Error'
     Http422:
       description: Formato de datos, identificadores o valores no válidos.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Http413:
+      description: El cuerpo supera 16384 bytes. Código payload_too_large.
       content:
         application/json:
           schema:
