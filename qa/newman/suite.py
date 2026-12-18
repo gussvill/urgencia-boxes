@@ -8,14 +8,17 @@ relay container joins them and publishes each service port on the loopback addre
 
 The collections run once each, in stages:
   1. with the delivery of Urgencia on: the shared and official Camas, the service credentials and the acceptance of X1
-     and X2 through the public API (CA1, CA5 and CA6 in their own turns);
+     and X2 through the public API (CA1, CA5 and CA6 in their own turns); then the isolation of two new sessions
+     (SCN-008): both load PAC-103, B takes its turn of Camas offline and orders a box that never comes, A orders one
+     and gets it, and each one reads what belongs to the other;
   2. with the delivery paused: Asignaciones alone, on two operations prepared in Urgencia beforehand (one turn with
      fail_twice, another offline) and one that Urgencia does not know;
   3. the operations between Urgencia and Asignaciones, on a third operation that Asignaciones reserved while its
      results were held, so Urgencia has not been told;
   4. Kafka real and X1: one day of events over HTTP and the same day over the topic of the Kafka broker of the stack, in
      two runs; their history, queue and alerts must match, then Urgencia restarts and both histories are read again,
-     and a repeated event and a later one are sent once more;
+     and a repeated event and a later one are sent once more; the two sessions of the isolation read each other again
+     after that restart;
   5. the public flow, last, because it spends the openings of the client.
 The record of the observer, read before the restart, is the oracle of the connector: at most three sends with one key,
 the same patient and turn on each, no call for the unknown operation or the other patient, both routes of Camas, the
@@ -23,8 +26,11 @@ pause and the hold.
 
 The JUnit report holds one case per assertion, the checks of each collection (all requests ran and were answered,
 each one with its checks, no script error, no exposed credential), the oracle of the connector, the oracle of Kafka
-and X1, the set of seven collections, the integrity of the collections copied from the challenge, and the negative proofs of these checks. The
-exchanges are kept for contractTest. Both are sanitized: no credential, session token or local path.
+and X1, the oracle of the isolation of two sessions, the set of seven collections, the integrity of the collections
+copied from the challenge, and the negative proofs of these checks. Two cases name their scenario: SCN-008 gathers
+the isolation, SCN-013 the seven collections (each one complete, checked and unblocked against the services of this
+build, the references intact, the negative proofs met and nothing exported with a secret). The exchanges are kept for
+contractTest. Both are sanitized: no credential, session token or local path.
 """
 
 from collections import Counter
@@ -96,6 +102,14 @@ STREAM = (
 )
 # After the restart: an arrival that comes later, so the topic is known to be delivering again.
 LATE = ("rcpt-11", event("qa-k10", "PAC-203", "llegada", "11:00"))
+# SCN-008: the same arrival and triage of PAC-103, with the same identifiers, in two sessions.
+SHARED_DAY = (event("qa-iso-1", PATIENT, "llegada", "09:00"), event("qa-iso-2", PATIENT, "triage", "09:05", categoria=2))
+# What an order reads while Asignaciones still works on it.
+UNSETTLED = ("transport_pending", "processing")
+SCN008 = ("SCN-008: A y B contienen PAC-103, la caída de B no afecta a A, la reserva de A no aparece en B aunque "
+          "Urgencia se reinicie y un recurso ajeno es indistinguible de uno inexistente")
+SCN013 = ("SCN-013: las siete colecciones corrieron una vez contra los servicios de este build, completas, comprobadas "
+          "y sin bloqueo, con las referencias intactas, las pruebas negativas cumplidas y sin secretos exportados")
 TOPIC = "urgency.events"
 CHANGE = ("runId", "visitId", "sequence", "at", "subject", "fromState", "toState", "reason", "correlationId")
 # ./dev up with the observer and the isolated Camas of the official-qa profile in the same start: the launcher of the
@@ -127,6 +141,8 @@ class Suite:
         self.prepared = {}
         self.calls = {}
         self.streamed = {}
+        self.isolation = {}
+        self.isolated = {}
 
     def compose(self, *args, timeout=60):
         files = [arg for path in COMPOSE for arg in ("-f", str(path))]
@@ -173,6 +189,9 @@ class Suite:
 
         results = self.newman(LIVE)
         lap("live")
+        # SCN-008 while Urgencia still delivers its orders; the two sessions read each other again after the restart.
+        self.isolate()
+        lap("isolation")
         # Stage 2: Asignaciones alone. The automatic delivery of Urgencia waits, so the operations that Urgencia
         # creates now reach Asignaciones only through the collection.
         self.pause()
@@ -199,6 +218,7 @@ class Suite:
         # The record of the observer is read before the restart of Urgencia, which ends what the stages above began.
         self.calls = {name: self.observed(name) for name in ("beds.log", "assignments.log", "app.log")}
         self.stream()
+        self.isolation["after"] = self.cross_reads()
         lap("stream")
         results += self.newman((PUBLIC_FLOW,))
         lap("public")
@@ -249,6 +269,54 @@ class Suite:
             if time.monotonic() > deadline:
                 raise AssertionError(failure)
             time.sleep(1)
+
+    def isolate(self):
+        """SCN-008, before the pause: two new sessions load PAC-103 in turns of their own. B takes its turn of Camas
+        offline and orders a box that never comes; then A orders one and gets it. Each one reads what is the other's."""
+        sessions = {"a": Public(PUBLIC), "b": Public(PUBLIC)}
+        runs, operations = {}, {}
+        for name, session in sessions.items():
+            runs[name] = session.write("/scenarios", {"scenario": "empty"}, 201)["runId"]
+            for body in SHARED_DAY:
+                self.stack.assertEqual(session.write("/events", body, 200)["outcome"], "accepted")
+        for name, mode in (("b", "offline"), ("a", "success")):
+            session = sessions[name]
+            self.stack.assertEqual(session.write("/simulation", {"mode": mode}, 200)["mode"], mode)
+            revision = session.read("/queue")["revision"]
+            asked = {"expectedRunId": runs[name], "expectedRevision": revision}
+            operations[name] = session.write("/dispatches", asked, 202)["operationId"]
+            self.settle(session, operations[name])
+        self.stack.assertTrue(all(IDENTIFIER.match(value) for value in (*runs.values(), *operations.values())),
+                              "unexpected identifiers")
+        self.isolated = sessions
+        self.isolation = {"runs": runs, "operations": operations}
+        self.isolation["before"] = self.cross_reads()
+
+    @staticmethod
+    def settle(session, operation):
+        """Reads the order of a session until Asignaciones is done with it, for 45 seconds at most."""
+        route = "/dispatches/" + operation
+        deadline = time.monotonic() + 45
+        while session.read(route)["status"] in UNSETTLED and time.monotonic() < deadline:
+            time.sleep(0.5)
+
+    def cross_reads(self):
+        """What each session of SCN-008 reads of its own and of the other, and of a turn and an order nobody has."""
+        sessions, runs, operations = self.isolated, self.isolation["runs"], self.isolation["operations"]
+        a, b = sessions["a"], sessions["b"]
+        own = {name: {path: session.read(path) for path in ("/queue", "/history", "/alerts")}
+               for name, session in sessions.items()}
+        turn_of_b, turn_of_nobody = "/runs/" + runs["b"] + "/evidence", "/runs/run-" + str(uuid.uuid4()) + "/evidence"
+        order_of_a, order_of_b = "/dispatches/" + operations["a"], "/dispatches/" + operations["b"]
+        order_of_nobody = "/dispatches/op-" + str(uuid.uuid4())
+        return {
+            "own": own,
+            "orders": {"a": a.read(order_of_a), "b": b.read(order_of_b)},
+            "foreign": {"A lee el turno de B": a.get(turn_of_b), "B lee la operación de A": b.get(order_of_a),
+                        "A lee la operación de B": a.get(order_of_b)},
+            "absent": {"A lee el turno de B": a.get(turn_of_nobody), "B lee la operación de A": b.get(order_of_nobody),
+                       "A lee la operación de B": a.get(order_of_nobody)},
+        }
 
     def newman(self, files, values=None):
         targets = dict(self.runs, unknownRun="qa-unknown-" + uuid.uuid4().hex[:12], origin=PUBLIC, api=PUBLIC + "/api/v1",
@@ -382,6 +450,12 @@ class Public:
         if status != 200:
             raise AssertionError(f"GET {route} answered {status}")
         return document
+
+    def get(self, route):
+        """Any answer to a read of this session: its status, its JSON body and its content type."""
+        address = self.origin + "/api/v1" + route
+        status, document, headers = exchange("GET", address, None, {"Cookie": "URGENCY_SESSION=" + self.cookie})
+        return status, document, headers.get("Content-Type")
 
     def write(self, route, body, expected):
         self.keys += 1
@@ -585,6 +659,82 @@ def stream_cases(streamed):
     return cases
 
 
+def isolation_cases(isolation):
+    """The oracle of SCN-008, from what two sessions read through the public API before and after the restart of
+    Urgencia. The last case is the scenario: it fails when any other one does."""
+    runs, operations = isolation.get("runs", {}), isolation.get("operations", {})
+    before, after = isolation.get("before"), isolation.get("after")
+    if not (runs and operations and before and after):
+        return [(SCN008, "sin lecturas de las dos sesiones")]
+
+    def row(reads, name):
+        """The row of PAC-103 in the queue of one session, or an empty one."""
+        items = reads["own"][name]["/queue"].get("items", [])
+        return next((item for item in items if item.get("patientId") == PATIENT), {})
+
+    def outcome(order):
+        return [order.get(key) for key in ("status", "resolution", "reservations", "attempts", "box")]
+
+    cases = []
+    lacking = [name.upper() for name in ("a", "b") if not row(before, name)]
+    cases.append(("Aislamiento: A y B contienen PAC-103, cada una en su turno",
+                  "el mismo turno" if runs["a"] == runs["b"] else f"sin PAC-103: {lacking}" if lacking else None))
+    mine, other = before["orders"]["a"], before["orders"]["b"]
+    queues = {name: before["own"][name]["/queue"] for name in ("a", "b")}
+    modes = [queues[name].get("simulationMode") for name in ("a", "b")]
+    problem = (f"modos de Camas de A y B: {modes}" if modes != ["success", "offline"] else
+               f"la orden de B terminó {outcome(other)}" if other.get("status") != "pending" or other.get("box") is not None else
+               f"la orden de A terminó {outcome(mine)}" if outcome(mine)[:3] != ["reserved", "confirmed", 1] or not mine.get("box") else
+               f"PAC-103 de A muestra el box {row(before, 'a').get('box')}" if row(before, "a").get("box") != mine.get("box") else
+               "la protección de A se abrió" if queues["a"].get("circuitOpen") is not False else None)
+    cases.append(("Aislamiento: con Camas caída para B, A obtuvo su box", problem))
+    for label, reads in (("antes", before), ("después", after)):
+        seen = [path for path, document in sorted(reads["own"]["b"].items()) if operations["a"] in text(document)]
+        problem = (f"la operación de A aparece en {seen} de B" if seen else
+                   "PAC-103 falta en B" if not row(reads, "b") else
+                   f"PAC-103 de B muestra el box {row(reads, 'b').get('box')}" if row(reads, "b").get("box") is not None else None)
+        cases.append((f"Aislamiento: la reserva de A no aparece al consultar B {label} del reinicio", problem))
+    kept = after["orders"]["a"]
+    problem = (f"la orden de A pasó de {outcome(mine)} a {outcome(kept)}" if outcome(kept) != outcome(mine) else
+               f"PAC-103 de A muestra el box {row(after, 'a').get('box')}" if row(after, "a").get("box") != mine.get("box") else None)
+    cases.append(("Aislamiento: A conserva su reserva tras reiniciar Urgencia", problem))
+    for label, reads in (("antes", before), ("después", after)):
+        apart = sorted(read for read, answer in reads["foreign"].items()
+                       if answer != reads["absent"].get(read) or answer[0] != 404)
+        cases.append((f"Aislamiento: un recurso de la otra sesión responde como uno inexistente {label} del reinicio",
+                      f"distinguibles: {apart}" if apart else None))
+    failed = [f"{name}: {problem}" for name, problem in cases if problem]
+    cases.append((SCN008, "; ".join(failed) if failed else None))
+    return cases
+
+
+def collections_case(results, inventory, credentials, targets, proven, exported):
+    """The case of SCN-013. Fails unless the seven collections and the references of the challenge are intact
+    (inventory: the cases of set_cases and reference_cases), every run is complete, answered, checked, free of
+    blocks and of exposed credentials, every check passed, every exchange went to a service of this build (targets:
+    the service of each exchange), every negative proof held and no output carries a secret (exported: the outputs
+    that do)."""
+    problems = [f"{name}: {problem}" for name, problem in inventory if problem]
+    for record in results:
+        label = record["collection"]
+        problems += [f"{label}: {name}: {problem}" for name, problem in collection_cases(record, credentials) if problem]
+        failed = sorted({assertion["item"] for assertion in record["assertions"] if assertion["error"]})
+        problems += [f"{label}: comprobaciones fallidas en {failed}"] if failed else []
+    foreign = sorted(set(targets) - {name for _, name in ROUTES.values()} - {"public"})
+    problems += [f"destinos fuera de los servicios de este build: {foreign}"] if foreign else []
+    unmet = [name for name, problem in proven if problem]
+    problems += [f"pruebas negativas incumplidas: {unmet}"] if unmet else []
+    problems += [f"secretos o rutas locales en: {exported}"] if exported else []
+    return SCN013, "; ".join(problems) if problems else None
+
+
+def exposed(outputs, values, private):
+    """The outputs that hold a credential, a session token or a local path."""
+    return [label for label, text in outputs
+            if any(value and value in text for value in values)
+            or any(local in text for local in (str(ROOT), str(Path.home()), str(private)))]
+
+
 def proofs():
     """Negative proofs: each check above rejects what it exists to reject, and accepts a sound run."""
     found = []
@@ -682,6 +832,60 @@ def proofs():
     expect("rechaza una historia que cambió con el reinicio", stream_cases(streamed(restarted_http=day("run-h", steps[:-1]))))
     expect("rechaza un evento repetido que añade un cambio tras el reinicio", stream_cases(streamed(
         again_kafka=day("run-k", steps + [steps[0], late]))))
+
+    # The isolation of two sessions: what each one of a sound pair reads of its own and of the other, then one fault each.
+    reserved = {"status": "reserved", "resolution": "confirmed", "reservations": 1, "box": "BOX-1", "attempts": 1}
+    lost = {"status": "pending", "resolution": "uncertain", "reservations": 0, "box": None, "attempts": 3}
+    missing = {"turn": (404, {"code": "run_not_found"}, "application/json"),
+               "order": (404, {"code": "not_found"}, "application/json")}
+    absent = {"A lee el turno de B": missing["turn"], "B lee la operación de A": missing["order"],
+              "A lee la operación de B": missing["order"]}
+
+    def reads(mine=reserved, a_box="BOX-1", b_box=None, b_patient=PATIENT, b_history=(), foreign=None):
+        rows = {"a": (PATIENT, "success", a_box), "b": (b_patient, "offline", b_box)}
+        return {"own": {name: {"/queue": {"simulationMode": mode, "circuitOpen": name == "b",
+                                          "items": [{"patientId": patient, "box": box}]},
+                               "/history": {"items": list(b_history) if name == "b" else []}, "/alerts": {"items": []}}
+                        for name, (patient, mode, box) in rows.items()},
+                "orders": {"a": mine, "b": lost}, "foreign": dict(absent, **(foreign or {})), "absent": absent}
+
+    def isolated(**changed):
+        return {"runs": {"a": "run-a", "b": "run-b"}, "operations": {"a": "op-a", "b": "op-b"},
+                "before": reads(), "after": reads(), **changed}
+
+    expect("acepta dos sesiones aisladas", isolation_cases(isolated()), rejected=False)
+    expect("rechaza una etapa de dos sesiones sin lecturas", isolation_cases({}))
+    expect("rechaza dos sesiones en el mismo turno", isolation_cases(isolated(runs={"a": "run-a", "b": "run-a"})))
+    expect("rechaza una sesión sin PAC-103", isolation_cases(isolated(before=reads(b_patient="PAC-113"))))
+    expect("rechaza una caída de B que dejó a A sin box", isolation_cases(isolated(before=reads(mine=lost, a_box=None))))
+    expect("rechaza un box de A en la fila de B", isolation_cases(isolated(before=reads(b_box="BOX-1"))))
+    expect("rechaza una operación de A visible en B tras el reinicio",
+           isolation_cases(isolated(after=reads(b_history=[{"operationId": "op-a"}]))))
+    expect("rechaza una reserva de A perdida tras el reinicio", isolation_cases(isolated(after=reads(mine=lost, a_box=None))))
+    expect("rechaza un recurso de otra sesión distinguible de uno inexistente", isolation_cases(isolated(
+        after=reads(foreign={"A lee el turno de B": (403, {"code": "forbidden"}, "application/json")}))))
+
+    # The seven collections as one proof: a sound run, then one fault each.
+    inventory = set_cases(SEVEN, SEVEN) + [("Referencia intacta: copia", None)]
+    blocked = dict(sound, exchanges=sound["exchanges"][:1], assertions=sound["assertions"][:1],
+                   errors=[{"item": names[1], "error": "Destino de QA fuera de la red permitida."}])
+    failing = dict(sound, assertions=[dict(sound["assertions"][0], error="esperado 200")] + sound["assertions"][1:])
+
+    def collections(**changed):
+        given = {"results": [sound], "inventory": inventory, "credentials": {"credencial-de-prueba"},
+                 "targets": ["beds", "public"], "proven": [("prueba", None)], "exported": [], **changed}
+        return [collections_case(**given)]
+
+    expect("acepta las siete colecciones completas contra este build", collections(), rejected=False)
+    expect("rechaza las colecciones sin una de las siete", collections(inventory=set_cases(SEVEN[:-1], SEVEN[:-1])))
+    expect("rechaza las colecciones con una jornada bloqueada", collections(results=[blocked]))
+    expect("rechaza las colecciones con evidencia vacía", collections(results=[dict(sound, assertions=[])]))
+    expect("rechaza las colecciones con una comprobación fallida", collections(results=[failing]))
+    expect("rechaza las colecciones con una referencia alterada",
+           collections(inventory=inventory + [("Referencia intacta: otra", "la copia no es el original del desafío")]))
+    expect("rechaza las colecciones con un destino ajeno al stack", collections(targets=["beds", "unknown"]))
+    expect("rechaza las colecciones con una prueba negativa incumplida", collections(proven=[("prueba", "aceptó")]))
+    expect("rechaza las colecciones con un secreto exportado", collections(exported=["exchanges"]))
     return found
 
 
@@ -741,20 +945,19 @@ def main():
             clock.append(time.monotonic())
             steps = ", ".join(f"{label} {after - before:.1f} s" for label, before, after in zip(("start", "run", "teardown"), clock, clock[1:]))
             print(f"newmanTest: {steps}")
-        values = suite.secrets(results)
+        values = suite.secrets(results) | {value for session in suite.isolated.values() for value in (session.cookie, session.csrf)}
         service_of = {"credentials": set(suite.stack.keys.values())}
         official = next((record for record in results if record["collection"] == "camas-oficial.postman_collection.json"), None)
-        groups = (
-            ("Siete colecciones y referencias del desafío", "colecciones",
-             set_cases([path.name for path in COLLECTIONS.glob("*.json")], [record["collection"] for record in results])
-             + reference_cases(COLLECTIONS)),
+        inventory = (set_cases([path.name for path in COLLECTIONS.glob("*.json")], [record["collection"] for record in results])
+                     + reference_cases(COLLECTIONS))
+        groups = [
+            ("Siete colecciones y referencias del desafío", "colecciones", inventory),
             ("Conector de Asignaciones con Camas y entrega de Urgencia", "conector",
              connector_cases(suite.calls, suite.prepared, suite.paused_at, official)),
             ("Kafka real y X1 por la API pública", "flujo", stream_cases(suite.streamed)),
+            ("Aislamiento de dos sesiones por la API pública", "aislamiento", isolation_cases(suite.isolation)),
             ("Pruebas negativas de las comprobaciones", "pruebas", proven),
-        )
-        root, failures = report(results, values, service_of, groups)
-        body = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
+        ]
         ports = {port: name for name, port in suite.ports.items()}
         exchanges = []
         for record in results:
@@ -765,10 +968,16 @@ def main():
                                   "contentType": exchange["contentType"], "cacheControl": exchange["cacheControl"],
                                   "retryAfter": exchange["retryAfter"], "body": mask(exchange["body"] or "")})
         exchanges_text = sanitize(json.dumps(exchanges, ensure_ascii=False, indent=1), values)
+        # SCN-013 judges the outputs as they stand without its own case, then joins the group of the collections.
+        draft, _ = report(results, values, service_of, groups)
+        drafted = ET.tostring(draft, encoding="utf-8", xml_declaration=True).decode("utf-8")
+        groups[0] = groups[0][:2] + (inventory + [collections_case(
+            results, inventory, service_of["credentials"], [exchange["service"] for exchange in exchanges], proven,
+            exposed((("report", drafted), ("exchanges", exchanges_text)), values, private))],)
+        root, failures = report(results, values, service_of, groups)
+        body = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
         # The oracle of the sanitization: neither output may hold a credential, a session token or a local path.
-        leaks = [label for label, text in (("report", body), ("exchanges", exchanges_text))
-                 if any(value and value in text for value in values)
-                 or any(local in text for local in (str(ROOT), str(Path.home()), str(private)))]
+        leaks = exposed((("report", body), ("exchanges", exchanges_text)), values, private)
         if leaks:
             raise AssertionError(f"unsanitized output: {leaks}")
         REPORT.write_text(body, encoding="utf-8")
@@ -777,6 +986,10 @@ def main():
         shutil.rmtree(private, ignore_errors=True)
     total = sum(len(group.findall("testcase")) for group in root.findall("testsuite"))
     print(f"newmanTest: {total - len(failures)} of {total} cases passed, {len(exchanges)} exchanges recorded")
+    for case in root.iter("testcase"):
+        if case.get("name", "").startswith("SCN-"):
+            outcome = "failed" if case.find("failure") is not None else "passed"
+            print(f"newmanTest: {outcome} {case.get('classname')}::{case.get('name')}")
     for failure in failures:
         print("newmanTest: FAILED " + failure, file=sys.stderr)
     return 1 if failures else 0
