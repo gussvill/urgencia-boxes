@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Camas · Compatibilidad con el problema 5
-  version: 0.2.0
+  version: 0.3.0
   description: Interfaz del simulador ficticio según 05_urgencia/sistema_camas_simulado.md. Se usa una instancia privada por
     escenario, con estado inicial vacío y sin publicar puertos. Cada instancia conserva sus asignaciones durante la prueba.
     Se adoptan HTTP 200 para los éxitos, objetos JSON cerrados con cadenas no vacías y un arreglo para el listado. El paquete
@@ -67,14 +67,54 @@ paths:
             hubiera hecho la extensión privada, que además informa una visita que esta ruta no puede informar. El cuerpo
             lleva un código estable (key_conflict, patient_conflict, key_closed, no_capacity). No crear ni divulgar una
             reserva.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/ErrorSimulador'
+                - properties:
+                    code:
+                      type: string
+                      enum:
+                      - key_conflict
+                      - patient_conflict
+                      - key_closed
+                      - no_capacity
+              example:
+                code: key_conflict
         '400':
           description: Cuerpo que no es un objeto JSON válido. Extensión del simulador, el paquete no la define. No reserva.
+            El cuerpo lleva el código malformed_request.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/ErrorSimulador'
+                - properties:
+                    code:
+                      type: string
+                      enum:
+                      - malformed_request
+              example:
+                code: malformed_request
         '415':
           description: La petición no es application/json (otro tipo o sin tipo). Extensión del simulador, el paquete no la
             define. Es un error del cliente sin cuerpo, no reserva y no consume ninguna llamada del turno.
         '422':
           description: Campos distintos de paciente_id y clave, o valores que no son texto de 1 a 256 caracteres. Extensión del
-            simulador, el paquete no la define. No reserva.
+            simulador, el paquete no la define. No reserva. El cuerpo lleva el código invalid_request.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/ErrorSimulador'
+                - properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_request
+              example:
+                code: invalid_request
       security:
       - {}
       - ServiceToken: []
@@ -128,6 +168,15 @@ paths:
         failureStatus: 403
 components:
   schemas:
+    ErrorSimulador:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          description: Código estable del rechazo. Extensión del simulador, el paquete no define un cuerpo de error.
     SolicitudAsignacion:
       type: object
       additionalProperties: false

@@ -364,14 +364,18 @@ record(negative, 'Rechaza un cuerpo en una respuesta documentada sin cuerpo', ()
   rejects(() => checkExchange(base.api, base.schemaAt, { method: 'GET', path: '/estado', status: 403, body: '{"run":"x"}' })),
 );
 const HEADER = 'kind\tcontract\tmethod\troute\tstatus\treason\n';
-const REASON = 'The response carries a stable code that the document omits.';
-const reviewedBody = () => readReviewed(`${HEADER}undocumented-body\tcamas-oficial.openapi.yaml\tPOST\t/asignar\t409\t${REASON}\n`);
+const REASON = 'A body that the document does not declare for this status.';
+// 503 and 415 of POST /asignar declare no body, so a body there is a gap unless it is reviewed.
+const reviewedBody = () => readReviewed(`${HEADER}undocumented-body\tcamas-oficial.openapi.yaml\tPOST\t/asignar\t503\t${REASON}\n`);
 const bodyAt = (status) => ({ method: 'POST', path: '/asignar', status, contentType: 'application/json', body: '{"code":"x"}' });
+record(negative, 'Rechaza un código de rechazo que el documento no declara', () =>
+  rejects(() => checkExchange(base.api, base.schemaAt, bodyAt(409))),
+);
 record(negative, 'Una brecha revisada no cubre otro estado', () =>
-  rejects(() => checkExchange(base.api, base.schemaAt, bodyAt(400), waiverFor(reviewedBody(), 'camas-oficial.openapi.yaml'))),
+  rejects(() => checkExchange(base.api, base.schemaAt, bodyAt(415), waiverFor(reviewedBody(), 'camas-oficial.openapi.yaml'))),
 );
 record(negative, 'Una brecha revisada no cubre otro contrato', () =>
-  rejects(() => checkExchange(base.api, base.schemaAt, bodyAt(409), waiverFor(reviewedBody(), 'beds.openapi.yaml'))),
+  rejects(() => checkExchange(base.api, base.schemaAt, bodyAt(503), waiverFor(reviewedBody(), 'beds.openapi.yaml'))),
 );
 record(negative, 'Rechaza una revisión sin motivo', () =>
   rejects(() => readReviewed(`${HEADER}undocumented-body\tcamas-oficial.openapi.yaml\tPOST\t/asignar\t409\t\n`)),
@@ -384,7 +388,7 @@ record(negative, 'Rechaza un contrato no observado con ruta', () =>
 );
 record(negative, 'Acepta una brecha revisada en su ruta y estado', () => {
   const entries = reviewedBody();
-  const problems = checkExchange(base.api, base.schemaAt, bodyAt(409), waiverFor(entries, 'camas-oficial.openapi.yaml'));
+  const problems = checkExchange(base.api, base.schemaAt, bodyAt(503), waiverFor(entries, 'camas-oficial.openapi.yaml'));
   return problems.length ? problems : entries[0].used ? [] : ['the review was not marked as used'];
 });
 // The proof needs a valid case too: a negative check that rejects everything proves nothing.
