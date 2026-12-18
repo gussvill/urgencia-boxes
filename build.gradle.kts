@@ -766,6 +766,15 @@ tasks.register<Exec>("infrastructureTest") {
     doNotTrackState("A live rehearsal must run every time")
 }
 
+// URG-006: what a clean clone of the commit holds, read from its files without building anything.
+tasks.register<Exec>("cleanCloneTest") {
+    group = "verification"
+    description = "Clone the commit and check that it has what its build needs and names no local or private material"
+    commandLine("python3", "-B", "qa/tests/clean_clone.py")
+    // The clone is made from the commit, which Gradle does not track as an input.
+    doNotTrackState("A clean clone must be made every time")
+}
+
 // QA-001: architecture rules of the three services, run by their own Test tasks (tag architecture).
 tasks.register("architectureTest") {
     group = "verification"
