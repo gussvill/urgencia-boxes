@@ -7,6 +7,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path.cwd().resolve()
@@ -81,13 +82,25 @@ def provision(keys):
         data="\n".join(sql) + "\n", quiet=True, timeout=35)
 
 
+def build_images():
+    # Every start rebuilds the images and moves the local tags, which all Compose projects share. Projects that start
+    # at the same time, as the suites of the build do, take turns: a build in the middle of another one would remove
+    # the :next tags that the other one is about to move.
+    fd = os.open(Path(tempfile.gettempdir()) / "urgency-images.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        run(["bash", "scripts/build-images.sh"], timeout=480)
+    finally:
+        os.close(fd)
+
+
 def start(directory):
     volumes = run(["docker", "volume", "ls", "--format", "{{.Name}}"], quiet=True).splitlines()
     keys = load_keys(directory, PROJECT + "_pgdata" in volumes)
     if not PREBUILT and not PUBLISHED:
         run(["./gradlew", ":app:bootJar", ":assignments:bootJar", ":beds:bootJar", "webCheck"], timeout=900)
     if not PUBLISHED:
-        run(["bash", "scripts/build-images.sh"], timeout=480)
+        build_images()
     wait = ["up", "-d", "--wait", "--wait-timeout", "120"]
     run([*COMPOSE, *wait, "db"])
     provision(keys)

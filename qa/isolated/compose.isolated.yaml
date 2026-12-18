@@ -1,0 +1,7 @@
+# The whole product of compose.yaml with its proxy on a loopback port that Docker chooses, so that a disposable project
+# runs beside the one that publishes 127.0.0.1:8080. Nothing else changes: the proxy still serves only the published
+# names, so a client sends Host 127.0.0.1:8080 and the origin of the console as on the published port.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1::8080"
