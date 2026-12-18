@@ -2,11 +2,13 @@
  * axe-core in a real browser over the console of an isolated stack, on desktop (1440 x 900) and on a phone (390 x 844,
  * touch), in five states a person meets: the empty queue, the active queue, an error, the alerts and the recovery.
  * Each state is analysed with every rule of axe-core; the verdict, serious and critical violations, is taken by
- * qa/isolated/shared.py. A negative control on each device adds a button without a name, which axe-core must report
- * as critical, so an analysis that silently finds nothing cannot pass.
+ * qa/isolated/shared.py. A negative control on each device adds a button without a name to the page and analyses it as
+ * every state is; the same verdict must fail it with button-name as critical, so an analysis that silently finds
+ * nothing cannot pass.
  *
- * Writes a JSON document to QA_AXE_OUTPUT with the rules violated in each state, by impact, and the controls. It holds
- * no content of the pages: every patient of the shifts is fictitious anyway.
+ * Writes a JSON document to QA_AXE_OUTPUT with the rules violated in each state, by impact, the rules axe-core could
+ * not decide, which the manual review covers, and the controls. It holds no content of the pages: every patient of the
+ * shifts is fictitious anyway.
  */
 
 import { writeFile } from 'node:fs/promises'
@@ -53,7 +55,7 @@ const states = [
   }],
 ]
 
-/** The rules each impact violated, with how many nodes. */
+/** The rules each impact violated, with how many nodes, and the rules axe-core could not decide. */
 async function analyse(page) {
   const result = await new AxeBuilder({ page }).analyze()
   const found = {}
@@ -61,20 +63,25 @@ async function analyse(page) {
     const impact = violation.impact || 'unknown'
     found[impact] = [...(found[impact] || []), `${violation.id} (${violation.nodes.length})`]
   }
-  return { violations: found, rules: result.passes.length + result.violations.length + result.incomplete.length }
+  const incomplete = result.incomplete.map((rule) => rule.id).sort()
+  return { violations: found, incomplete, rules: result.passes.length + result.violations.length + incomplete.length }
 }
 
-/** A button without a name, which a screen reader announces as a bare button: axe-core must report it as critical. */
+/**
+ * The page of the last state with a button without a name, which a screen reader announces as a bare button, analysed
+ * as every state is.
+ */
 async function control(page) {
   await page.evaluate(() => {
     const missing = document.createElement('button')
     missing.id = 'qa-axe-control'
     document.querySelector('main').append(missing)
   })
-  const result = await new AxeBuilder({ page }).include('#qa-axe-control').analyze()
-  await page.evaluate(() => document.getElementById('qa-axe-control').remove())
-  const named = result.violations.find((violation) => violation.id === 'button-name')
-  return { detected: Boolean(named), impact: named?.impact ?? null }
+  try {
+    return await analyse(page)
+  } finally {
+    await page.evaluate(() => document.getElementById('qa-axe-control')?.remove())
+  }
 }
 
 const [stack] = Object.values(stacks())

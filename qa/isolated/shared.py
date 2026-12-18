@@ -115,13 +115,17 @@ class Runner:
 
                 def clean(item=item, device=device, state=state):
                     assert item is not None, f"the {state} state was not reached on {device}"
-                    grave = {impact: rules for impact, rules in item["violations"].items() if impact in ("serious", "critical")}
+                    grave = self.grave(item)
                     assert not grave, f"serious or critical violations: {grave}"
 
                 cases.check(f"axe-core finds no serious or critical violation in the {state} on {device}", clean)
                 if item:
                     notes.append(f"{device} · {state}: {item['rules']} rules, violations "
                                  f"{json.dumps(item['violations'], ensure_ascii=False)}")
+            undecided = sorted({rule for (where, _), item in states.items() if where == device
+                                for rule in item.get("incomplete", [])})
+            notes.append(f"{device}: rules axe-core could not decide, for the manual review: "
+                         f"{', '.join(undecided) or 'none'}")
             control = next((item for item in found["controls"] if item["device"] == device), None)
             cases.check(f"axe-core reports the button without a name of the negative control as critical on {device}",
                         lambda control=control: self.detected(control))
@@ -130,7 +134,7 @@ class Runner:
             missing = [(device, state) for device in ("desktop", "mobile") for state in names
                        if (device, state) not in states]
             grave = {f"{device} · {state}": item["violations"] for (device, state), item in states.items()
-                     if set(item["violations"]) & {"serious", "critical"}}
+                     if self.grave(item)}
             assert not missing and not grave, f"missing {missing}, violations {grave}"
             for device in ("desktop", "mobile"):
                 self.detected(next((item for item in found["controls"] if item["device"] == device), None))
@@ -139,9 +143,18 @@ class Runner:
                     "mobile, and the negative control is detected", whole)
 
     @staticmethod
+    def grave(item):
+        """The verdict on one analysis of axe-core, of a state or of the negative control: its serious and critical
+        violations."""
+        return {impact: rules for impact, rules in item["violations"].items() if impact in ("serious", "critical")}
+
+    @staticmethod
     def detected(control):
+        """The negative control fails the verdict of the states, with the button without a name as critical."""
         assert control is not None, "the negative control did not run"
-        assert control["detected"] and control["impact"] == "critical", f"negative control not reported: {control}"
+        critical = Runner.grave(control).get("critical", [])
+        assert any(rule.startswith("button-name ") for rule in critical), \
+            f"negative control not reported as critical: {control['violations']}"
 
     # Load
 
