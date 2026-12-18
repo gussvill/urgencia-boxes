@@ -127,6 +127,12 @@ tasks.register("recoveryTest") {
     dependsOn(":assignments:recoveryTest", ":app:recoveryTest", ":beds:recoveryTest")
 }
 
+tasks.register("integrationTest") {
+    group = "verification"
+    description = "Deliver events through a real Kafka broker over a real PostgreSQL, with the effects of HTTP"
+    dependsOn(":app:integrationTest")
+}
+
 abstract class ModuleEvidence : DefaultTask() {
     @get:Input
     abstract val taskName: Property<String>

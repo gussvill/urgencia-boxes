@@ -1,5 +1,9 @@
 dependencies {
     testImplementation("org.yaml:snakeyaml")
+    // The consumer of the events (MSG-001). The BOM of Spring Boot manages the version of the client.
+    implementation("org.springframework.boot:spring-boot-starter-kafka")
+    // A real broker in a container, for integrationTest only.
+    testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
 }
 tasks.withType<Test>().configureEach {
     val root = rootProject.layout.projectDirectory
@@ -44,9 +48,10 @@ val officialInputsCheck = tasks.register("officialInputsCheck") {
 tasks.named("check") { dependsOn(officialInputsCheck) }
 
 // Tests tagged "postgres" need Docker and a PostgreSQL image. They run in postgresTest, not in test. The queue, the
-// replay and the orders have their own tasks below, so each of their classes runs in exactly one task.
+// replay, the orders and the Kafka delivery have their own tasks below, so each of their classes runs in exactly one
+// task.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery") }
+    useJUnitPlatform { excludeTags("postgres", "queue", "replay", "assignment", "recovery", "integration") }
     // OfficialPackageContrastTest reads the two files.
     readsTheOfficialPackage()
 }
@@ -117,12 +122,28 @@ tasks.register<Test>("recoveryTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
+// The classes tagged "integration" need a Kafka broker and a PostgreSQL in containers. Any later task that delivers
+// through real services adds its classes with that tag, in this module or in another one, and extends the root task.
+tasks.register<Test>("integrationTest") {
+    group = "verification"
+    description = "Deliver events through a real Kafka broker over a real PostgreSQL, also across restarts of the consumer"
+    testClassesDirs = testSources.get().output.classesDirs
+    classpath = testSources.get().runtimeClasspath
+    useJUnitPlatform { includeTags("integration") }
+    // The images of the broker and of the database are the ones the Compose stack runs.
+    systemProperty("composeFile", rootProject.layout.projectDirectory.file("compose.yaml").asFile.absolutePath)
+    // A live broker and a live database are not reproducible inputs, so every run executes.
+    outputs.upToDateWhen { false }
+    shouldRunAfter(tasks.named("test"))
+}
+
 // The tests that need Docker must not become a requirement of check: leave them out of the coverage run.
 extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
     currentProject {
         instrumentation {
             disabledForTestTasks.add("postgresTest")
             disabledForTestTasks.add("recoveryTest")
+            disabledForTestTasks.add("integrationTest")
         }
     }
 }
