@@ -3,12 +3,11 @@ package dev.urgencia.app
 import java.time.Clock
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
-import org.springframework.boot.kafka.autoconfigure.metrics.KafkaMetricsAutoConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Lazy
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.kafka.annotation.KafkaListener
@@ -55,7 +54,9 @@ class KafkaEventListener(private val intake: KafkaEventIntake) {
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty("urgency.kafka.enabled", havingValue = "true")
-@ImportAutoConfiguration(KafkaAutoConfiguration::class, KafkaMetricsAutoConfiguration::class)
+// A plain import: the group of the auto-configurations removes from every import the classes that the application
+// excludes, so importing it as an auto-configuration would leave the profile without it.
+@Import(KafkaAutoConfiguration::class)
 class KafkaIntakeConfiguration {
     @Bean
     fun runSessions(@Lazy jdbc: JdbcClient, sessions: SessionStore): RunSessions = JdbcRunSessions(jdbc, sessions)

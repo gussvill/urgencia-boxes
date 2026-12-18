@@ -55,7 +55,7 @@ Si las claves originales se perdieron, la única salida es descartar los datos l
 ## Perfiles
 
 - Base, sin broker: es el arranque por defecto. Urgencia sigue disponible aunque falten Asignaciones, Camas o Kafka.
-- `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host, y activa en Urgencia el consumidor del tema `urgency.events` (ver `docs/mensajeria.md`). Sin este perfil Urgencia no crea ningún componente de Kafka.
+- `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host, y activa en Urgencia el consumidor del tema `urgency.events` (ver `docs/mensajeria.md`). Sin este perfil Urgencia no crea consumidor, plantilla ni administrador de Kafka.
 - `official-qa`: levanta `beds-official`, la misma imagen de Camas en modo aislado (`BEDS_SCOPE=isolated`), con almacén efímero y el escenario de `BEDS_SCENARIO` (`success` si no se define). Solo se conecta a la red `official_qa`, sin puertos al host, sin credenciales, sin base de datos y sin Flyway. Su sonda es `/actuator/health/readiness`, no `/estado`, para que un escenario `offline` siga contando como instancia viva. `BEDS_SEED`, `BEDS_FAST_MODE` y `BEDS_CAPACITY` también llegan a esta instancia y a `beds`. La suite de arranque lo usa con `offline` y con el escenario por defecto. Para levantarlo a mano después de `./dev up`: `docker compose --profile official-qa up -d --wait beds-official`.
 
 ## Límites de Camas
