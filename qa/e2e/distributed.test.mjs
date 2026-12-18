@@ -512,6 +512,9 @@ describe('Distributed faults over an isolated stack', () => {
     assert.deepEqual([forged.status, forged.body.code], [409, 'closure_not_proven'])
     const sealed = await client.post('simulation', { mode: 'sealed_absent', operationId })
     assert.deepEqual([sealed.status, sealed.body.code], [409, 'closure_unavailable'])
+    // Asignaciones reports the protection that the reconciliation closed with its own result, which may arrive a moment
+    // later. Until then Urgencia refuses any order with circuit_open, which would hide whether PAC-103 is eligible.
+    await eventually(async () => assert.equal((await client.read('queue')).circuitOpen, false), 30_000)
     await client.control('resume')
     const { runId, revision } = await client.read('queue')
     const another = await client.post('dispatches', { expectedRunId: runId, expectedRevision: revision })
