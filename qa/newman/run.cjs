@@ -6,7 +6,7 @@
 // caller sanitizes the record before it leaves.
 //
 // The operation collection of the plan compares the day with the private reference of the challenge, which it reads
-// from the environment variable officialReference, as plan/postman/run-operation.cjs gives it. That file is named by
+// from the environment variable officialReference, as its own runner, run-operation.cjs, gives it. That file is named by
 // QA_OFFICIAL_REFERENCE and only ever lives in memory here. Without it, or with another file, the collection does not
 // run and its record says that it was blocked, as run-operation.cjs refuses to start (its exit code 2).
 //

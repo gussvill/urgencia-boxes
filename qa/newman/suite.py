@@ -1,6 +1,6 @@
 """newmanTest: the Postman collections of qa/newman/collections against the services of this build.
 
-The directory holds the seven collections of the plan (plan/postman: urgencia-api, urgencia-e2e, urgencia-operacion and
+The directory holds the seven collections of the plan (urgencia-api, urgencia-e2e, urgencia-operacion and
 internal/assignments, beds, camas-oficial and operations), copied byte for byte and checked by their SHA-256, and four
 collections of this task. Brings up a disposable Compose stack in one start: the shared simulator in fast mode with
 three test turns, the isolated Camas instance of the official-qa profile and the Kafka broker. The three services of the
@@ -9,7 +9,7 @@ pause the automatic delivery of Urgencia to Asignaciones, can hold the result of
 of Camas to one turn. The private networks stay internal: a relay container joins them and publishes each service port
 on the loopback address only, so Newman runs on this host. When the measurement hands the files of the official
 package (URGENCY_OFFICIAL_EVENTS and URGENCY_OFFICIAL_EXAMPLES), the day is mounted read-only in Urgencia for the case
-jornada and the private reference reaches the operation collection in memory, as plan/postman/run-operation.cjs does.
+jornada and the private reference reaches the operation collection in memory, as its own runner, run-operation.cjs, does.
 Without them the operation collection is blocked and the suite fails: a blocked or incomplete day never passes.
 
 The collections run once each, in stages:
@@ -70,7 +70,7 @@ PUBLIC = "http://127.0.0.1:8080"
 # Relay port inside the container, the service behind it and the name of that service in the record.
 ROUTES = {18080: ("app:8080", "app"), 18082: ("assignments:8082", "assignments"),
           18081: ("beds:8081", "beds"), 18091: ("beds-official:8081", "official")}
-# The seven collections of the plan (plan/postman), copied byte for byte: the name of the copy, the file in the plan and
+# The seven collections of the plan, copied byte for byte: the name of the copy, the file in the plan and
 # its SHA-256. An altered copy is an altered reference.
 API = "urgencia-api.postman_collection.json"
 E2E = "urgencia-e2e.postman_collection.json"
@@ -695,12 +695,12 @@ def set_cases(present, ran):
 
 
 def reference_cases(directory):
-    """The seven collections of the plan are still byte for byte the files of plan/postman."""
+    """The seven collections of the plan are still byte for byte its files."""
     cases = []
     for name, (origin, digest) in sorted(PLAN.items()):
         path = directory / name
         actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-        cases.append((f"Copia intacta de plan/postman/{origin}", None if actual == digest else "la copia no es el original del plan"))
+        cases.append((f"Copia intacta de {origin}", None if actual == digest else "la copia no es el original del plan"))
     return cases
 
 
