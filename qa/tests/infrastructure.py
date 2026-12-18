@@ -644,6 +644,7 @@ class IdentityTest(InfrastructureCase):
             "external domain": ("https://intranet." + host + "/x", "HTTPS://INTRANET." + host.upper(), "https://localhost." + host,
                                 "https://127.0.0.1." + host, "https://docs.aws.amazon.com." + host, "https://localhost" + "@" + host,
                                 "https://urgency.internal." + host, "https://urgency.example." + host, "https://other.invalid." + host,
+                                "https://elsewhere.example." + host, "https://169.254.169.254." + host,
                                 "https://github" + ".com/someone", "https://github" + ".com/docker/other"),
             "legal name": ("Example" + " SpA", "EXAMPLE" + " SPA", "EXAMPLE" + " LTDA", "Example" + " S.A.", "Example, " + "Inc."),
             "host path": ("/ho" + "me/someone/x",), "access key": ("AK" + "IA" + "ABCDEFGH" * 2,),
@@ -655,6 +656,7 @@ class IdentityTest(InfrastructureCase):
                     self.assertIn(f"sample:2: {kind}", found)
                     self.assertNotIn(sample, " ".join(found), "The report must not repeat what it found")
         harmless = ("https://docs.aws.amazon.com/x http://127.0.0.1:8080/ http://localhost:8080 https://urgency.example https://other.invalid "
+                    "https://elsewhere.example http://169.254.169.254/latest/api/token "
                     "1+x" + "@" + "users.noreply.github.com sha256:" + "1" * 64 + " 550e8400-e29b-41d4-a716-" + "4466" * 3 + " Una vista limitada")
         self.assertEqual(self.validator.identity_problems({"sample": harmless}, []), [])
         # The sources of every module, because the guide stops at the first identity that it finds in any of them.
