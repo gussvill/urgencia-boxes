@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path.cwd().resolve()
@@ -19,6 +20,7 @@ PREBUILT = os.environ.get("URGENCY_PREBUILT") == "true"
 # The published machine runs images that were built and checked elsewhere.
 PUBLISHED = os.environ.get("URGENCY_PUBLISHED") == "true"
 KAFKA = os.environ.get("URGENCY_KAFKA_ENABLED", "false")
+IMAGES_WAIT = 600
 
 
 def require(ok, message):
@@ -85,10 +87,21 @@ def provision(keys):
 def build_images():
     # Every start rebuilds the images and moves the local tags, which all Compose projects share. Projects that start
     # at the same time, as the suites of the build do, take turns: a build in the middle of another one would remove
-    # the :next tags that the other one is about to move.
-    fd = os.open(Path(tempfile.gettempdir()) / "urgency-images.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    # the :next tags that the other one is about to move. The lock is a file of the user, and a start waits for it for
+    # IMAGES_WAIT seconds at most.
+    lock = Path(tempfile.gettempdir()) / f"urgency-images-{os.getuid()}.lock"
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        require(os.fstat(fd).st_uid == os.getuid(), f"{lock} belongs to another user.")
+        deadline = time.monotonic() + IMAGES_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                require(time.monotonic() < deadline,
+                        f"Another start kept building the images for {IMAGES_WAIT} s. Try again when it ends.")
+                time.sleep(1)
         run(["bash", "scripts/build-images.sh"], timeout=480)
     finally:
         os.close(fd)
