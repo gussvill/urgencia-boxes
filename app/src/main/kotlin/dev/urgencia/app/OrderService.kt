@@ -131,13 +131,21 @@ class OrderService(
         return action(session, key, digest, asking) { turn -> settle(turn, pending.after) }
     }
 
-    /** Changes the simulator in this run. The mode that closes a key for good is always refused: nothing can do it. */
-    fun simulate(session: String, key: String, mode: String, operationId: String?): Reply {
+    /**
+     * Changes the simulator in this run. The mode that closes a key for good is always refused: nothing can do it.
+     * A caller that names the run it means in [expectedRunId] gets `409 stale_dispatch` when the active run is another
+     * one, read under the same lock that fixes the run the mode is for, so the mode never reaches the run of another page.
+     */
+    fun simulate(session: String, key: String, mode: String, operationId: String?, expectedRunId: String? = null): Reply {
         val digest = digest("simulation", linkedMapOf("mode" to mode, "operationId" to operationId))
         var asking: RunRef? = null
         val known = attempt(session, key, digest) { turn ->
             asking = turn.ref
-            if (mode == CLOSED) failure(409, "closure_unavailable") else null
+            when {
+                mode == CLOSED -> failure(409, "closure_unavailable")
+                expectedRunId != null && expectedRunId != turn.runId -> failure(409, "stale_dispatch")
+                else -> null
+            }
         }
         if (known != null) return known
         val run = requireNotNull(asking)

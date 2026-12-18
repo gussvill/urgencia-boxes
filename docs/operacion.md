@@ -27,7 +27,9 @@ Los valores esperados están escritos como literales en `CaseEvidence` y se comp
 
 ### Los casos que piden un box
 
-CA5 y CA6 abren el turno, y después de confirmar esa transacción piden a Camas el modo del simulador y piden el box de la primera visita. Las dos llamadas usan claves derivadas del `runId` (`<runId>-mode` y `<runId>-dispatch`), así que repetir la petición no las repite. No se piden si otra pestaña ya hizo activo otro turno. Si Camas no confirma el modo, no se pide el box y la evidencia queda en `processing`; repetir la petición con la misma clave lo reintenta.
+CA5 y CA6 abren el turno, y después de confirmar esa transacción piden a Camas el modo del simulador, para el turno del caso y nunca para el que otra pestaña haya hecho activo, y piden el box de la primera visita. Las dos llamadas usan claves derivadas del `runId` (`<runId>-mode` y `<runId>-dispatch`), así que repetir la petición no las repite.
+
+La ruta responde `202` solo cuando el pedido quedó registrado. Mientras no lo esté responde `503 assignments_unavailable`, y eso pasa si Camas no confirma el modo, si el despacho se rechaza con un `409` (la pausa, la protección abierta o una revisión desactualizada) y si otra pestaña hizo activo otro turno antes de terminar. El turno ya está abierto y sigue siendo el de la persona, pero sin pedido, así que su evidencia es `processing`. La consola trata el `503` como una acción incierta: repetir la petición con la misma clave devuelve el mismo turno, no abre otro y sigue desde el paso que no terminó, sin repetir el que sí terminó. Si el turno del caso ya no es el activo, el pedido no se hace en ningún otro turno y la respuesta sigue siendo `503`: la persona da la acción por terminada y ejecuta el caso otra vez.
 
 La evidencia de estos dos casos es `processing` mientras la orden no tiene un desenlace (`reserved`, `pending`, `no_capacity` o `conflict`). Con un desenlace que no es el del caso, el resultado es `failed` con un motivo, nunca `passed`.
 

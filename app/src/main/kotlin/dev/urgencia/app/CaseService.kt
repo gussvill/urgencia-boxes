@@ -5,6 +5,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.HexFormat
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
@@ -42,11 +43,14 @@ class CaseService(
         clocks.getIfAvailable { Clock.systemUTC() }, opening,
     )
 
+    private val log = LoggerFactory.getLogger(javaClass)
     private val json = JsonMapper()
 
     /**
      * Opens the run of [name] for [session]. The same request under the same [key] answers the same run and opens no
-     * other. A name that is not a case is not found.
+     * other. A name that is not a case is not found. A case that orders a box is accepted only when its order is placed:
+     * until then the answer is `503 assignments_unavailable`, and repeating the request under the same key goes on from
+     * the step that did not end.
      */
     fun run(session: String, key: String, name: String): Reply {
         val case = CaseId.of(name) ?: return failure(404, "not_found")
@@ -60,8 +64,8 @@ class CaseService(
                 else -> failure(409, "idempotency_conflict")
             }
         }
-        if (reply.status == 202) order(session, case, json.readTree(reply.body).get("runId").asString())
-        return reply
+        if (reply.status != 202) return reply
+        return order(session, case, json.readTree(reply.body).get("runId").asString()) ?: reply
     }
 
     private fun open(session: String, key: String, digest: String, case: CaseId): Reply {
@@ -81,14 +85,27 @@ class CaseService(
     /**
      * The order of the cases that make one, outside the transaction that opened the run: Asignaciones asks back
      * for the permission of the order. Both steps carry keys of the new run, so repeating the request repeats nothing.
-     * Nothing is ordered when another page made another run the active one in between.
+     * Returns null when the order is placed, or the refusal that tells the caller to repeat the request.
+     *
+     * The mode is asked for the run of the case, and the service refuses it, before asking Camas, when another page
+     * made another run the active one in between. The dispatch carries the revision that this call read, so a key that
+     * already holds its answer is looked up first: its digest has the revision of the first call, which the run has
+     * left behind.
      */
-    private fun order(session: String, case: CaseId, runId: String) {
-        val mode = CaseScripts.simulation(case) ?: return
-        if (store.transaction { store.activeRun(session)?.runId } != runId) return
-        if (orders.simulate(session, "$runId-mode", mode, null).status != 200) return
-        val revision = store.transaction { store.run(runId, now()).revision }
-        orders.dispatch(session, "$runId-dispatch", runId, revision.toLong())
+    private fun order(session: String, case: CaseId, runId: String): Reply? {
+        val mode = CaseScripts.simulation(case) ?: return null
+        val taken = orders.simulate(session, "$runId-mode", mode, null, runId)
+        if (taken.status != 200) return unplaced("mode", taken)
+        val (placed, revision) = store.transaction { store.action(session, "$runId-dispatch") to store.run(runId, now()).revision }
+        if (placed?.status == 202) return null
+        val ordered = orders.dispatch(session, "$runId-dispatch", runId, revision.toLong())
+        return if (ordered.status == 202) null else unplaced("dispatch", ordered)
+    }
+
+    /** The order was not placed, and nothing says that it never will be: the same request goes on from this step. */
+    private fun unplaced(step: String, refusal: Reply): Reply {
+        log.warn("case_order_unplaced {} {}", step, refusal.status)
+        return failure(503, "assignments_unavailable")
     }
 
     /**
