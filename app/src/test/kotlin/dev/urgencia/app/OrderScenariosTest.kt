@@ -38,6 +38,9 @@ abstract class OrderScenariosTest {
         /** What happens while it changes the simulator, between the two steps of the action that asked for it. */
         var whileSimulating: () -> Unit = {}
 
+        /** What happens while it reads the bed system, between the two steps of the action that asked for it. */
+        var whileReconciling: () -> Unit = {}
+
         /** What it answers instead of acknowledging an order. */
         @Volatile
         var refusal: (Order) -> GatewayAnswer? = { null }
@@ -54,6 +57,7 @@ abstract class OrderScenariosTest {
 
         override fun reconcile(runId: String, operationId: String): GatewayAnswer? {
             checks += operationId
+            whileReconciling()
             return if (reachable) reconciled(operationId) else null
         }
 
@@ -803,6 +807,23 @@ abstract class OrderScenariosTest {
         assertEquals("fail_twice", queue()["simulationMode"])
     }
 
+    /** The outage ends in the mode it found. A run that the simulation already took offline has none to go back to. */
+    @Test
+    fun anOutageOfARunAlreadyOfflineLeavesItToTheSimulation() {
+        waiting("PAC-103", "01:00", 2)
+        assertEquals(200, orders.simulate(session, "mode-1", "offline", null).status)
+        assertEquals(mapOf("paused" to false), body(control("outage")))
+        assertEquals(mapOf("paused" to false), body(control("restore")))
+        assertEquals(listOf("offline"), assignments.modes, "nothing to ask: the run is already down")
+        assertEquals(RunControl(mode = "offline"), stores.events.transaction { stores.orders.control(run) })
+
+        assertEquals(200, orders.simulate(session, "mode-2", "normal", null).status)
+        control("outage")
+        control("restore")
+        assertEquals(listOf("offline", "normal", "offline", "normal"), assignments.modes)
+        assertEquals("normal", queue()["simulationMode"])
+    }
+
     @Test
     fun anOrderOfAnotherRunIsNotVisible() {
         waiting("PAC-103", "01:00", 2)
@@ -853,6 +874,52 @@ abstract class OrderScenariosTest {
         assertEquals("fail_twice", stores.events.transaction { stores.orders.control(run) }.mode)
         assertEquals(RunControl().mode, stores.events.transaction { stores.orders.control("$run-next") }.mode)
         assertEquals(reply.body, orders.simulate(session, "mode-1", "fail_twice", null).body)
+    }
+
+    @Test
+    fun anOutageStaysWithTheRunItWasAskedAbout() {
+        waiting("PAC-103", "01:00", 2)
+        assignments.whileSimulating = { stores.startRun(session, "$run-next") }
+        val reply = control("outage", key = "outage-1")
+
+        assertEquals(200 to mapOf("paused" to false), reply.status to body(reply))
+        assertEquals(listOf(run), assignments.simulatedRuns)
+        assertEquals(RunControl(mode = "offline", beforeOutage = "normal"), stores.events.transaction { stores.orders.control(run) })
+        assertEquals(RunControl(), stores.events.transaction { stores.orders.control("$run-next") })
+        assertEquals(reply.body, control("outage", key = "outage-1").body)
+        assertEquals(listOf(run), assignments.simulatedRuns, "a retry is answered from the record")
+    }
+
+    @Test
+    fun theEndOfAnOutageStaysWithTheRunItWasAskedAbout() {
+        waiting("PAC-103", "01:00", 2)
+        control("outage")
+        assignments.whileSimulating = { stores.startRun(session, "$run-next") }
+        val reply = control("restore", key = "restore-1")
+
+        assertEquals(200 to mapOf("paused" to false), reply.status to body(reply))
+        assertEquals(listOf(run, run), assignments.simulatedRuns)
+        assertEquals(RunControl(), stores.events.transaction { stores.orders.control(run) })
+        assertEquals(RunControl(), stores.events.transaction { stores.orders.control("$run-next") })
+        assertEquals(reply.body, control("restore", key = "restore-1").body)
+    }
+
+    @Test
+    fun aReconciliationStaysWithTheRunItWasAskedAbout() {
+        waiting("PAC-103", "01:00", 2)
+        val operation = ordered()
+        uncertain(operation)
+        assignments.whileReconciling = { stores.startRun(session, "$run-next") }
+        assignments.reconciled = { GatewayAnswer(200, state("reserved", "confirmed", 3, 6, "BOX-01") + ("operationId" to it)) }
+        val reply = control("reconcile", key = "check-1")
+
+        assertEquals(200 to mapOf("paused" to false), reply.status to body(reply))
+        assertEquals(listOf(operation), assignments.checks)
+        assertEquals(listOf("reserved", "confirmed", "BOX-01"), order(operation).let { listOf(it.status.wire, it.resolution.wire, it.box) })
+        assertEquals(1, order(operation).checks)
+        assertEquals(emptyList<Order>(), stores.events.transaction { stores.orders.orders("$run-next") })
+        assertEquals(reply.body, control("reconcile", key = "check-1").body)
+        assertEquals(listOf(operation), assignments.checks, "a retry is answered from the record")
     }
 
     @Test
