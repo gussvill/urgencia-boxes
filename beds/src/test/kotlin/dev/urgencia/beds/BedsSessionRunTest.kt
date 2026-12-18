@@ -302,6 +302,33 @@ class BedsSessionRunTest {
         assertEquals(SimulationMode.SUCCESS, simulator.mode(known), "the outage changed nothing")
     }
 
+    /**
+     * The store measures with its own clock how long ago it saved each turn, and the instance counts that time back from
+     * its own clock. A store whose clock is behind or ahead of the one of the instance makes no place shorter or longer.
+     */
+    @Test
+    @Tag("SCN-020")
+    fun aStoreWithAnotherClockKeepsThePlacesForTheIdleTimeOfTheInstance() {
+        val behind = Time(time.now - Duration.ofMinutes(30))
+        val late = MemoryRunStore(behind)
+        val (kept, refused) = List(2) { session() }
+        assertEquals(200, limited(1, late).assign(headers(kept, credential), body).statusCode.value())
+        listOf(time, behind).forEach { it.pass(Duration.ofMinutes(50)) }
+        val restarted = limited(1, late)
+        assertEquals(403, served(restarted, refused), "the turn saved 50 minutes ago keeps its place")
+        assertEquals(200, served(restarted, kept))
+
+        val ahead = Time(time.now + Duration.ofMinutes(30))
+        val early = MemoryRunStore(ahead)
+        val (idle, next) = List(2) { session() }
+        assertEquals(200, limited(1, early).assign(headers(idle, credential), body).statusCode.value())
+        listOf(time, ahead).forEach { it.pass(Duration.ofMinutes(5)) }
+        val again = limited(1, early)
+        assertEquals(403, served(again, next), "the turn saved 5 minutes ago keeps its place")
+        listOf(time, ahead).forEach { it.pass(Duration.ofMinutes(60)) }
+        assertEquals(200, served(again, next), "the turn idle for 65 minutes has freed its place")
+    }
+
     @Test
     @Tag("SCN-020")
     fun theStoresListTheTurnsSavedWithinAWindow() {
