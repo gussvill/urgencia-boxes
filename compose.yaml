@@ -94,6 +94,7 @@ services:
       URGENCY_BASE_URL: http://app:8080
       BEDS_BASE_URL: http://beds:8081
       BEDS_SCOPE: shared
+      BEDS_INTERFACE: "${BEDS_INTERFACE:-official}"
     secrets:
       - source: db_assignments
         target: spring.datasource.password
