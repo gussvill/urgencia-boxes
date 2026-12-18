@@ -1,7 +1,7 @@
 import { call, ServiceFailure, type CallOptions } from '../api/client'
 import type { Alerts, Dispatch, Evidence, History, Operations, Queue, SimulationMode } from '../api/contract'
 import { newsBetween, summary } from '../lib/news'
-import { rememberExecution, type CaseId } from './cases'
+import { recallExecutions, rememberExecution, type CaseId, type Execution } from './cases'
 import { recallOrigin, rememberOrigin, type Origin } from './origin'
 
 /** Everything that the service says about the active run. The console shows it and calculates none of it. */
@@ -67,6 +67,8 @@ export function createShift() {
   let running = false
   let lastNews = 0
   let unresolved = 0
+  // The cases that this page started, for a browser whose storage refuses to keep them.
+  let executions: Execution[] = []
   const listeners = new Set<() => void>()
 
   function publish(state: State, news: string[] = []) {
@@ -323,9 +325,11 @@ export function createShift() {
     runCase: (caseId: CaseId, key: string) =>
       changeRun(async () => {
         const started = await send('runCase', {}, key, { caseId })
-        rememberExecution(caseId, started.runId)
+        executions = rememberExecution(caseId, started.runId, executions)
         return started
       }, 'case'),
+    /** The executions of this tab, the oldest first. */
+    executions: (): Execution[] => recallExecutions(executions),
     /** The operations and the evidence belong to the session, so they can be read even when their run is no longer active. */
     readDispatch: (operationId: string): Promise<Dispatch> => call('readDispatch', { params: { operationId } }),
     readEvidenceOf: (runId: string): Promise<Evidence> => call('readEvidence', { params: { runId } }),

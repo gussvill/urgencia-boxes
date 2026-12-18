@@ -4,7 +4,7 @@ import type { Evidence } from '../api/contract'
 import { alertText, boxOf, priority } from '../lib/labels'
 import { showInstant } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
-import { cases, inputOf, recallExecutions, type CaseId, type Execution } from '../state/cases'
+import { cases, inputOf, type CaseId, type Execution } from '../state/cases'
 import { blockOf, checkRun, failureOf } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
@@ -51,7 +51,7 @@ export function CasesView() {
   const open = useOpenShift()
   const blockId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
-  const [executions, setExecutions] = useState<Execution[]>(recallExecutions)
+  const [executions, setExecutions] = useState<Execution[]>(shift.executions)
   const [chosen, setChosen] = useState<CaseId>('CA1')
   const [shown, setShown] = useState<number | undefined>(() => executions.at(-1)?.number)
   const [asking, setAsking] = useState(false)
@@ -60,7 +60,7 @@ export function CasesView() {
     send: (caseId, key) => shift.runCase(caseId, key),
     check: () => checkRun(shift),
     onDone(_, caseId) {
-      const all = recallExecutions()
+      const all = shift.executions()
       setExecutions(all)
       setShown(all.at(-1)?.number)
       shift.announce(`${caseId} se ejecutó en un turno nuevo. Su evidencia está en este panel.`)

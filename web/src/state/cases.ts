@@ -35,7 +35,16 @@ function isExecution(value: unknown): value is Execution {
     && 'caseId' in value && typeof value.caseId === 'string' && known.includes(value.caseId)
 }
 
-export function recallExecutions(): Execution[] {
+/**
+ * The executions of this tab: the ones in the storage and the ones that the page holds in memory. A browser that
+ * refuses to read or to save leaves the storage without them, and the page still has what it started.
+ */
+export function recallExecutions(held: readonly Execution[] = []): Execution[] {
+  const stored = recallStored()
+  return [...stored, ...held.filter((execution) => !stored.some(({ runId }) => runId === execution.runId))].slice(-kept)
+}
+
+function recallStored(): Execution[] {
   try {
     const stored: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]')
     return Array.isArray(stored) ? stored.filter(isExecution) : []
@@ -44,16 +53,19 @@ export function recallExecutions(): Execution[] {
   }
 }
 
-/** Adds an execution to the ones of this tab and returns all of them, the oldest first. */
-export function rememberExecution(caseId: CaseId, runId: string): Execution[] {
-  const earlier = recallExecutions()
+/**
+ * Adds an execution to the ones of this tab and returns all of them, the oldest first. The page keeps the list that
+ * it gets back and passes it as [held] the next time, so the executions outlive a storage that refuses to save.
+ */
+export function rememberExecution(caseId: CaseId, runId: string, held: readonly Execution[] = []): Execution[] {
+  const earlier = recallExecutions(held)
   if (earlier.some((execution) => execution.runId === runId)) return earlier
   const number = (earlier.at(-1)?.number ?? 0) + 1
   const all = [...earlier, { number, caseId, runId }].slice(-kept)
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(all))
   } catch {
-    // Without storage the executions are kept only while the page stays open.
+    // The page still holds them, and a reload leaves the list empty.
   }
   return all
 }
