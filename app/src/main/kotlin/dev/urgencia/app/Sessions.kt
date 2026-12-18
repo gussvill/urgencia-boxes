@@ -19,7 +19,8 @@ class OpenedSession(val cookie: String, val access: Access)
 
 /**
  * Anonymous sessions on the real clock. The simulated clock of a run never extends or expires them. A scenario other
- * than the empty one is loaded into its new run by [scenarios], in the transaction that opens the run.
+ * than the empty one is loaded into its new run by the loader of [scenarios] that offers it, in the transaction that
+ * opens the run.
  */
 @Service
 class Sessions(
@@ -30,7 +31,7 @@ class Sessions(
 ) {
     @Autowired
     constructor(store: SessionStore, clock: Clock, limits: SessionLimits, scenarios: ObjectProvider<ScenarioLoader>) :
-        this(store, clock, limits, scenarios.getIfAvailable { ScenarioLoader.NONE })
+        this(store, clock, limits, ScenarioLoader.of(scenarios.orderedStream().toList()))
 
     // Read once and kept. Concurrent first requests may repeat the query, but none of them waits for another.
     private val signingKey by lazy(LazyThreadSafetyMode.PUBLICATION) { store.transaction { store.signingKey() } }

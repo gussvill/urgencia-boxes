@@ -294,9 +294,9 @@ class QueueHttpTest(
         // The shift goes on from the scenario: the next event and the clock act on its run.
         assertEquals("""{"outcome":"accepted","reason":null}""", event(session).body())
         assertEquals("live", evidence(session, started.text("runId")).text("mode"))
-        // The scenarios of the other services are not started by this one.
-        assertEquals("""{"code":"scenario_unavailable"}""", scenario(session, "retry", 422).body())
-        assertEquals("""{"code":"scenario_unavailable"}""", scenario(session, "outage", 422).body())
+        // A scenario that nobody offers opens nothing; the scenarios of the orders need Asignaciones, absent here.
+        assertEquals("""{"code":"scenario_unavailable"}""", scenario(session, "unknown", 422).body())
+        assertEquals("""{"code":"assignments_unavailable"}""", scenario(session, "retry", 503).body())
     }
 
     @Test

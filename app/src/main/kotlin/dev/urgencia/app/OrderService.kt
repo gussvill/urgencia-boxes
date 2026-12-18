@@ -95,16 +95,24 @@ class OrderService(
     }
 
     /**
+     * The action `outage` on the run [expectedRunId] only, for the scenario that opened it: a caller whose session made
+     * another run the active one in between gets `409 stale_dispatch`, read under the lock that fixes the run.
+     */
+    fun outageOf(session: String, key: String, expectedRunId: String): Reply =
+        outage(session, key, digest("control", linkedMapOf("action" to "outage", "operationId" to null, "closureId" to null)), expectedRunId)
+
+    /**
      * Takes the simulator of the run down until [restore]. A run already in an outage, or that the simulation took
      * offline, is already down: nothing is asked, and only the simulation brings it back.
      */
-    private fun outage(session: String, key: String, digest: String): Reply = asking(session, key, digest) { runId, control ->
-        if (control.beforeOutage != null || control.mode == OFFLINE) {
-            null
-        } else {
-            change(runId, OFFLINE) { it.copy(mode = OFFLINE, beforeOutage = it.mode) }
+    private fun outage(session: String, key: String, digest: String, expectedRunId: String? = null): Reply =
+        asking(session, key, digest, expectedRunId) { runId, control ->
+            if (control.beforeOutage != null || control.mode == OFFLINE) {
+                null
+            } else {
+                change(runId, OFFLINE) { it.copy(mode = OFFLINE, beforeOutage = it.mode) }
+            }
         }
-    }
 
     /** Ends the simulated outage. It does not close the protection nor resume the run: both need their own proof. */
     private fun restore(session: String, key: String, digest: String): Reply = asking(session, key, digest) { runId, control ->
@@ -116,10 +124,17 @@ class OrderService(
     /** A change of the control that Asignaciones has to accept first. */
     private class Question(val ask: () -> GatewayAnswer?, val after: (RunControl) -> RunControl)
 
-    private fun asking(session: String, key: String, digest: String, question: (String, RunControl) -> Question?): Reply {
+    private fun asking(
+        session: String,
+        key: String,
+        digest: String,
+        expectedRunId: String? = null,
+        question: (String, RunControl) -> Question?,
+    ): Reply {
         var asked: Question? = null
         var asking: RunRef? = null
         val known = attempt(session, key, digest) { turn ->
+            if (expectedRunId != null && expectedRunId != turn.runId) return@attempt failure(409, "stale_dispatch")
             asking = turn.ref
             asked = question(turn.runId, orders.control(turn.runId))
             if (asked == null) settle(turn) { it } else null

@@ -443,7 +443,7 @@ class SessionBoundaryTest(
         val runs = store.state.runs
         for (key in listOf(null, "", "k".repeat(257))) scenario(session, 400, key = key)
         for (body in listOf("", "{\"scenario\":", "null")) scenario(session, 400, body = body)
-        for (body in listOf("{}", """{"scenario":7}""", """{"scenario":"retry"}""", """{"scenario":"empty","a":1}""")) {
+        for (body in listOf("{}", """{"scenario":7}""", """{"scenario":"unknown"}""", """{"scenario":"empty","a":1}""")) {
             scenario(session, 422, body = body)
         }
         scenario(session, 415, type = "text/plain")

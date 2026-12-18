@@ -215,7 +215,7 @@ class PostgresApplicationTest {
         assertEquals(1, count(Tally.ESCALATIONS, run))
         assertEquals(3, count(Tally.ALERTS, run))
         assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, run))
-        assertEquals(422, scenario(port, session, "key-retry", "retry").statusCode())
+        assertEquals(422, scenario(port, session, "key-unknown", "unknown").statusCode())
         assertEquals(2, count(Tally.RUNS_OF_ITS_SESSION, run))
     }
 

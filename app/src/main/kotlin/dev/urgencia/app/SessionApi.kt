@@ -18,7 +18,11 @@ import org.springframework.web.bind.annotation.RestController
 
 @RestController
 @RequestMapping("/api/v1")
-class SessionApi(private val sessions: Sessions, private val evidence: ObjectProvider<RunEvidence>) {
+class SessionApi(
+    private val sessions: Sessions,
+    private val evidence: ObjectProvider<RunEvidence>,
+    private val orders: ObjectProvider<OrderScenarios>,
+) {
     @GetMapping("/bootstrap")
     fun bootstrap(request: HttpServletRequest): Map<String, Any> = document(sessions.bootstrap(request.sessionCookie()))
 
@@ -41,7 +45,10 @@ class SessionApi(private val sessions: Sessions, private val evidence: ObjectPro
     ): Map<String, Any> {
         val scenario = body["scenario"] as? String
         if (scenario == null || body.size != 1) throw ApiFailure(422, "invalid_body")
-        return document(sessions.startScenario(session, request.single("Idempotency-Key"), scenario))
+        val run = sessions.startScenario(session, request.single("Idempotency-Key"), scenario)
+        // The scenarios of the orders set Camas for their run after it is open; until then the same key goes on from here.
+        if (orders.getIfAvailable()?.prepare(session.digest, run.runId, scenario) == false) throw ApiFailure(503, "assignments_unavailable")
+        return document(run)
     }
 
     /**

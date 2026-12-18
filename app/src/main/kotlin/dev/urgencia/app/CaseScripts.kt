@@ -34,8 +34,8 @@ object CaseScripts {
             wall("10:30"),
             setOf(Outcome.ACCEPTED, Outcome.REJECTED),
         )
-        // One visit in C2 for the order of a box, with the clock early in the day, as in the timeline of the outage.
-        CaseId.CA5, CaseId.CA6 -> CaseScript(person(103, "00:55", "01:00", 2), wall("01:05"))
+        // The visit of the order with the clock five minutes later.
+        CaseId.CA5, CaseId.CA6 -> order(wall("01:05"))
         // Five C3 at 10:55 and the clock one hour later: two saturation alerts.
         CaseId.R7 -> CaseScript(
             listOf(201 to "10:30", 202 to "10:35", 203 to "10:40", 204 to "10:45", 205 to "10:55")
@@ -44,6 +44,12 @@ object CaseScripts {
         )
         CaseId.JORNADA -> null
     }
+
+    /**
+     * One visit in C2 for the order of a box, PAC-103 triaged at 01:00, early in the day as in the timeline of the outage,
+     * with the clock at [until]. The scenarios `retry` and `outage` start from it with the clock at the triage.
+     */
+    fun order(until: Instant = wall("01:00")): CaseScript = CaseScript(person(103, "00:55", "01:00", 2), until)
 
     /** The mode that Camas has to simulate before the order of the case, or null when the case orders nothing. */
     fun simulation(case: CaseId): String? = when (case) {

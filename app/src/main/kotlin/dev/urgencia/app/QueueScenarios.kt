@@ -22,6 +22,14 @@ interface ScenarioLoader {
 
             override fun load(runId: String, scenario: String) = throw IllegalArgumentException("unknown scenario")
         }
+
+        /** The [loaders] as one: a scenario is offered when one of them offers it, and that one loads it. */
+        fun of(loaders: List<ScenarioLoader>): ScenarioLoader = loaders.singleOrNull() ?: object : ScenarioLoader {
+            override fun offers(scenario: String) = loaders.any { it.offers(scenario) }
+
+            override fun load(runId: String, scenario: String) =
+                (loaders.firstOrNull { it.offers(scenario) } ?: NONE).load(runId, scenario)
+        }
     }
 }
 
