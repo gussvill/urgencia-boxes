@@ -225,10 +225,11 @@ class HttpGatewaysTest {
         reply = { it.send(200, "{\"mode\":\"offline\"}") }
         assertEquals(Command.DONE, beds().simulate("run-1", Mode.OFFLINE))
         assertEquals("{\"runId\":\"run-1\",\"mode\":\"offline\"}", requests.last().body)
-        for ((status, command) in listOf(409 to Command.REFUSED, 404 to Command.REFUSED, 403 to Command.REFUSED, 503 to Command.UNAVAILABLE)) {
+        // A refused credential, or a turn the bed system cannot serve now, changed nothing and can be asked again.
+        for ((status, command) in listOf(409 to Command.REFUSED, 404 to Command.REFUSED, 403 to Command.UNAVAILABLE, 503 to Command.UNAVAILABLE)) {
             reply = { it.send(status, "{\"code\":\"x\"}") }
-            assertEquals(command, beds().simulate("run-1", Mode.SUCCESS))
-            assertEquals(command, beds().release(identity, "BOX-3"))
+            assertEquals(command, beds().simulate("run-1", Mode.SUCCESS), "$status")
+            assertEquals(command, beds().release(identity, "BOX-3"), "$status")
         }
         val asked = requests.size
         assertEquals(Command.REFUSED, beds(shared = false).release(identity, "BOX-3"))
