@@ -2,6 +2,8 @@ package dev.urgencia.beds
 
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -38,12 +40,22 @@ class BedsAvailability @Autowired constructor(
     /** The turns this instance serves in the shared profile: a comma separated list of well-formed names. */
     private val turns: Set<String> = testRun.split(',').map { it.trim() }.filter { IDENTIFIER.matches(it) }.toSet()
 
-    /** The session turns served here: the stored ones, read at the first request of a session turn, and those taken since. */
-    private var sessions: MutableSet<String>? = null
+    /** How long a session turn keeps its place without any use. */
+    private val idle: Duration = Duration.ofMinutes(sessionIdleMinutes)
+
+    /**
+     * The session turns that hold a place, with their last use: a request served here, or a save of their state that
+     * the store lists. A turn not used for [idle] frees its place, and keeps its state.
+     */
+    private val places = HashMap<String, Instant>()
+
+    /** When the stored turns were last listed. Null until a listing succeeds. */
+    private var listedAt: Instant? = null
     private val admission = Any()
 
     init {
         require(sessionRuns >= 0) { "beds.session-runs cannot be negative" }
+        require(sessionIdleMinutes > 0) { "beds.session-idle-minutes must be positive" }
     }
 
     /**
@@ -54,13 +66,30 @@ class BedsAvailability @Autowired constructor(
     private fun served(run: String): Boolean = run in turns || SESSION_RUN.matches(run) && admits(run)
 
     /**
-     * A session turn already served here keeps its place; a new one takes a free place or is refused. When the stored
-     * turns cannot be listed, whether the turn has a place is not known: the [StoreUnavailableException] reaches the
-     * route, which answers the 503 of an outage and never the 403 of a turn that is not served.
+     * A session turn used within the idle time keeps its place and is served without asking the store. Any other one
+     * needs a place: the stored turns saved within the idle time are listed first, at the first time and again when
+     * the last list is older than [RELIST], and the turns idle for longer free theirs. When the stored turns cannot be
+     * listed, whether the turn has a place is not known: the [StoreUnavailableException] reaches the route, which
+     * answers the 503 of an outage and never the 403 of a turn that is not served.
      */
     private fun admits(run: String): Boolean = synchronized(admission) {
-        val known = sessions ?: simulator.runs().filterTo(HashSet()) { SESSION_RUN.matches(it) }.also { sessions = it }
-        run in known || known.size < sessionRuns && known.add(run)
+        val now = clock.instant()
+        val since = now - idle
+        if ((places[run] ?: Instant.MIN) < since) {
+            if (listedAt.let { it == null || now >= it + RELIST }) {
+                simulator.recent(idle).forEach { (stored, saved) ->
+                    if (SESSION_RUN.matches(stored)) places.merge(stored, saved) { known, listed -> maxOf(known, listed) }
+                }
+                listedAt = now
+            }
+            places.values.removeIf { it < since }
+            if (run !in places && places.size >= sessionRuns) {
+                log.warn("session_turn_refused: {} session turns in use", places.size)
+                return false
+            }
+        }
+        places[run] = now
+        true
     }
 
     @GetMapping("/estado")
@@ -166,8 +195,14 @@ class BedsAvailability @Autowired constructor(
         /** Session turns an instance serves unless `beds.session-runs` says otherwise. */
         const val DEFAULT_SESSION_RUNS = 1000
 
-        /** Minutes without any use after which a session turn frees its place, unless `beds.session-idle-minutes` says otherwise. */
+        /**
+         * Minutes without any use after which a session turn frees its place, unless `beds.session-idle-minutes` says
+         * otherwise: six hours, more than a session lives (four hours) and the two hours a doubt waits after it.
+         */
         const val DEFAULT_SESSION_IDLE_MINUTES = 360L
+
+        /** The stored turns are listed again, when a turn needs a place, if the last list is older than this. */
+        val RELIST: Duration = Duration.ofMinutes(1)
         val log: Logger = LoggerFactory.getLogger(BedsAvailability::class.java)
 
         /** The name a session gives to its turn: `run-` and a random UUID in its canonical lowercase form. */

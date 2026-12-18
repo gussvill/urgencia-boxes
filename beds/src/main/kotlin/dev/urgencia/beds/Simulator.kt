@@ -3,6 +3,8 @@ package dev.urgencia.beds
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.time.Instant
 
 /** Waits are requested through this seam so that tests never sleep for real. */
 fun interface Pause {
@@ -228,10 +230,10 @@ class BedSimulator(
         update(run) { it.mode = mode }
     }
 
-    /** The turns with a stored state. */
-    fun runs(): List<String> = synchronized(lock) {
+    /** The turns saved within the last [window], with the moment of their last save. */
+    fun recent(window: Duration): Map<String, Instant> = synchronized(lock) {
         try {
-            store.runs()
+            store.recent(window)
         } catch (e: RuntimeException) {
             throw StoreUnavailableException("The turns cannot be listed", e)
         }

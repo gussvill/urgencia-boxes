@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 import org.springframework.jdbc.core.JdbcOperations
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowMapper
 
 /** Keeps the serialized [RunState] of every turn. A turn is never mixed with another one. */
 interface RunStore {
@@ -14,24 +15,29 @@ interface RunStore {
 
     fun save(run: String, state: String)
 
-    /** The turns with a stored state. While a store cannot tell them, the session turns of the shared profile get a 503. */
-    fun runs(): List<String> = throw UnsupportedOperationException("This store cannot list its turns")
-
-    /** The turns saved within the last [window], with the moment of their last save. */
+    /**
+     * The turns saved within the last [window], with the moment of their last save. While a store cannot tell them, a
+     * session turn of the shared profile that needs a place gets a 503.
+     */
     fun recent(window: Duration): Map<String, Instant> = throw UnsupportedOperationException("This store cannot list its turns")
 }
 
 /** Volatile store: the isolated profile and the tests. */
 class MemoryRunStore(private val clock: Clock = Clock.systemUTC()) : RunStore {
     private val states = ConcurrentHashMap<String, String>()
+    private val saved = ConcurrentHashMap<String, Instant>()
 
     override fun load(run: String): String? = states[run]
 
     override fun save(run: String, state: String) {
         states[run] = state
+        saved[run] = clock.instant()
     }
 
-    override fun runs(): List<String> = states.keys.toList()
+    override fun recent(window: Duration): Map<String, Instant> {
+        val since = clock.instant() - window
+        return saved.filterValues { it >= since }
+    }
 }
 
 /** Durable store: one row per turn in the schema of the service, so a restart keeps every reservation. */
@@ -49,7 +55,12 @@ class JdbcRunStore(private val jdbc: JdbcOperations) : RunStore {
         )
     }
 
-    override fun runs(): List<String> = jdbc.queryForList("SELECT run_id FROM beds.run_state", String::class.java).filterNotNull()
+    /** The database measures the window with its own clock, the one that wrote `updated_at`. */
+    override fun recent(window: Duration): Map<String, Instant> = jdbc.query(
+        "SELECT run_id, updated_at FROM beds.run_state WHERE updated_at >= now() - make_interval(secs => ?)",
+        RowMapper { row, _ -> row.getString(1) to row.getTimestamp(2).toInstant() },
+        window.toSeconds().toDouble(),
+    ).toMap()
 }
 
 /** The isolated profile keeps its state in memory; a shared one uses the database whenever there is one. */
