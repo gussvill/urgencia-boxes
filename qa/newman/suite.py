@@ -1,8 +1,8 @@
 """newmanTest: the seven Postman collections of qa/newman/collections against the services of this build.
 
-Brings up a disposable Compose stack (the shared simulator in fast mode with three test turns) and, in a second
-project, the isolated Camas instance of the official-qa profile. The three services of the stack talk to each other
-through an observer (compose.qa.yaml): it records every call of Asignaciones to Camas, can pause the automatic
+Brings up a disposable Compose stack in one start: the shared simulator in fast mode with three test turns, the
+isolated Camas instance of the official-qa profile and the Kafka broker. The three services of the stack talk to each
+other through an observer (compose.qa.yaml): it records every call of Asignaciones to Camas, can pause the automatic
 delivery of Urgencia to Asignaciones and can hold the result of one operation. The private networks stay internal: a
 relay container joins them and publishes each service port on the loopback address only, so Newman runs on this host.
 
@@ -98,6 +98,11 @@ STREAM = (
 LATE = ("rcpt-11", event("qa-k10", "PAC-203", "llegada", "11:00"))
 TOPIC = "urgency.events"
 CHANGE = ("runId", "visitId", "sequence", "at", "subject", "fromState", "toState", "reason", "correlationId")
+# ./dev up with the observer and the isolated Camas of the official-qa profile in the same start: the launcher of the
+# product, given both Compose files of the QA stack.
+LAUNCH = ("import sys; sys.path.insert(0, 'scripts'); import runtime; "
+          "runtime.COMPOSE += ['-f', 'compose.yaml', '-f', 'qa/newman/compose.qa.yaml', '--profile', 'official-qa']; "
+          "runtime.main()")
 RELAY_CONF = ("worker_processes 1; pid /tmp/relay.pid; error_log stderr warn; events { worker_connections 128; } "
               "stream { " + " ".join(f"server {{ listen {port}; proxy_pass {target}; }}"
                                      for port, (target, _) in ROUTES.items()) + " }")
@@ -107,7 +112,6 @@ class Suite:
     def __init__(self, private: Path):
         self.stack = startup.StartupTest()
         self.stack.project = "nm" + secrets.token_hex(10)
-        self.official = self.stack.project + "qa"
         self.relay = self.stack.project + "-relay"
         self.stack.directory = private / "keys"
         self.stack.keys = {}
@@ -129,22 +133,20 @@ class Suite:
         return self.stack.command("docker", "compose", *files, *args, timeout=timeout)
 
     def up(self):
-        self.stack.up()
+        result = self.stack.command("python3", "-I", "-B", "-c", LAUNCH, "up", timeout=300)
+        self.stack.start_log = result.stdout + result.stderr
         self.stack.check_keys()
-        # The services of the stack, again, with the observer between them.
-        self.compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "180", "observer", "app", "assignments", timeout=240)
         self.observer = self.stack.command(
             "docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={self.stack.project}",
             "--filter", "label=com.docker.compose.service=observer").stdout.split()[0]
-        self.stack.command("docker", "compose", "--profile", "official-qa", "up", "-d", "--no-deps", "--force-recreate",
-                           "--wait", "--wait-timeout", "120", "beds-official", project=self.official, timeout=150)
         publish = [arg for port in ROUTES for arg in ("-p", f"127.0.0.1::{port}")]
         self.stack.command(
             "docker", "create", "--name", self.relay, "--user", "10001:10001", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--tmpfs", "/tmp", "--network", "bridge", *publish,
             "--env", "RELAY_CONF=" + RELAY_CONF, "--entrypoint", "sh", "urgency-web:local", "-c",
             'printf "%s" "$RELAY_CONF" > /tmp/relay.conf && exec nginx -c /tmp/relay.conf -g "daemon off;"')
-        for network in (f"{self.stack.project}_simulation", f"{self.stack.project}_dispatch", f"{self.official}_official_qa"):
+        for network in ("simulation", "dispatch", "official_qa"):
+            network = f"{self.stack.project}_{network}"
             self.stack.command("docker", "network", "connect", network, self.relay)
         self.stack.command("docker", "start", self.relay)
         for port, (_, name) in ROUTES.items():
@@ -161,11 +163,7 @@ class Suite:
 
     def down(self):
         subprocess.run(["docker", "rm", "--force", self.relay], capture_output=True, timeout=60)
-        for project in (self.official, self.stack.project):
-            try:
-                self.stack.down(project)
-            except Exception as error:  # keep tearing down the other project
-                print(f"newmanTest: teardown of a project failed: {type(error).__name__}", file=sys.stderr)
+        self.stack.down(self.stack.project)
 
     def run(self):
         started = time.monotonic()
@@ -721,11 +719,17 @@ def main():
     os.chmod(private, 0o700)
     suite = Suite(private)
     try:
+        clock = [time.monotonic()]
         try:
             suite.up()
+            clock.append(time.monotonic())
             results = suite.run()
         finally:
+            clock.append(time.monotonic())
             suite.down()
+            clock.append(time.monotonic())
+            steps = ", ".join(f"{label} {after - before:.1f} s" for label, before, after in zip(("start", "run", "teardown"), clock, clock[1:]))
+            print(f"newmanTest: {steps}")
         values = suite.secrets(results)
         service_of = {"credentials": set(suite.stack.keys.values())}
         official = next((record for record in results if record["collection"] == "camas-oficial.postman_collection.json"), None)

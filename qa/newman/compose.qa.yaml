@@ -1,6 +1,11 @@
 # Only for newmanTest, on top of compose.yaml: the services of the QA stack talk to each other through an observer
 # (qa/newman/observer.conf), which records the calls to Camas and can pause the automatic delivery of Urgencia or hold
-# the result of one operation. It joins the internal networks only and publishes nothing.
+# the result of one operation. It joins the internal networks only and publishes nothing. While a service starts, its
+# health is checked every second, so the stack is ready as soon as its services are.
+x-quick-start: &quick-start
+  start_period: 120s
+  start_interval: 1s
+
 services:
   observer:
     image: urgency-web:local
@@ -26,8 +31,22 @@ services:
   app:
     environment:
       ASSIGNMENTS_BASE_URL: http://observer:8082
+    healthcheck: *quick-start
 
   assignments:
     environment:
       URGENCY_BASE_URL: http://observer:8080
       BEDS_BASE_URL: http://observer:8081
+    healthcheck: *quick-start
+
+  db:
+    healthcheck: *quick-start
+
+  web:
+    healthcheck: *quick-start
+
+  beds:
+    healthcheck: *quick-start
+
+  beds-official:
+    healthcheck: *quick-start
