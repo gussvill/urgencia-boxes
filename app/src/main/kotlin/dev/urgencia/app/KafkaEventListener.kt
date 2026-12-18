@@ -27,7 +27,9 @@ class KafkaEventListener(private val intake: KafkaEventIntake) {
 
     @KafkaListener(id = "urgency-events", topics = ["\${urgency.kafka.topic}"], groupId = "\${urgency.kafka.group}")
     fun on(record: ConsumerRecord<String?, ByteArray?>, acknowledgment: Acknowledgment) {
-        val keys = record.headers().headers(RECEIPT_HEADER).map { header -> header.value()?.toString(Charsets.UTF_8) }
+        // The bytes of the header are read as ISO-8859-1, as the server reads the headers of a request, so that the same
+        // bytes are the same receipt on both channels and no sequence of bytes is lost or confused with another.
+        val keys = record.headers().headers(RECEIPT_HEADER).map { header -> header.value()?.toString(Charsets.ISO_8859_1) }
         when (val result = intake.receive(EventMessage(record.key(), keys, record.value()))) {
             // The body of a message is never logged: only where it came from and what became of it.
             is Intake.Isolated -> log.warn("Event set aside: {} at partition {} offset {}", result.code, record.partition(), record.offset())

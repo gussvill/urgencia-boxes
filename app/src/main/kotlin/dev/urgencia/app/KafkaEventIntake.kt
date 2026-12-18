@@ -45,8 +45,7 @@ class KafkaEventIntake(
 ) {
     fun receive(message: EventMessage): Intake {
         val runId = OrderRoutes.identifier(message.runId) ?: return Isolated("run_required")
-        val key = message.keys.singleOrNull()?.takeIf { it.length in 1..256 && it.none(Char::isISOControl) }
-            ?: return Isolated("idempotency_key_required")
+        val key = message.keys.singleOrNull()?.takeIf { isReceipt(it) } ?: return Isolated("idempotency_key_required")
         val bytes = message.body ?: return Isolated("malformed_body")
         if (bytes.size > maxBody) return Isolated("payload_too_large")
         val fields = utf8(bytes)?.let(EventInput::fields) ?: return Isolated("malformed_body")
@@ -64,6 +63,9 @@ class KafkaEventIntake(
             Processed(processor.record(session, key, event))
         }
     }
+
+    // What the header of a request may hold: one to 256 characters, and no control character but the tab.
+    private fun isReceipt(key: String): Boolean = key.length in 1..256 && key.none { it < ' ' && it != '\t' || it == '\u007f' }
 
     private fun utf8(bytes: ByteArray): String? = try {
         Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
