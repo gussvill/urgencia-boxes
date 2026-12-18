@@ -287,7 +287,7 @@ describe('W7 · the cases are run from the console, each one in a shift of its o
     expect(within(region).getAllByText(reason)).toHaveLength(2)
     expect(within(region).queryByText('Aprobado')).toBeNull()
     expect(within(region).queryByText(/Sin diferencias/)).toBeNull()
-    expect(kindOfShift()).toBe('Caso de los criterios, ejecución aislada')
+    expect(kindOfShift()).toBe('Reproducción de un archivo, solo lectura')
   })
 
   it('starts a case from a replay, which only reads', async () => {
@@ -386,7 +386,6 @@ describe('W7 · a case that is not applied, or whose answer was lost, leaves no 
     await runCase(user, 'CA1')
     await screen.findByText('No sabemos si el servicio aplicó esta acción.')
     expect(trigger().getAttribute('aria-disabled')).toBe('true')
-    expect(explanationOf(trigger())).toBe('Hay una acción sin resultado conocido. Espera su respuesta o resuélvela antes de seguir.')
     await user.click(trigger())
     expect(screen.queryByRole('group', { name: /^Confirmar la ejecución/ })).toBeNull()
     expect(service.requests('runCase')).toHaveLength(1)

@@ -87,8 +87,15 @@ const opStep = (sequence: number, from: string, to: string, reason: string): His
   correlationId: 'op-1',
 })
 
-/** The same shift with other values in its queue, such as a pause or an open circuit. */
-export const withQueue = (base: Shift, change: Partial<Queue>): Shift => ({ ...base, queue: { ...base.queue, ...change } })
+/**
+ * The same shift with other values in its queue, such as a pause or an open circuit.
+ * The contract allows no next visit while the queue is paused or the circuit is open, so that field becomes null unless it is given.
+ */
+export function withQueue(base: Shift, change: Partial<Queue>): Shift {
+  const queue = { ...base.queue, ...change }
+  if (!('nextEligibleVisitId' in change) && (queue.paused || queue.circuitOpen)) queue.nextEligibleVisitId = null
+  return { ...base, queue }
+}
 
 export type Reading = 'enProceso' | 'confirmada' | 'incierta' | 'sinCapacidad' | 'sinAcuse' | 'retenidaPorPausa'
 

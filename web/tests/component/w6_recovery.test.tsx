@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Alert, Queue } from '../../src/api/contract'
 import { boxShift, withQueue } from '../support/boxes'
-import { alerts, announced, explanationOf, fill, goTo, openConsole, rows } from '../support/console'
+import { alerts, announced, explanationOf, fill, goTo, lastResult, openConsole, rows } from '../support/console'
 import { answer, LostAnswer, type Shift } from '../support/service'
 import { at, shift } from '../support/shift'
 
@@ -79,7 +79,7 @@ describe('W6 · the outage, the pause and the recovery are three different thing
     await goTo(user, 'Eventos')
     await fill(user, 'Paciente', 'PAC-902')
     await user.click(press('Confirmar llegada'))
-    await screen.findByText('Aceptado: llegada de PAC-902.')
+    expect(await lastResult().findByText('Aceptado: llegada de PAC-902.')).toBeTruthy()
     await goTo(user, 'Cola')
     expect(screen.getByText('Llegada 16-12-2026 03:05:00')).toBeTruthy()
 
