@@ -166,8 +166,13 @@ class Suite:
         self.stack.down(self.stack.project)
 
     def run(self):
-        started = time.monotonic()
+        laps = [("", time.monotonic())]
+
+        def lap(label):
+            laps.append((label, time.monotonic()))
+
         results = self.newman(LIVE)
+        lap("live")
         # Stage 2: Asignaciones alone. The automatic delivery of Urgencia waits, so the operations that Urgencia
         # creates now reach Asignaciones only through the collection.
         self.pause()
@@ -180,6 +185,7 @@ class Suite:
             "runId": reserve["runId"], "visitId": reserve["visitId"], "reserveOp": reserve["operationId"],
             "pendingRunId": pending["runId"], "pendingVisitId": pending["visitId"], "pendingOp": pending["operationId"],
             "patientId": PATIENT, "pendingPatientId": PATIENT, "unknownOp": unknown})
+        lap("assignments")
         # Stage 3: an operation that Asignaciones reserved after three sends while its results were held.
         held = self.turn()
         self.hold(held["operationId"])
@@ -189,11 +195,14 @@ class Suite:
         results += self.newman((OPERATIONS,), {
             "runId": held["runId"], "visitId": held["visitId"], "patientId": PATIENT, "operationId": held["operationId"],
             "box": box, "otherBox": "QA-OTHER-BOX"})
+        lap("operations")
         # The record of the observer is read before the restart of Urgencia, which ends what the stages above began.
         self.calls = {name: self.observed(name) for name in ("beds.log", "assignments.log", "app.log")}
         self.stream()
+        lap("stream")
         results += self.newman((PUBLIC_FLOW,))
-        print(f"newmanTest: collections ran in {time.monotonic() - started:.1f} s")
+        lap("public")
+        print("newmanTest: stages " + ", ".join(f"{label} {now - before:.1f} s" for (_, before), (label, now) in zip(laps, laps[1:])))
         return results
 
     def stream(self):
@@ -208,8 +217,10 @@ class Suite:
         self.wait(lambda: len(sessions["kafka"].read("/history")["transitions"]) >= target)
         first = {name: {path: text(session.read(path)) for path in ("/history", "/queue", "/alerts")}
                  for name, session in sessions.items()}
+        stopped = time.monotonic()
         self.compose("restart", "app", timeout=150)
         self.wait(lambda: healthy(PUBLIC + "/api/v1/health"), 150, "Urgencia did not come back after its restart")
+        print(f"newmanTest: Urgencia restarted in {time.monotonic() - stopped:.1f} s")
         restarted = {name: text(session.read("/history")) for name, session in sessions.items()}
         # Again: the repeated arrival under a new receipt over HTTP, under its own receipt over the topic.
         sessions["http"].write("/events", STREAM[0][1], 200)
