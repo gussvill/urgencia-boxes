@@ -550,13 +550,15 @@ abstract class BackgroundSuites : BuildService<BackgroundSuites.Parameters>, Aut
      * prints the whole summary at once.
      */
     fun report(name: String, suite: String): String {
+        // The report of an earlier build never stands for this one, also when this one fails before copying it.
+        val target = parameters.directory.get().file("build/suite-reports/$suite.xml").asFile
+        target.delete()
         val run = finish(name)
         val source = file("$suite.xml")
         if (!run.passed || !source.isFile) {
             logger.lifecycle(run.text)
             throw GradleException("$suite: the run $name ended without its report")
         }
-        val target = parameters.directory.get().file("build/suite-reports/$suite.xml").asFile
         target.parentFile.mkdirs()
         source.copyTo(target, overwrite = true)
         val summary = file("$suite.txt")
@@ -701,8 +703,11 @@ tasks.register("e2eTest") {
     val background = backgroundSuites
     val service = taskOutput
     val run = objects.newInstance<Commands>()
+    val reports = listOf("build/suite-reports/e2eTest.xml", "build/qa/isolated/console.xml").map { file(it) }
     doLast {
         val startedAt = System.nanoTime()
+        // The reports of an earlier build never stand for this one.
+        reports.forEach { it.delete() }
         val output = java.io.ByteArrayOutputStream()
         val console = run.exec.exec {
             environment("URGENCY_PREBUILT", "true")

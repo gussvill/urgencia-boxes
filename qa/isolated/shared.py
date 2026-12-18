@@ -14,6 +14,7 @@ next one:
 The snapshots that the readers compare with are checked first against the events this runner generated, so a wrong
 answer shared by every read would not pass either. Each suite gets a JUnit report and a summary under build/qa/isolated.
 The runner exits 0 once the reports are written, whatever their verdict; the suite tasks read the verdict from them.
+Beside the reports it keeps the JSON of axe-core and the summaries of k6, which hold rules and metrics and no cookie.
 """
 
 import json
@@ -21,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,6 +34,8 @@ from report import Cases  # noqa: E402
 from stack import ROOT, Session, Stack, stop_on_terminate  # noqa: E402
 
 OUTPUT = ROOT / "build" / "qa" / "isolated"
+SUITES = ("accessibilityTest", "loadTest", "stressTest")
+KEPT = ("axe.json", "load-summary.json", "control-summary.json", "stress-summary.json")
 THRESHOLD_MS = 500
 VISITS = 100
 
@@ -84,7 +88,7 @@ def p95(values):
 
 class Runner:
     def __init__(self):
-        self.suites = {name: Cases(name, "qa.isolated." + name) for name in ("accessibilityTest", "loadTest", "stressTest")}
+        self.suites = {name: Cases(name, "qa.isolated." + name) for name in SUITES}
         self.notes = {name: [] for name in self.suites}
         self.stack = Stack("qa")
         self.private = Path(self.stack.private.name)
@@ -420,7 +424,12 @@ class Runner:
             for cases in self.suites.values():
                 cases.record("the shared stack started", time.monotonic() - started, f"{type(error).__name__}: {error}")
         finally:
-            self.stack.down()
+            try:
+                for name in KEPT:
+                    if (self.private / name).is_file():
+                        shutil.copyfile(self.private / name, OUTPUT / name)
+            finally:
+                self.stack.down()
         total = time.monotonic() - started
         for name, cases in self.suites.items():
             cases.write(OUTPUT / (name + ".xml"))
@@ -431,4 +440,7 @@ class Runner:
 if __name__ == "__main__":
     stop_on_terminate()
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    # What an earlier run left never stands for this one.
+    for left in [*(name + suffix for name in SUITES for suffix in (".xml", ".txt")), *KEPT]:
+        (OUTPUT / left).unlink(missing_ok=True)
     Runner().run()
