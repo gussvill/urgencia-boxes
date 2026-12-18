@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -36,7 +37,10 @@ import tools.jackson.databind.json.JsonMapper
     ],
 )
 @Import(CaseSessionHttpTest.Wiring::class)
-class CaseSessionHttpTest(@Value("\${local.server.port}") private val port: Int) {
+class CaseSessionHttpTest(
+    @Value("\${local.server.port}") private val port: Int,
+    @Autowired private val assignments: OrderScenariosTest.FakeAssignments,
+) {
     @TestConfiguration(proxyBeanMethods = false)
     class Wiring {
         @Bean
@@ -189,6 +193,28 @@ class CaseSessionHttpTest(@Value("\${local.server.port}") private val port: Int)
         assertNull(ContractSchema.fault("Evidence", evidence))
         assertEquals(run, (evidence["queue"] as Map<*, *>)["runId"])
         assertEquals("processing", evidenceOf(session, session.run).document()["status"], "the turn the session had keeps no case")
+    }
+
+    @Test
+    fun aCaseThatOrdersABoxIsNotAcceptedWhileCamasDoesNotConfirmItsModeAndTheSameKeyAcceptsItAfterwards() {
+        val session = open()
+        assignments.reachable = false
+        try {
+            val refused = runCase(session, "CA5", 503, key = "case-five")
+            assertEquals("assignments_unavailable", code(refused))
+            val opened = activeRun(session)
+            assertNotEquals(session.run, opened, "the refused request left the turn of the case open")
+
+            assignments.reachable = true
+            val accepted = runCase(session, "CA5", 202, key = "case-five")
+
+            assertEquals(opened, accepted.text("runId"), "the same key answers the turn that it opened")
+            assertEquals(opened, activeRun(session), "and opens no other")
+            val evidence = evidenceOf(session, opened).document()
+            assertEquals(listOf("CA5", "processing"), listOf(evidence["caseId"], evidence["status"]), "the order is placed and has no end yet")
+        } finally {
+            assignments.reachable = true
+        }
     }
 
     @Test

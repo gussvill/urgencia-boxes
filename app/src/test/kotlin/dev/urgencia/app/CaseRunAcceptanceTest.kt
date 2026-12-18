@@ -33,7 +33,18 @@ class CaseRunAcceptanceTest {
         events.directory.add(who, "run-" + UUID.randomUUID().toString().take(8))
         requireNotNull(events.directory.active(who))
     }
-    private val service = CaseService(processor, events, recorder, CaseRecorder(MemoryCaseStore()), orders, reading, clock, opening)
+    private var transactions = 0
+    private var between: Pair<Int, () -> Unit>? = null
+
+    /** The store of the case service, which lets a test act as another page right after one of its transactions. */
+    private val watched: EventStore = object : EventStore by events {
+        override fun <T> transaction(work: () -> T): T = events.transaction(work).also {
+            transactions += 1
+            val waiting = between
+            if (waiting != null && waiting.first == transactions) waiting.second()
+        }
+    }
+    private val service = CaseService(processor, watched, recorder, CaseRecorder(MemoryCaseStore()), orders, reading, clock, opening)
     private val json = JsonMapper()
     private val session = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
     private var keys = 0
@@ -249,6 +260,80 @@ class CaseRunAcceptanceTest {
             ),
             observed(evidence),
         )
+    }
+
+    @Test
+    fun aCaseIsNotAcceptedWhileCamasDoesNotConfirmItsModeAndTheSameKeyOrdersTheBoxOnceItDoes() {
+        assignments.reachable = false
+
+        val refused = start("CA5", "five")
+
+        assertEquals(503, refused.status, refused.body)
+        assertEquals("{\"code\":\"assignments_unavailable\"}", refused.body)
+        val runId = events.directory.of(session).last().runId
+        assertEquals(2, events.directory.of(session).size, "the turn of the case is open")
+        assertNull(rows(reading.queueOfRun(runId), "items").single()["operationId"], "and has no order")
+        assertEquals("processing", evidence(runId)["status"])
+
+        assignments.reachable = true
+        val accepted = start("CA5", "five")
+
+        assertEquals(runId, runOf(accepted), "the same key answers the same turn")
+        assertEquals(2, events.directory.of(session).size, "and opens no other")
+        assertEquals(listOf("fail_twice", "fail_twice"), assignments.modes)
+        assertTrue(operationOf(runId).isNotBlank(), "the order exists now")
+        assertEquals(runId, runOf(start("CA5", "five")), "a later repetition answers from its records")
+        assertEquals(listOf("fail_twice", "fail_twice"), assignments.modes, "and asks Camas nothing")
+    }
+
+    @Test
+    fun aCaseIsNotAcceptedWhileTheRefusalOfTheDispatchLastsAndTheSameKeyOrdersTheBoxAfterIt() {
+        // Another page pauses the dispatches while Camas takes the mode.
+        assignments.whileSimulating = { assertEquals(200, orders.control(session, "pause-key", "pause", null, null).status) }
+
+        val held = start("CA6", "six")
+
+        assignments.whileSimulating = {}
+        assertEquals(503, held.status, held.body)
+        assertEquals("{\"code\":\"assignments_unavailable\"}", held.body)
+        val runId = events.directory.of(session).last().runId
+        assertNull(rows(reading.queueOfRun(runId), "items").single()["operationId"], "a paused run takes no order")
+        assertEquals(503, start("CA6", "six").status, "the pause still refuses it")
+        assertEquals(listOf("offline"), assignments.modes, "the mode of the first try is kept under its key")
+
+        assertEquals(200, orders.control(session, "resume-key", "resume", null, null).status)
+
+        assertEquals(runId, runOf(start("CA6", "six")))
+        assertTrue(operationOf(runId).isNotBlank())
+        assertEquals(2, events.directory.of(session).size)
+    }
+
+    @Test
+    fun aCaseThatLosesItsTurnBeforeItsModeIsNotAcceptedAndNoOtherTurnTakesTheMode() {
+        between = 1 to { events.directory.add(session, "run-other") }
+
+        val reply = start("CA5", "five")
+
+        assertEquals(emptyList<String>(), assignments.simulatedRuns, "the mode reached no turn")
+        assertEquals(503, reply.status, reply.body)
+        assertEquals("{\"code\":\"assignments_unavailable\"}", reply.body)
+        assertEquals(503, start("CA5", "five").status, "the turn of the case is not the active one, so no order can be placed")
+        assertEquals(emptyList<String>(), assignments.simulatedRuns)
+        assertEquals(emptyList<Any?>(), rows(reading.queueOfRun("run-other"), "items"), "the turn of another page got nothing")
+    }
+
+    @Test
+    fun theModeOfACaseReachesItsOwnTurnWhenAnotherPageOpensOneBetweenTheStepsOfTheOrder() {
+        between = 2 to { events.directory.add(session, "run-other") }
+
+        val reply = start("CA6", "six")
+
+        val runId = events.directory.of(session)[1].runId
+        assertEquals(listOf(runId), assignments.simulatedRuns, "the mode is for the turn of the case, not for the active one")
+        assertEquals(503, reply.status, reply.body)
+        assertEquals(503, start("CA6", "six").status, "the order of a turn that is not the active one is not placed")
+        assertEquals(listOf(runId), assignments.simulatedRuns)
+        assertEquals(emptyList<Any?>(), rows(reading.queueOfRun("run-other"), "items"), "the turn of another page got nothing")
     }
 
     @Test
