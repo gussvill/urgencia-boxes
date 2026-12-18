@@ -14,6 +14,8 @@ export function ActivityView() {
         entries={[
           ['Visitas que superaron su objetivo', history.metrics.overdueVisits],
           ['Exceso acumulado', showDuration(history.metrics.excessSeconds)],
+          ['Intentos de reserva', history.metrics.attempts],
+          ['Reintentos', history.metrics.retries],
         ]}
       />
       <section className="panel">
@@ -23,7 +25,7 @@ export function ActivityView() {
               <tr key={`${entry.sequence}-${entry.correlationId}`}>
                 <td>{entry.sequence}</td>
                 <td>{showInstant(entry.at)}</td>
-                <td>{entry.visitId}</td>
+                <td>{entry.subject === 'operation' ? `Solicitud ${entry.operationId ?? ''} de ${entry.visitId}` : entry.visitId}</td>
                 <td>{step(entry)}</td>
                 <td>{entry.reason}</td>
                 <td>{entry.correlationId}</td>
@@ -42,7 +44,7 @@ export function ActivityView() {
                 <td>{kindOf(note.kind)}</td>
                 <td>{note.patientId}</td>
                 <td>{note.eventId ?? note.operationId}</td>
-                <td>{causeWithCode(note.reason)}</td>
+                <td>{[note.attempt ? `Intento ${note.attempt}` : '', causeWithCode(note.reason)].filter(Boolean).join(' · ')}</td>
               </tr>
             ))}
           </Table>

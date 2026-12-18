@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useOpenShift } from '../state/context'
 import { ActivityView } from './ActivityView'
+import { BoxesView } from './BoxesView'
 import { ClockView } from './ClockView'
 import { EventsView, type EventFormHandle } from './EventsView'
 import { FileView } from './FileView'
@@ -13,6 +14,7 @@ const views = {
   events: 'Eventos',
   file: 'Archivo',
   clock: 'Reloj y alertas',
+  boxes: 'Camas',
   recovery: 'Recuperación',
   activity: 'Actividad',
 } as const
@@ -51,6 +53,7 @@ export function Workspace() {
     events: <EventsView key={runId} ref={events} />,
     file: <FileView key={runId} />,
     clock: <ClockView key={runId} />,
+    boxes: <BoxesView key={runId} active={view === 'boxes'} />,
     recovery: <RecoveryView key={runId} />,
     activity: <ActivityView key={runId} />,
   }
