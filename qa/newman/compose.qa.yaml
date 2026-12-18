@@ -1,0 +1,33 @@
+# Only for newmanTest, on top of compose.yaml: the services of the QA stack talk to each other through an observer
+# (qa/newman/observer.conf), which records the calls to Camas and can pause the automatic delivery of Urgencia or hold
+# the result of one operation. It joins the internal networks only and publishes nothing.
+services:
+  observer:
+    image: urgency-web:local
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 128m
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["sh", "-c", "mkdir -p /tmp/qa/hold && exec nginx -c /etc/qa/observer.conf -g 'daemon off;'"]
+    volumes:
+      - ./qa/newman/observer.conf:/etc/qa/observer.conf:ro
+    networks: [dispatch, simulation]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8079/"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  app:
+    environment:
+      ASSIGNMENTS_BASE_URL: http://observer:8082
+
+  assignments:
+    environment:
+      URGENCY_BASE_URL: http://observer:8080
+      BEDS_BASE_URL: http://observer:8081

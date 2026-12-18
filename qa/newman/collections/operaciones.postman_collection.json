@@ -1,0 +1,721 @@
+{
+  "info": {
+    "name": "Operaciones internas · QA privada",
+    "_postman_id": "b04991cf-fed6-5ca5-93e9-010e3acd394d",
+    "description": "Completa la cobertura de callbacks de Urgencia y de liberación y simulación delegada en Asignaciones. Se requiere una operación de QA previamente sembrada por una suite privada en la red dispatch.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const stop = reason => { pm.execution.setNextRequest(null); throw new Error(reason); };",
+          "const local = /^http:\\/\\/(?:localhost|127\\.0\\.0\\.1):[1-9][0-9]{0,4}$/;",
+          "for (const [name, expected] of [['app','http://app:8080'], ['assignments','http://assignments:8082']]) {",
+          "    const url = pm.variables.get(name + 'Url');",
+          "    if (url !== expected && !local.test(url)) stop('Destino de QA no permitido.');",
+          "    const value = pm.variables.get(name + 'Token');",
+          "    if (!value || !String(value).trim()) stop('Falta una credencial de la suite privada.');",
+          "}",
+          "if (pm.variables.get('assignmentsUrl') === pm.variables.get('appUrl')) stop('Separar destinos en el túnel local.');",
+          "if (pm.variables.get('assignmentsToken') === pm.variables.get('appToken')) stop('No se admiten credenciales compartidas.');",
+          "for (const name of ['runId', 'visitId', 'patientId', 'operationId', 'box', 'otherBox']) {",
+          "    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pm.variables.get(name) || '')) stop('Falta el dato de prueba ' + name);",
+          "}",
+          "if (pm.variables.get('box') === pm.variables.get('otherBox')) stop('Los boxes de prueba deben diferir.');"
+        ]
+      }
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "01 · Denegar el cambio sin autorización",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => { pm.response.to.have.status(403); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/simulation",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "simulation"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"mode\": \"success\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "02 · Activar modo de éxito mediante Asignaciones",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"El modo solicitado fue aceptado\", () => { pm.expect(result.mode).to.eql(\"success\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/simulation",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "simulation"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"mode\": \"success\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 · Denegar la consulta de elegibilidad sin autorización",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => { pm.response.to.have.status(403); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/eligibility?runId={{runId}}",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "eligibility"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 · Denegar un resultado sin autorización",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => { pm.response.to.have.status(403); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/results",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "results"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"status\": \"reserved\",\n  \"attempts\": 3,\n  \"box\": \"{{box}}\",\n  \"reservations\": 1,\n  \"resultVersion\": 1,\n  \"resolution\": \"confirmed\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "05 · Confirmar elegibilidad antes de notificar",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"Coincide runId\", () => { pm.expect(result.runId).to.eql(pm.variables.get(\"runId\")); });",
+              "pm.test(\"Coincide visitId\", () => { pm.expect(result.visitId).to.eql(pm.variables.get(\"visitId\")); });",
+              "pm.test(\"Coincide operationId\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"operationId\")); });",
+              "pm.test(\"Elegibilidad de la operación\", () => { pm.expect(result.eligible).to.eql(true); });",
+              "pm.test('Patient identity is preserved', () => pm.expect(result.patientId).to.equal(pm.variables.get('patientId')));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/eligibility?runId={{runId}}",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "eligibility"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "06 · Notificar la reserva a Urgencia",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => { pm.response.to.have.status(204); });",
+              "pm.test(\"Respuesta sin cuerpo\", () => { pm.expect(pm.response.text()).to.eql(\"\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/results",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "results"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"status\": \"reserved\",\n  \"attempts\": 3,\n  \"box\": \"{{box}}\",\n  \"reservations\": 1,\n  \"resultVersion\": 1,\n  \"resolution\": \"confirmed\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "07 · Repetir la notificación de reserva",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => { pm.response.to.have.status(204); });",
+              "pm.test(\"Respuesta sin cuerpo\", () => { pm.expect(pm.response.text()).to.eql(\"\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/results",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "results"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"status\": \"reserved\",\n  \"attempts\": 3,\n  \"box\": \"{{box}}\",\n  \"reservations\": 1,\n  \"resultVersion\": 1,\n  \"resolution\": \"confirmed\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "08 · La visita reservada no admite más intentos",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"Coincide runId\", () => { pm.expect(result.runId).to.eql(pm.variables.get(\"runId\")); });",
+              "pm.test(\"Coincide visitId\", () => { pm.expect(result.visitId).to.eql(pm.variables.get(\"visitId\")); });",
+              "pm.test(\"Coincide operationId\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"operationId\")); });",
+              "pm.test(\"Elegibilidad de la operación\", () => { pm.expect(result.eligible).to.eql(false); });",
+              "pm.test('Patient identity is preserved', () => pm.expect(result.patientId).to.equal(pm.variables.get('patientId')));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{appToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{appUrl}}/internal/v1/operations/{{operationId}}/eligibility?runId={{runId}}",
+          "host": [
+            "{{appUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "operations",
+            "{{operationId}}",
+            "eligibility"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "09 · Impedir la liberación de otro box",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => { pm.response.to.have.status(409); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{operationId}}/release",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{operationId}}",
+            "release"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"box\": \"{{otherBox}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "10 · Verificar que la reserva original se conserva",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"Coincide operationId\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"operationId\")); });",
+              "pm.test(\"Coincide box\", () => { pm.expect(result.box).to.eql(pm.variables.get(\"box\")); });",
+              "pm.test(\"Reserva confirmada\", () => { pm.expect(result.status).to.eql(\"reserved\"); });",
+              "pm.test(\"Una sola reserva registrada\", () => { pm.expect(result.reservations).to.eql(1); });",
+              "pm.test(\"El reenvío no consume intentos\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{operationId}}?runId={{runId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{operationId}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "11 · Liberar el box del titular",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => { pm.response.to.have.status(204); });",
+              "pm.test(\"Respuesta sin cuerpo\", () => { pm.expect(pm.response.text()).to.eql(\"\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{operationId}}/release",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{operationId}}",
+            "release"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"box\": \"{{box}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "12 · Restaurar el modo normal en Asignaciones",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"Restauración del modo normal\", () => { pm.expect(result.mode).to.eql(\"normal\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/simulation",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "simulation"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"mode\": \"normal\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    }
+  ]
+}

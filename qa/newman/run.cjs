@@ -1,18 +1,16 @@
 'use strict';
-// Runs the Postman collections with Newman as a library and records each exchange and assertion.
-// Credentials arrive in the environment of this process (QA_*_TOKEN) and only live in memory: no Newman reporter
-// runs, so nothing but the record below is written, and the caller sanitizes the record before it leaves.
+// Runs Postman collections with Newman as a library and records each exchange and assertion.
+// The caller names the collections of this stage, in order, in QA_NEWMAN_ORDER, and may give a collection its own test
+// data in QA_NEWMAN_VALUES (the identifiers it prepared for it). Credentials arrive in the environment of this process
+// (QA_*_TOKEN) and only live in memory: no Newman reporter runs, so nothing but the record below is written, and the
+// caller sanitizes the record before it leaves.
 const fs = require('fs');
 const path = require('path');
 const newman = require('newman');
 
 const [, , collectionsDir, output] = process.argv;
-const order = [
-  'camas-compartido.postman_collection.json',
-  'credenciales-servicio.postman_collection.json',
-  'camas-oficial.postman_collection.json',
-  'urgencia-publica.postman_collection.json',
-];
+const order = JSON.parse(process.env.QA_NEWMAN_ORDER || '[]');
+const prepared = JSON.parse(process.env.QA_NEWMAN_VALUES || '{}');
 const settings = JSON.parse(process.env.QA_NEWMAN_TARGETS || '{}');
 const values = {
   ...settings,
@@ -20,6 +18,9 @@ const values = {
   assignmentsToken: process.env.QA_ASSIGNMENTS_TOKEN || '',
   bedsToken: process.env.QA_BEDS_TOKEN || '',
 };
+// A collection that polls without a pause of its own (Asignaciones waits for a state in a fixed number of reads)
+// gets a short pause between requests, so its reads span the work of the service and not only a few milliseconds.
+const DELAYS = { 'asignaciones.postman_collection.json': 100 };
 const MAX_BODY = 65536;
 
 function header(response, name) {
@@ -34,13 +35,17 @@ function runOne(file) {
     newman
       .run({
         collection: JSON.parse(fs.readFileSync(path.join(collectionsDir, file), 'utf8')),
-        environment: { values: Object.entries(values).map(([key, value]) => ({ key, value, enabled: true })) },
+        environment: {
+          values: Object.entries({ ...values, ...(prepared[file] || {}) }).map(([key, value]) => ({ key, value: String(value), enabled: true })),
+        },
         reporters: [],
         ignoreRedirects: true,
         insecure: false,
+        delayRequest: DELAYS[file] || 0,
         timeout: 240000,
         timeoutRequest: 15000,
-        timeoutScript: 10000,
+        // The reconciliation of Asignaciones waits in its script for the probe of the protection, up to 30 seconds.
+        timeoutScript: 35000,
       })
       .on('start', function () {
         record.name = this.summary.collection.name;
@@ -94,6 +99,7 @@ function runOne(file) {
 }
 
 (async () => {
+  if (!Array.isArray(order) || order.length === 0) throw new Error('no collections to run');
   const results = [];
   for (const file of order) results.push(await runOne(file));
   fs.writeFileSync(output, JSON.stringify(results), { mode: 0o600 });

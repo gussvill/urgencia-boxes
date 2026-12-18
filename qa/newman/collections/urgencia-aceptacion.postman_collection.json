@@ -1,0 +1,1956 @@
+{
+ "info": {
+  "_postman_id": "9d15bea4-8563-57bc-be9a-90393593149f",
+  "name": "Urgencia · Aceptación X1 y X2",
+  "description": "X1 (transiciones con secuencia, repetidos y rechazos sin transición, ambos cierres) y X2 (CA1 a las 11:05 con dos lecturas, el límite exacto y el segundo posterior; CA5 y CA6 en turnos separados con 3 intentos y 2 reintentos) a través del proxy publicado, más el reenvío de un resultado por la ruta privada.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "event": [
+  {
+   "listen": "prerequest",
+   "script": {
+    "type": "text/javascript",
+    "exec": [
+     "const local = /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):[1-9][0-9]{0,4}$/;",
+     "if (!local.test(pm.variables.get('origin') || '') || !local.test(pm.variables.get('appUrl') || '')) {",
+     "    pm.execution.setNextRequest(null);",
+     "    throw new Error('Destino de QA fuera del equipo local de pruebas.');",
+     "}",
+     "if (!String(pm.variables.get('appToken') || '').trim()) {",
+     "    pm.execution.setNextRequest(null);",
+     "    throw new Error('Falta la credencial de Urgencia.');",
+     "}"
+    ]
+   }
+  }
+ ],
+ "item": [
+  {
+   "name": "01 · Token de apertura",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{api}}/bootstrap"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.variables.set('opening', pm.response.json().csrfToken);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "02 · Abrir la sesión de aceptación",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{opening}}"
+     }
+    ],
+    "url": "{{api}}/sessions",
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+       "const match = /^URGENCY_SESSION=([^;]+)/.exec(pm.response.headers.get('Set-Cookie') || '');",
+       "pm.test('Cookie de sesión', () => pm.expect(match).to.not.eql(null));",
+       "pm.variables.set('cookie', match ? match[1] : '');",
+       "pm.variables.set('csrf', pm.response.json().csrfToken);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "03 · CA1 · Cargar la cola aislada",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-01"
+     }
+    ],
+    "url": "{{api}}/scenarios",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"scenario\": \"queue\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+       "const doc = pm.response.json();",
+       "pm.test('Turno cargado con los cambios del escenario', () => pm.expect(doc.revision).to.be.a('number').and.to.be.above(0));",
+       "pm.variables.set('run', doc.runId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "04 · X2a · Historial de CA1 a las 11:05",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Corte a las 11:05:00', () => pm.expect(doc.simulatedAt).to.eql('2026-12-16T11:05:00-03:00'));",
+       "pm.test('3 personas excedidas', () => pm.expect(doc.metrics.overdueVisits).to.eql(3));",
+       "pm.test('9900 segundos de exceso', () => pm.expect(doc.metrics.excessSeconds).to.eql(9900));",
+       "",
+       "pm.test('Nueve transiciones', () => pm.expect(transitions.length).to.eql(9));",
+       "pm.variables.set('read', JSON.stringify({transitions: doc.transitions, items: doc.items, metrics: doc.metrics}));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "05 · X2a · Segunda lectura del mismo corte",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Corte a las 11:05:00', () => pm.expect(doc.simulatedAt).to.eql('2026-12-16T11:05:00-03:00'));",
+       "pm.test('3 personas excedidas', () => pm.expect(doc.metrics.overdueVisits).to.eql(3));",
+       "pm.test('9900 segundos de exceso', () => pm.expect(doc.metrics.excessSeconds).to.eql(9900));",
+       "",
+       "pm.test('Dos lecturas del mismo corte coinciden', () => pm.expect({transitions: doc.transitions, items: doc.items, metrics: doc.metrics}).to.eql(JSON.parse(pm.variables.get('read'))));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "06 · X2a · Avanzar hasta el objetivo exacto de PAC-102",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-02"
+     }
+    ],
+    "url": "{{api}}/clock/advance",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"seconds\": 3600}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "07 · X2a · Corte en el objetivo exacto",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Corte a las 12:05:00', () => pm.expect(doc.simulatedAt).to.eql('2026-12-16T12:05:00-03:00'));",
+       "pm.test('3 personas excedidas', () => pm.expect(doc.metrics.overdueVisits).to.eql(3));",
+       "pm.test('20700 segundos de exceso', () => pm.expect(doc.metrics.excessSeconds).to.eql(20700));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "08 · X2a · Avanzar un segundo",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-03"
+     }
+    ],
+    "url": "{{api}}/clock/advance",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"seconds\": 1}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "09 · X2a · Corte en el segundo posterior",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Corte a las 12:05:01', () => pm.expect(doc.simulatedAt).to.eql('2026-12-16T12:05:01-03:00'));",
+       "pm.test('4 personas excedidas', () => pm.expect(doc.metrics.overdueVisits).to.eql(4));",
+       "pm.test('20704 segundos de exceso', () => pm.expect(doc.metrics.excessSeconds).to.eql(20704));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "10 · X2a · Iniciar la atención de PAC-104",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-04"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-start-104\", \"paciente_id\": \"PAC-104\", \"tipo\": \"inicio_atencion\", \"fecha_hora\": \"2026-12-16T12:05:01-03:00\", \"box\": \"BOX-QA-1\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "11 · X2a · La visita atendida sale de la suma",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Corte a las 12:05:01', () => pm.expect(doc.simulatedAt).to.eql('2026-12-16T12:05:01-03:00'));",
+       "pm.test('3 personas excedidas', () => pm.expect(doc.metrics.overdueVisits).to.eql(3));",
+       "pm.test('9603 segundos de exceso', () => pm.expect(doc.metrics.excessSeconds).to.eql(9603));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "12 · X1 · Repetir el inicio con otra clave",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-05"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-start-104\", \"paciente_id\": \"PAC-104\", \"tipo\": \"inicio_atencion\", \"fecha_hora\": \"2026-12-16T12:05:01-03:00\", \"box\": \"BOX-QA-1\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado duplicate', () => pm.expect(pm.response.json().outcome).to.eql('duplicate'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "13 · X1 · Rechazar un alta sin atención",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-06"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-alta-101\", \"paciente_id\": \"PAC-101\", \"tipo\": \"alta\", \"fecha_hora\": \"2026-12-16T12:05:01-03:00\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado rejected', () => pm.expect(pm.response.json().outcome).to.eql('rejected'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "14 · X1 · Iniciar la atención de PAC-103",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-07"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-start-103\", \"paciente_id\": \"PAC-103\", \"tipo\": \"inicio_atencion\", \"fecha_hora\": \"2026-12-16T12:06:00-03:00\", \"box\": \"BOX-QA-2\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "15 · X1 · Cerrar una visita con alta",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-08"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-alta-104\", \"paciente_id\": \"PAC-104\", \"tipo\": \"alta\", \"fecha_hora\": \"2026-12-16T12:10:00-03:00\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "16 · X1 · Cerrar una visita con hospitalización",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-09"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"acc-hosp-103\", \"paciente_id\": \"PAC-103\", \"tipo\": \"hospitalizacion\", \"fecha_hora\": \"2026-12-16T12:11:00-03:00\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "17 · X1 · Transiciones del turno",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Catorce transiciones: nueve, el ascenso de PAC-101, dos inicios y dos cierres', () => pm.expect(transitions.length).to.eql(14));",
+       "pm.test('Ambos cierres', () => pm.expect(transitions.map(t => t.toState)).to.include.members(['discharged', 'hospitalized']));",
+       "pm.test('El repetido no agrega transición', () => pm.expect(transitions.filter(t => t.correlationId === 'acc-start-104').length).to.eql(1));",
+       "pm.test('El rechazo no tiene transición', () => pm.expect(transitions.filter(t => t.correlationId === 'acc-alta-101').length).to.eql(0));",
+       "pm.test('El rechazo tiene su propio registro', () => pm.expect(doc.items.filter(i => i.kind === 'rejected' && i.eventId === 'acc-alta-101' && i.reason === 'invalid_transition').length).to.eql(1));",
+       "pm.test('El repetido tiene su propio registro', () => pm.expect(doc.items.filter(i => i.kind === 'duplicate' && i.eventId === 'acc-start-104').length).to.eql(1));",
+       "pm.variables.set('read', JSON.stringify({transitions: doc.transitions, items: doc.items}));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "18 · X1 · Releer sin cambios",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('Las transiciones permanecen idénticas', () => pm.expect({transitions: doc.transitions, items: doc.items}).to.eql(JSON.parse(pm.variables.get('read'))));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "19 · CA5 · Turno vacío",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-10"
+     }
+    ],
+    "url": "{{api}}/scenarios",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"scenario\": \"empty\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+       "const doc = pm.response.json();",
+       "pm.test('Turno nuevo en revisión 0', () => pm.expect(doc.revision).to.eql(0));",
+       "pm.variables.set('run', doc.runId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "20 · CA5 · Camas en fail_twice",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-11"
+     }
+    ],
+    "url": "{{api}}/simulation",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mode\": \"fail_twice\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Modo fail_twice', () => pm.expect(pm.response.json().mode).to.eql('fail_twice'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "21 · CA5 · Llegada de PAC-103",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-12"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"ca5-arrival\", \"paciente_id\": \"PAC-103\", \"tipo\": \"llegada\", \"fecha_hora\": \"2026-12-16T10:00:00-03:00\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "22 · CA5 · Triage de PAC-103",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-13"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"ca5-triage\", \"paciente_id\": \"PAC-103\", \"tipo\": \"triage\", \"fecha_hora\": \"2026-12-16T10:05:00-03:00\", \"categoria\": 2}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "23 · CA5 · Revisión de la cola",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/queue"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const doc = pm.response.json();",
+       "pm.test('PAC-103 espera', () => pm.expect(doc.items.map(i => i.patientId)).to.eql(['PAC-103']));",
+       "pm.variables.set('revision', doc.revision);",
+       "pm.variables.set('polls', 0);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "24 · CA5 · Despachar la primera visita",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-14"
+     }
+    ],
+    "url": "{{api}}/dispatches",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"expectedRunId\": \"{{run}}\", \"expectedRevision\": {{revision}}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+       "pm.variables.set('operation', pm.response.json().operationId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "25 · CA5 · Seguir la operación hasta su final",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/dispatches/{{operation}}"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const doc = pm.response.json();",
+       "const polls = Number(pm.variables.get('polls')) + 1;",
+       "pm.variables.set('polls', polls);",
+       "if (['transport_pending', 'processing'].includes(doc.status) && polls < 45) {",
+       "    pm.execution.setNextRequest(pm.info.requestName);",
+       "    setTimeout(() => {}, 1000);",
+       "} else {",
+       "    pm.test('Reserva confirmada', () => pm.expect([doc.status, doc.resolution]).to.eql(['reserved', 'confirmed']));",
+       "    pm.test('Tres unidades del presupuesto', () => pm.expect(doc.attempts).to.eql(3));",
+       "    pm.test('Una reserva con box', () => { pm.expect(doc.reservations).to.eql(1); pm.expect(doc.box).to.be.a('string').and.not.empty; });",
+       "",
+       "    pm.variables.set('final', JSON.stringify(doc));",
+       "}"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "26 · X2b · Métricas de CA5",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('X2b · metrics.attempts 3', () => pm.expect(doc.metrics.attempts).to.eql(3));",
+       "pm.test('X2b · metrics.retries 2', () => pm.expect(doc.metrics.retries).to.eql(2));",
+       "const operation = transitions.filter(t => t.subject === 'operation');",
+       "pm.test('El cambio de la operación lleva su identificador', () => {",
+       "    pm.expect(operation.length).to.be.above(0);",
+       "    operation.forEach(t => pm.expect(t.operationId).to.eql(pm.variables.get('operation')));",
+       "});",
+       "const stored = pm.variables.get('metrics');",
+       "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "27 · CA5 · Identidad de la operación en Urgencia",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "X-Service-Token",
+      "value": "{{appToken}}"
+     }
+    ],
+    "url": "{{appUrl}}/internal/v1/operations/{{operation}}/eligibility?runId={{run}}"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const doc = pm.response.json();",
+       "pm.test('Misma operación y paciente', () => pm.expect([doc.operationId, doc.patientId]).to.eql([pm.variables.get('operation'), 'PAC-103']));",
+       "pm.variables.set('visit', doc.visitId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "28 · CA5 · Reenviar el último resultado",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "X-Service-Token",
+      "value": "{{appToken}}"
+     }
+    ],
+    "url": "{{appUrl}}/internal/v1/operations/{{operation}}/results",
+    "body": {
+     "mode": "raw",
+     "raw": "{{resent}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const last = JSON.parse(pm.variables.get('final'));",
+       "pm.variables.set('resent', JSON.stringify({runId: pm.variables.get('run'), visitId: pm.variables.get('visit'), status: last.status,",
+       "    attempts: last.attempts, box: last.box, reservations: last.reservations, resultVersion: last.resultVersion, resolution: last.resolution}));"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "29 · X2b · Métricas de CA5 tras el reenvío",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('X2b · metrics.attempts 3', () => pm.expect(doc.metrics.attempts).to.eql(3));",
+       "pm.test('X2b · metrics.retries 2', () => pm.expect(doc.metrics.retries).to.eql(2));",
+       "const operation = transitions.filter(t => t.subject === 'operation');",
+       "pm.test('El cambio de la operación lleva su identificador', () => {",
+       "    pm.expect(operation.length).to.be.above(0);",
+       "    operation.forEach(t => pm.expect(t.operationId).to.eql(pm.variables.get('operation')));",
+       "});",
+       "const stored = pm.variables.get('metrics');",
+       "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "30 · CA5 · Sin alerta pendiente",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/alerts"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Ninguna alerta pending_box', () => pm.expect(pm.response.json().items.filter(i => i.type === 'pending_box')).to.eql([]));",
+       "pm.variables.unset('metrics');"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "31 · CA6 · Turno vacío",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-20"
+     }
+    ],
+    "url": "{{api}}/scenarios",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"scenario\": \"empty\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+       "const doc = pm.response.json();",
+       "pm.test('Turno nuevo en revisión 0', () => pm.expect(doc.revision).to.eql(0));",
+       "pm.variables.set('run', doc.runId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "32 · CA6 · Camas en offline",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-21"
+     }
+    ],
+    "url": "{{api}}/simulation",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mode\": \"offline\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Modo offline', () => pm.expect(pm.response.json().mode).to.eql('offline'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "33 · CA6 · Llegada de PAC-103",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-22"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"ca6-arrival\", \"paciente_id\": \"PAC-103\", \"tipo\": \"llegada\", \"fecha_hora\": \"2026-12-16T10:00:00-03:00\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "34 · CA6 · Triage de PAC-103",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-23"
+     }
+    ],
+    "url": "{{api}}/events",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"event_id\": \"ca6-triage\", \"paciente_id\": \"PAC-103\", \"tipo\": \"triage\", \"fecha_hora\": \"2026-12-16T10:05:00-03:00\", \"categoria\": 2}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "pm.test('Resultado accepted', () => pm.expect(pm.response.json().outcome).to.eql('accepted'));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "35 · CA6 · Revisión de la cola",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/queue"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const doc = pm.response.json();",
+       "pm.test('PAC-103 espera', () => pm.expect(doc.items.map(i => i.patientId)).to.eql(['PAC-103']));",
+       "pm.variables.set('revision', doc.revision);",
+       "pm.variables.set('polls', 0);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "36 · CA6 · Despachar la primera visita",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "Origin",
+      "value": "{{origin}}"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     },
+     {
+      "key": "X-CSRF-Token",
+      "value": "{{csrf}}"
+     },
+     {
+      "key": "Idempotency-Key",
+      "value": "acc-24"
+     }
+    ],
+    "url": "{{api}}/dispatches",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"expectedRunId\": \"{{run}}\", \"expectedRevision\": {{revision}}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+       "pm.variables.set('operation', pm.response.json().operationId);"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "37 · CA6 · Seguir la operación hasta su final",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/dispatches/{{operation}}"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const doc = pm.response.json();",
+       "const polls = Number(pm.variables.get('polls')) + 1;",
+       "pm.variables.set('polls', polls);",
+       "if (['transport_pending', 'processing'].includes(doc.status) && polls < 45) {",
+       "    pm.execution.setNextRequest(pm.info.requestName);",
+       "    setTimeout(() => {}, 1000);",
+       "} else {",
+       "    pm.test('Pendiente incierta', () => pm.expect([doc.status, doc.resolution]).to.eql(['pending', 'uncertain']));",
+       "    pm.test('Tres unidades del presupuesto', () => pm.expect(doc.attempts).to.eql(3));",
+       "    pm.test('Sin reserva ni box', () => { pm.expect(doc.reservations).to.eql(0); pm.expect(doc.box).to.eql(null); });",
+       "",
+       "    pm.variables.set('final', JSON.stringify(doc));",
+       "}"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "38 · X2b · Métricas de CA6",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('X2b · metrics.attempts 3', () => pm.expect(doc.metrics.attempts).to.eql(3));",
+       "pm.test('X2b · metrics.retries 2', () => pm.expect(doc.metrics.retries).to.eql(2));",
+       "const operation = transitions.filter(t => t.subject === 'operation');",
+       "pm.test('El cambio de la operación lleva su identificador', () => {",
+       "    pm.expect(operation.length).to.be.above(0);",
+       "    operation.forEach(t => pm.expect(t.operationId).to.eql(pm.variables.get('operation')));",
+       "});",
+       "const stored = pm.variables.get('metrics');",
+       "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "39 · CA6 · Una visita pendiente con una alerta",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/alerts"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const pending = pm.response.json().items.filter(i => i.type === 'pending_box');",
+       "pm.test('Una alerta pending_box de PAC-103', () => pm.expect(pending.map(i => i.patientId)).to.eql(['PAC-103']));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  },
+  {
+   "name": "40 · X2b · Releer CA6",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Accept",
+      "value": "application/json"
+     },
+     {
+      "key": "Cookie",
+      "value": "URGENCY_SESSION={{cookie}}"
+     }
+    ],
+    "url": "{{api}}/history"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "const doc = pm.response.json();",
+       "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+       "const transitions = doc.transitions || [];",
+       "pm.test('X1 · secuencia creciente y campos de cada transición', () => {",
+       "    pm.expect(transitions.length).to.be.above(0);",
+       "    transitions.forEach((t, i) => {",
+       "        pm.expect(t.runId).to.eql(pm.variables.get('run'));",
+       "        ['visitId', 'at', 'subject', 'fromState', 'toState', 'reason', 'correlationId'].forEach(k => pm.expect(t[k], k).to.be.a('string').and.not.empty);",
+       "        pm.expect(Number.isSafeInteger(t.sequence)).to.eql(true);",
+       "        if (i > 0) pm.expect(t.sequence).to.be.above(transitions[i - 1].sequence);",
+       "        if (t.subject === 'operation') pm.expect(t.operationId).to.be.a('string').and.not.empty;",
+       "    });",
+       "});",
+       "",
+       "pm.test('X2b · metrics.attempts 3', () => pm.expect(doc.metrics.attempts).to.eql(3));",
+       "pm.test('X2b · metrics.retries 2', () => pm.expect(doc.metrics.retries).to.eql(2));",
+       "const operation = transitions.filter(t => t.subject === 'operation');",
+       "pm.test('El cambio de la operación lleva su identificador', () => {",
+       "    pm.expect(operation.length).to.be.above(0);",
+       "    operation.forEach(t => pm.expect(t.operationId).to.eql(pm.variables.get('operation')));",
+       "});",
+       "const stored = pm.variables.get('metrics');",
+       "if (stored) pm.test('Los conteos se mantienen', () => pm.expect(doc.metrics).to.eql(JSON.parse(stored)));",
+       "pm.variables.set('metrics', JSON.stringify(doc.metrics));"
+      ]
+     }
+    }
+   ],
+   "protocolProfileBehavior": {
+    "disableCookies": true
+   }
+  }
+ ]
+}

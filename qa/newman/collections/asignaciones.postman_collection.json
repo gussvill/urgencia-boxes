@@ -1,0 +1,1063 @@
+{
+  "info": {
+    "name": "Asignaciones · QA privada",
+    "_postman_id": "9b3c431f-19bb-5897-82c2-1747f2291f2e",
+    "description": "Contrato propuesto. Ejecutar la colección completa en la red dispatch con dos visitas de prueba elegibles. CA5 y CA6 observan el conector. Las alertas y la posición en la cola se validan en Urgencia.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const endpoint = pm.variables.get('assignmentsUrl');",
+          "const token = pm.variables.get('assignmentsToken');",
+          "const other = pm.variables.get('bedsToken');",
+          "const safe = endpoint === 'http://assignments:8082' || /^http:\\/\\/(?:localhost|127\\.0\\.0\\.1):[1-9][0-9]{0,4}$/.test(endpoint);",
+          "function stop(message) {",
+          "    pm.execution.setNextRequest(null);",
+          "    throw new Error(message);",
+          "}",
+          "if (!safe) stop('Destino de QA fuera de la red permitida.');",
+          "if (!token || !String(token).trim() || token === other) stop('Falta una credencial de QA independiente.');",
+          "",
+          "for (const field of ['runId', 'visitId', 'pendingRunId', 'pendingVisitId', 'patientId', 'pendingPatientId', 'reserveOp', 'pendingOp', 'unknownOp']) {",
+          "    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pm.variables.get(field) || '')) stop('Falta el dato de prueba ' + field);",
+          "}",
+          "if (pm.variables.get('runId') === pm.variables.get('pendingRunId')) stop('Usar dos turnos independientes.');",
+          "if (new Set(['reserveOp','pendingOp','unknownOp'].map(k => pm.variables.get(k))).size !== 3) stop('Distinct operation identifiers required.');",
+          "if (['patientId','pendingPatientId'].some(k => pm.variables.get(k) !== 'PAC-103')) stop('Both scenarios require PAC-103.');"
+        ]
+      }
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "01 · Credencial incorrecta",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => { pm.response.to.have.status(403); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "invalid-qa-token"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{reserveOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"operationId\": \"{{reserveOp}}\",\n  \"patientId\": \"{{patientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "01a · Operación desconocida",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409 · unknown_operation', function () {",
+              "    pm.response.to.have.status(409);",
+              "    pm.expect(pm.response.json().code).to.equal('unknown_operation');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{unknownOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"operationId\": \"{{unknownOp}}\",\n  \"patientId\": \"{{patientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Operación desconocida"
+      },
+      "response": []
+    },
+    {
+      "name": "01b · Paciente incorrecto",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409 · identity_mismatch', function () {",
+              "    pm.response.to.have.status(409);",
+              "    pm.expect(pm.response.json().code).to.equal('identity_mismatch');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{reserveOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"operationId\": \"{{reserveOp}}\",\n  \"patientId\": \"PAC-104\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Paciente incorrecto"
+      },
+      "response": []
+    },
+    {
+      "name": "02 · CA5 · Fallo, fallo y éxito",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set(\"polls\", 0);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 202\", () => { pm.response.to.have.status(202); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"reserveOp\")); });",
+              "pm.test(\"Estado aceptado\", () => { pm.expect([\"processing\",\"reserved\",\"pending\"]).to.include(result.status); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{reserveOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"operationId\": \"{{reserveOp}}\",\n  \"patientId\": \"{{patientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 · Consultar hasta el estado reserved",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"reserveOp\")); });",
+              "pm.test(\"Contador entero dentro del presupuesto\", () => { pm.expect(result.attempts).to.be.a(\"number\").and.within(0,3); pm.expect(Number.isInteger(result.attempts)).to.be.true; });",
+              "pm.test(\"Reservas efectivas sin duplicados\", () => { pm.expect([0,1]).to.include(result.reservations); });",
+              "const count = Number(pm.variables.get('polls')) + 1;",
+              "pm.variables.set('polls', count);",
+              "if (result.status === 'processing' && count < 36) {",
+              "    pm.execution.setNextRequest(pm.info.requestId);",
+              "} else {",
+              "    pm.test(\"Estado final esperado\", () => { pm.expect(result.status).to.eql(\"reserved\"); });",
+              "    pm.test(\"Presupuesto usado una sola vez\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "    pm.test(\"Total de reservas\", () => { pm.expect(result.reservations).to.eql(1); });",
+              "    pm.test(\"Box informado\", () => { pm.expect([\"string\",\"number\"]).to.include(typeof result.box); pm.expect(String(result.box).trim()).to.not.eql(\"\"); });",
+              "    pm.variables.set('assignedBox',result.box);",
+              "}",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{reserveOp}}?runId={{runId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{reserveOp}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 · Reenviar la misma operación en reserved",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 202\", () => { pm.response.to.have.status(202); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"reserveOp\")); });",
+              "pm.test(\"Estado aceptado\", () => { pm.expect([\"processing\",\"reserved\",\"pending\"]).to.include(result.status); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{reserveOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"visitId\": \"{{visitId}}\",\n  \"operationId\": \"{{reserveOp}}\",\n  \"patientId\": \"{{patientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "05 · Comprobar efectos después del reenvío en reserved",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"reserveOp\")); });",
+              "pm.test(\"Contador entero dentro del presupuesto\", () => { pm.expect(result.attempts).to.be.a(\"number\").and.within(0,3); pm.expect(Number.isInteger(result.attempts)).to.be.true; });",
+              "pm.test(\"Reservas efectivas sin duplicados\", () => { pm.expect([0,1]).to.include(result.reservations); });",
+              "pm.test(\"Estado final esperado\", () => { pm.expect(result.status).to.eql(\"reserved\"); });",
+              "pm.test(\"Presupuesto usado una sola vez\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "pm.test(\"Total de reservas\", () => { pm.expect(result.reservations).to.eql(1); });",
+              "pm.test(\"Box informado\", () => { pm.expect([\"string\",\"number\"]).to.include(typeof result.box); pm.expect(String(result.box).trim()).to.not.eql(\"\"); });",
+              "pm.test(\"Conserva el box de la primera confirmación\", () => { pm.expect(result.box).to.eql(pm.variables.get(\"assignedBox\")); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{reserveOp}}?runId={{runId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{reserveOp}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{runId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "06 · CA6 · Sin respuesta",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set(\"polls\", 0);",
+              "const probeState = pm.variables;",
+              "probeState.set('outageDispatchAt', Date.now());",
+              "probeState.set('probeControlCount', 0);",
+              "probeState.set('probeWaitSeconds', 0);",
+              "probeState.unset('verifiedProbeOp');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 202\", () => { pm.response.to.have.status(202); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"pendingOp\")); });",
+              "pm.test(\"Estado aceptado\", () => { pm.expect([\"processing\",\"reserved\",\"pending\"]).to.include(result.status); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{pendingOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{pendingRunId}}\",\n  \"visitId\": \"{{pendingVisitId}}\",\n  \"operationId\": \"{{pendingOp}}\",\n  \"patientId\": \"{{pendingPatientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "07 · Consultar hasta el estado pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"pendingOp\")); });",
+              "pm.test(\"Contador entero dentro del presupuesto\", () => { pm.expect(result.attempts).to.be.a(\"number\").and.within(0,3); pm.expect(Number.isInteger(result.attempts)).to.be.true; });",
+              "pm.test(\"Reservas efectivas sin duplicados\", () => { pm.expect([0,1]).to.include(result.reservations); });",
+              "const count = Number(pm.variables.get('polls')) + 1;",
+              "pm.variables.set('polls', count);",
+              "if (result.status === 'processing' && count < 36) {",
+              "    pm.execution.setNextRequest(pm.info.requestId);",
+              "} else {",
+              "    pm.test(\"Estado final esperado\", () => { pm.expect(result.status).to.eql(\"pending\"); });",
+              "    pm.test(\"Presupuesto usado una sola vez\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "    pm.test(\"Total de reservas\", () => { pm.expect(result.reservations).to.eql(0); });",
+              "    pm.test(\"Sin box confirmado\", () => { pm.expect(result.box).to.eql(null); });",
+              "}",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{pendingOp}}?runId={{pendingRunId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{pendingOp}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{pendingRunId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "08 · Reenviar la misma operación en pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 202\", () => { pm.response.to.have.status(202); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"pendingOp\")); });",
+              "pm.test(\"Estado aceptado\", () => { pm.expect([\"processing\",\"reserved\",\"pending\"]).to.include(result.status); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{pendingOp}}"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{pendingRunId}}\",\n  \"visitId\": \"{{pendingVisitId}}\",\n  \"operationId\": \"{{pendingOp}}\",\n  \"patientId\": \"{{pendingPatientId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "09 · Comprobar efectos después del reenvío en pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"pendingOp\")); });",
+              "pm.test(\"Contador entero dentro del presupuesto\", () => { pm.expect(result.attempts).to.be.a(\"number\").and.within(0,3); pm.expect(Number.isInteger(result.attempts)).to.be.true; });",
+              "pm.test(\"Reservas efectivas sin duplicados\", () => { pm.expect([0,1]).to.include(result.reservations); });",
+              "pm.test(\"Estado final esperado\", () => { pm.expect(result.status).to.eql(\"pending\"); });",
+              "pm.test(\"Presupuesto usado una sola vez\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "pm.test(\"Total de reservas\", () => { pm.expect(result.reservations).to.eql(0); });",
+              "pm.test(\"Sin box confirmado\", () => { pm.expect(result.box).to.eql(null); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{pendingOp}}?runId={{pendingRunId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{pendingOp}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{pendingRunId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "10 · Restaurar sin cerrar el circuito",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"El modo solicitado fue aceptado\", () => { pm.expect(result.mode).to.eql(\"success\"); });"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/simulation",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "simulation"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{pendingRunId}}\",\n  \"mode\": \"success\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "11 · Conciliar sin confirmación externa",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const state = pm.variables;",
+              "const operationId = state.get('pendingOp');",
+              "const count = Number(state.get('probeControlCount')) + 1;",
+              "const waited = Number(state.get('probeWaitSeconds'));",
+              "state.set('probeControlCount', count);",
+              "state.unset('verifiedProbeOp');",
+              "let verified = false;",
+              "let wait = 0;",
+              "if (pm.response.code === 409) {",
+              "    pm.test('CB1: retry only a deferred read-only probe within budget', function () {",
+              "        pm.response.to.have.status(409);",
+              "        const data = pm.response.json();",
+              "        pm.expect(data.code).to.equal('probe_not_due');",
+              "        pm.expect(data).not.to.have.property('probePerformed', true);",
+              "        pm.expect(Number.isInteger(data.retryAfterSeconds)).to.equal(true);",
+              "        pm.expect(data.retryAfterSeconds).to.be.within(1, 30);",
+              "        pm.expect(count).to.be.within(1, 2);",
+              "        pm.expect(waited + data.retryAfterSeconds).to.be.at.most(30);",
+              "        wait = data.retryAfterSeconds;",
+              "    });",
+              "} else {",
+              "    pm.test('CB1: a successful probe must verify the same operation', function () {",
+              "        pm.response.to.have.status(200);",
+              "        const data = pm.response.json();",
+              "        pm.expect(data).to.include({resolution:'uncertain',status:'pending',attempts:3,reservations:0,box:null});",
+              "        pm.expect(operationId).to.be.a('string').and.not.empty;",
+              "        pm.expect(data.operationId).to.equal(operationId);",
+              "        pm.expect(data.probePerformed).to.equal(true);",
+              "        pm.expect(count).to.be.within(1, 3);",
+              "        const elapsed = Date.now() - Number(state.get('outageDispatchAt'));",
+              "        pm.expect(elapsed, 'Probe before the 30 second circuit interval').to.be.at.least(30000);",
+              "        pm.expect(data.status).to.equal('pending');",
+              "        pm.expect(data.resolution).to.equal('uncertain');",
+              "        pm.expect(data.attempts).to.equal(3);",
+              "        pm.expect(data.reservations).to.equal(0);",
+              "        pm.expect(data.box).to.equal(null);",
+              "        pm.expect(Number.isInteger(data.resultVersion) && data.resultVersion > 0).to.equal(true);",
+              "        verified = true;",
+              "    });",
+              "}",
+              "if (wait > 0) {",
+              "    state.set('probeWaitSeconds', waited + wait);",
+              "    pm.execution.setNextRequest(pm.info.requestId);",
+              "    setTimeout(function () {}, wait * 1000);",
+              "} else if (verified) {",
+              "    state.set('verifiedProbeOp', operationId);",
+              "} else {",
+              "    pm.execution.setNextRequest(null);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{pendingOp}}/reconcile",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{pendingOp}}",
+            "reconcile"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{pendingRunId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Esperar el plazo real de CB1. Ante 409 probe_not_due, repetir solo la conciliación. Exigir la sonda efectiva de la misma operación antes de continuar."
+      },
+      "response": []
+    },
+    {
+      "name": "12 · Verificar ausencia de un cuarto intento",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const probeState = pm.variables;",
+              "const verifiedOp = probeState.get('verifiedProbeOp');",
+              "if (!verifiedOp || verifiedOp !== probeState.get('pendingOp')) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.execution.skipRequest();",
+              "    throw new Error('CB1 probe evidence is required before continuing.');",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => { pm.response.to.have.status(200); });",
+              "const result = pm.response.json();",
+              "pm.test(\"La operación corresponde a la solicitud\", () => { pm.expect(result.operationId).to.eql(pm.variables.get(\"pendingOp\")); });",
+              "pm.test(\"Contador entero dentro del presupuesto\", () => { pm.expect(result.attempts).to.be.a(\"number\").and.within(0,3); pm.expect(Number.isInteger(result.attempts)).to.be.true; });",
+              "pm.test(\"Reservas efectivas sin duplicados\", () => { pm.expect([0,1]).to.include(result.reservations); });",
+              "pm.test(\"Estado final esperado\", () => { pm.expect(result.status).to.eql(\"pending\"); });",
+              "pm.test(\"Presupuesto usado una sola vez\", () => { pm.expect(result.attempts).to.eql(3); });",
+              "pm.test(\"Total de reservas\", () => { pm.expect(result.reservations).to.eql(0); });",
+              "pm.test(\"Sin box confirmado\", () => { pm.expect(result.box).to.eql(null); });",
+              "pm.test('Consistent operation and reservation', function () {",
+              "    pm.expect(result.status).to.be.oneOf(['processing','reserved','pending']);",
+              "    pm.expect(result.resolution).to.equal({processing:'processing',reserved:'confirmed',pending:'uncertain'}[result.status]);",
+              "    pm.expect(Number.isSafeInteger(result.resultVersion) && result.resultVersion > 0).to.equal(true);",
+              "    pm.expect(Number.isInteger(result.attempts)).to.equal(true);",
+              "    pm.expect(result.attempts).to.be.within(result.status === 'processing' ? 0 : 1,3);",
+              "    pm.expect(result.reservations).to.equal(result.status === 'reserved' ? 1 : 0);",
+              "    if (result.status === 'reserved') pm.expect(result.box).to.be.a('string').and.match(/\\S/);",
+              "    else pm.expect(result.box).to.equal(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Service-Token",
+            "value": "{{assignmentsToken}}"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{assignmentsUrl}}/internal/v1/assignments/{{pendingOp}}?runId={{pendingRunId}}",
+          "host": [
+            "{{assignmentsUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "assignments",
+            "{{pendingOp}}"
+          ],
+          "query": [
+            {
+              "key": "runId",
+              "value": "{{pendingRunId}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    }
+  ]
+}
