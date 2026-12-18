@@ -6,6 +6,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.sql.DriverManager
 import java.time.Duration
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -92,6 +94,19 @@ class KafkaDeliveryTest {
         ).use { statement ->
             statement.setString(1, run)
             statement.executeQuery().use { rows -> generateSequence { if (rows.next()) rows.getString(1) else null }.toList() }
+        }
+    }
+
+    /** Makes the session of the run look as if it had last been used [ago] before now, as an idle session looks. */
+    private fun idleSince(run: String, ago: Duration) = DriverManager.getConnection(
+        PostgresEventProcessorTest.Database.url, PostgresEventProcessorTest.Database.USER, PostgresEventProcessorTest.Database.appPassword,
+    ).use { connection ->
+        connection.prepareStatement(
+            "UPDATE web_session SET last_seen_at = ? WHERE digest = (SELECT session_digest FROM run WHERE run_id = ?)",
+        ).use { statement ->
+            statement.setObject(1, OffsetDateTime.now(ZoneOffset.UTC).minus(ago))
+            statement.setString(2, run)
+            assertEquals(1, statement.executeUpdate())
         }
     }
 
@@ -330,6 +345,32 @@ class KafkaDeliveryTest {
 
             assertEquals(listOf("EV-1:accepted:"), received(session.run))
             assertEquals(5L, KafkaBroker.committed(topic, group).values.sum())
+        } finally {
+            context.close()
+        }
+    }
+
+    @Test
+    fun scn003_aMessageForASessionThatHttpWouldRefuseIsSetAsideAndTheOffsetMovesOn() {
+        PostgresEventProcessorTest.Database.reset()
+        val topic = KafkaBroker.topic()
+        val group = KafkaBroker.group()
+        val context = launch(topic, group)
+        try {
+            val port = port(context)
+            val idle = open(port)
+            val live = open(port)
+            idleSince(idle.run, Duration.ofMinutes(61))
+            // The same session, over HTTP, is one that nobody may act for any longer.
+            assertEquals(401, send(request(port, "/api/v1/history").header("Cookie", idle.cookie).GET()).statusCode())
+
+            KafkaBroker.send(topic, idle.run, KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), "rcpt-1")
+            KafkaBroker.send(topic, live.run, KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), "rcpt-2")
+            caughtUp(topic, group)
+
+            assertEquals(emptyList<String>(), received(idle.run))
+            assertEquals(listOf("EV-1:accepted:"), received(live.run))
+            assertEquals(2L, KafkaBroker.committed(topic, group).values.sum())
         } finally {
             context.close()
         }

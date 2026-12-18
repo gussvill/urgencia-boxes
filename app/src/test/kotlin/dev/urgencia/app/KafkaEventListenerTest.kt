@@ -4,6 +4,8 @@ import java.time.Instant
 import java.util.UUID
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.kafka.support.Acknowledgment
@@ -16,7 +18,7 @@ import org.springframework.kafka.support.Acknowledgment
 class KafkaEventListenerTest {
     private val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
     private val store = EventProcessorTest.MemoryStore()
-    private val owners = HashMap<String, String>()
+    private val sessions = KafkaRunSessions(clock)
     private val order = ArrayList<String>()
     private var failures = 0
 
@@ -33,7 +35,7 @@ class KafkaEventListenerTest {
         }
     }
     private val processor = EventProcessor(observed, clock)
-    private val listener = KafkaEventListener(KafkaEventIntake(processor, observed, RunSessions { owners[it] }))
+    private val listener = KafkaEventListener(KafkaEventIntake(processor, observed, sessions, clock))
     private var acknowledged = 0
     private var storedAtAcknowledgment = emptyList<String>()
 
@@ -46,12 +48,19 @@ class KafkaEventListenerTest {
     private fun enroll(run: String) {
         val session = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
         store.directory.add(session, run)
-        owners[run] = session
+        sessions.enroll(run, session)
     }
 
     private fun record(run: String?, body: String?, vararg keys: String?, offset: Long = 0): ConsumerRecord<String?, ByteArray?> {
         val record = ConsumerRecord<String?, ByteArray?>("urgency.events", 0, offset, run, body?.toByteArray())
         keys.forEach { record.headers().add("Idempotency-Key", it?.toByteArray()) }
+        return record
+    }
+
+    /** A record whose receipt is the given bytes, which a producer may send in any encoding. */
+    private fun recordWithReceipt(run: String, body: String, receipt: ByteArray, offset: Long = 0): ConsumerRecord<String?, ByteArray?> {
+        val record = ConsumerRecord<String?, ByteArray?>("urgency.events", 0, offset, run, body.toByteArray())
+        record.headers().add("Idempotency-Key", receipt)
         return record
     }
 
@@ -147,6 +156,43 @@ class KafkaEventListenerTest {
         listener.on(record("run-a", KafkaEvents.discharge("EV-2", "PAC-1", "10:40"), "rcpt-2"), acknowledgment)
 
         assertEquals(3, acknowledged)
+        assertEquals(listOf("EV-1", "EV-2"), store.events("run-a", Long.MAX_VALUE).map { it.eventId })
+    }
+
+    @Test
+    fun scn003_aMessageForASessionThatExpiredIsSetAsideAndAcknowledgedSoItIsNotRetried() {
+        val start = clock.now
+        enroll("run-a")
+        clock.now = start.plusSeconds(3_600)
+
+        listener.on(record("run-a", KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), "rcpt-1"), acknowledgment)
+
+        assertEquals(1, acknowledged)
+        assertEquals(emptyList<StoredEvent>(), store.events("run-a", Long.MAX_VALUE))
+    }
+
+    @Test
+    fun scn003_theBytesOfTheReceiptAreReadAsLatin1LikeTheHeaderOfAnHttpRequest() {
+        enroll("run-a")
+        val utf8Accent = byteArrayOf(0x63, 0xc3.toByte(), 0xa9.toByte())
+
+        listener.on(recordWithReceipt("run-a", KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), utf8Accent), acknowledgment)
+
+        assertEquals(1, acknowledged)
+        assertNotNull(store.action(sessions.digestOf("run-a"), "c\u00c3\u00a9"))
+        assertNull(store.action(sessions.digestOf("run-a"), "c\u00e9"))
+    }
+
+    @Test
+    fun scn003_twoReceiptsThatAreNotUtf8AndDifferInOneByteAreTwoReceiptsNotOne() {
+        enroll("run-a")
+        val first = byteArrayOf(0x61, 0xff.toByte())
+        val second = byteArrayOf(0x61, 0xfe.toByte())
+
+        listener.on(recordWithReceipt("run-a", KafkaEvents.arrival("EV-1", "PAC-1", "10:00"), first, offset = 0), acknowledgment)
+        listener.on(recordWithReceipt("run-a", KafkaEvents.triage("EV-2", "PAC-1", "10:05"), second, offset = 1), acknowledgment)
+
+        assertEquals(2, acknowledged)
         assertEquals(listOf("EV-1", "EV-2"), store.events("run-a", Long.MAX_VALUE).map { it.eventId })
     }
 }

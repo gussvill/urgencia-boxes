@@ -1,5 +1,6 @@
 package dev.urgencia.app
 
+import java.time.Clock
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -48,15 +49,16 @@ class KafkaEventListener(private val intake: KafkaEventIntake) {
 @ConditionalOnProperty("urgency.kafka.enabled", havingValue = "true")
 class KafkaIntakeConfiguration {
     @Bean
-    fun runSessions(@Lazy jdbc: JdbcClient): RunSessions = JdbcRunSessions(jdbc)
+    fun runSessions(@Lazy jdbc: JdbcClient, sessions: SessionStore): RunSessions = JdbcRunSessions(jdbc, sessions)
 
     @Bean
     fun kafkaEventIntake(
         processor: EventProcessor,
         store: EventStore,
         runs: RunSessions,
+        clock: Clock,
         limits: SessionLimits,
-    ): KafkaEventIntake = KafkaEventIntake(processor, store, runs, limits.body.toBytes())
+    ): KafkaEventIntake = KafkaEventIntake(processor, store, runs, clock, limits.body.toBytes())
 
     /** A failure of the listener, which is a failure to store, repeats the record until it succeeds and never skips it. */
     @Bean

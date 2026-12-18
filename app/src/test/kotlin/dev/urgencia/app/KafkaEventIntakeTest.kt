@@ -1,5 +1,6 @@
 package dev.urgencia.app
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,23 +17,23 @@ import tools.jackson.databind.json.JsonMapper
 class KafkaEventIntakeTest {
     private val clock = EventScenariosTest.Ticking(Instant.parse("2026-12-17T12:00:00Z"))
     private val store = EventProcessorTest.MemoryStore()
-    private val owners = HashMap<String, String>()
+    private val sessions = KafkaRunSessions(clock)
     private val json = JsonMapper()
     private var receipts = 0
     private val processor = EventProcessor(store, clock)
-    private val intake = KafkaEventIntake(processor, store, RunSessions { owners[it] })
+    private val intake = KafkaEventIntake(processor, store, sessions, clock)
 
     private fun newSession(): String = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
 
     /** A session with [run] as its only run. */
     private fun enroll(run: String): String = newSession().also {
         store.directory.add(it, run)
-        owners[run] = it
+        sessions.enroll(run, it)
     }
 
     private fun startRun(session: String, run: String) {
         store.directory.add(session, run)
-        owners[run] = session
+        sessions.enroll(run, session)
     }
 
     private fun body(id: String, patient: String, kind: String, time: String, extra: Map<String, Any?> = emptyMap()): String =
@@ -96,7 +97,7 @@ class KafkaEventIntakeTest {
         val before = history("run-a")
 
         clock.now = clock.now.plusSeconds(90)
-        val restarted = KafkaEventIntake(EventProcessor(store, clock), store, RunSessions { owners[it] })
+        val restarted = KafkaEventIntake(EventProcessor(store, clock), store, sessions, clock)
         val again = processed(restarted.receive(first))
 
         assertEquals("accepted" to null, outcome(again))
@@ -302,8 +303,8 @@ class KafkaEventIntakeTest {
     fun scn012_theBodyLimitIsTheOneOfHttpUnlessAnotherIsGiven() {
         enroll("run-a")
         val body = arrival("EV-1", "PAC-A", "10:00").toByteArray()
-        val tight = KafkaEventIntake(processor, store, RunSessions { owners[it] }, body.size - 1L)
-        val exact = KafkaEventIntake(processor, store, RunSessions { owners[it] }, body.size.toLong())
+        val tight = KafkaEventIntake(processor, store, sessions, clock, body.size - 1L)
+        val exact = KafkaEventIntake(processor, store, sessions, clock, body.size.toLong())
 
         assertEquals("payload_too_large", isolated(tight.receive(EventMessage("run-a", listOf("rcpt-1"), body))))
         assertEquals("accepted" to null, outcome(processed(exact.receive(EventMessage("run-a", listOf("rcpt-1"), body)))))
@@ -312,12 +313,141 @@ class KafkaEventIntakeTest {
     @Test
     fun scn012_aSessionThatDisappearedBetweenTheLookupAndTheLockIsSetAside() {
         enroll("run-a")
-        val vanishing = object : EventStore by store {
-            override fun lockSession(session: String): Boolean = false
-        }
-        val racing = KafkaEventIntake(processor, vanishing, RunSessions { owners[it] })
+        val vanished = RunSessions { null }
+        val racing = KafkaEventIntake(processor, store, vanished, clock)
 
         assertEquals("run_not_found", isolated(racing.receive(message("run-a", arrival("EV-1", "PAC-A", "10:00")))))
+        assertEquals(emptyList<Any?>(), applied("run-a"))
+    }
+
+    // SCN-003: the session of the run lives by the rule of HTTP, whose limits are an hour idle and four hours open.
+
+    private val idle = Duration.ofMinutes(60)
+    private val lifetime = Duration.ofHours(4)
+
+    @Test
+    fun scn003_aSessionSeenJustUnderAnHourAgoStillTakesMessages() {
+        val start = clock.now
+        enroll("run-a")
+        clock.now = start.plus(idle).minusNanos(1)
+
+        val reply = processed(intake.receive(message("run-a", arrival("EV-1", "PAC-A", "10:00"))))
+
+        assertEquals("accepted" to null, outcome(reply))
+        assertEquals(listOf<Any?>("EV-1"), applied("run-a"))
+    }
+
+    @Test
+    fun scn003_aSessionIdleForAnHourIsSetAsideAsExpiredAndNothingIsStored() {
+        val start = clock.now
+        enroll("run-a")
+        val before = history("run-a")
+        clock.now = start.plus(idle)
+
+        val code = isolated(intake.receive(message("run-a", arrival("EV-1", "PAC-A", "10:00"))))
+
+        assertEquals("session_expired", code)
+        assertEquals(before, history("run-a"))
+        assertEquals(emptyList<Any?>(), applied("run-a"))
+    }
+
+    @Test
+    fun scn003_aSessionOpenedFourHoursAgoIsSetAsideHoweverRecentlyItWasSeen() {
+        val start = clock.now
+        val first = enroll("run-a")
+        val second = enroll("run-b")
+        val seen = start.plus(lifetime).minusSeconds(60)
+        sessions.age(first, start, seen)
+        sessions.age(second, start, seen)
+
+        clock.now = start.plus(lifetime).minusNanos(1)
+        val inside = processed(intake.receive(message("run-a", arrival("EV-1", "PAC-A", "10:00"))))
+        clock.now = start.plus(lifetime)
+        val outside = isolated(intake.receive(message("run-b", arrival("EV-1", "PAC-B", "10:00"))))
+
+        assertEquals("accepted" to null, outcome(inside))
+        assertEquals("session_expired", outside)
+        assertEquals(emptyList<Any?>(), applied("run-b"))
+    }
+
+    @Test
+    fun scn003_aMessageIsNotActivityOfTheSessionSoItDoesNotKeepItAlive() {
+        val start = clock.now
+        enroll("run-a")
+        clock.now = start.plusSeconds(59 * 60)
+        val first = processed(intake.receive(message("run-a", arrival("EV-1", "PAC-A", "10:00"))))
+
+        clock.now = start.plusSeconds(61 * 60)
+        val second = isolated(intake.receive(message("run-a", triage("EV-2", "PAC-A", "10:05"))))
+
+        assertEquals("accepted" to null, outcome(first))
+        assertEquals("session_expired", second)
+        assertEquals(listOf<Any?>("EV-1"), applied("run-a"))
+    }
+
+    @Test
+    fun scn003_aRedeliveryForASessionThatExpiredIsSetAsideTooAsHttpAnswers401ToAnyRequest() {
+        val start = clock.now
+        enroll("run-a")
+        val first = message("run-a", arrival("EV-1", "PAC-A", "10:00"), "rcpt-a1")
+        processed(intake.receive(first))
+        val before = history("run-a")
+        clock.now = start.plus(idle).plusSeconds(1)
+
+        assertEquals("session_expired", isolated(intake.receive(first)))
+        assertEquals(before, history("run-a"))
+    }
+
+    @Test
+    fun scn003_theIntakeAcceptsTheSessionsThatTheRuleOfSessionsKeepsActiveAndNoOthers() {
+        val start = clock.now
+        val cases = listOf(
+            Triple(Duration.ZERO, Duration.ZERO, Duration.ofMinutes(59)),
+            Triple(Duration.ZERO, Duration.ZERO, idle),
+            Triple(Duration.ZERO, Duration.ofHours(3), Duration.ofHours(3).plusMinutes(59)),
+            Triple(Duration.ZERO, Duration.ofHours(3), Duration.ofHours(4).minusNanos(1)),
+            Triple(Duration.ZERO, Duration.ofHours(3), lifetime),
+            Triple(Duration.ZERO, Duration.ofHours(3).plusMinutes(30), lifetime.plusMinutes(1)),
+            Triple(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(2).minusNanos(1)),
+            Triple(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(2)),
+        )
+
+        cases.forEachIndexed { index, (opened, seen, now) ->
+            val run = "run-$index"
+            val digest = enroll(run)
+            sessions.age(digest, start + opened, start + seen)
+            clock.now = start + now
+
+            val answer = intake.receive(message(run, arrival("EV-1", "PAC-A", "10:00")))
+
+            val active = Sessions.isActive(sessions.stored(digest), clock.now)
+            assertEquals(active, answer is Intake.Processed, "case $index")
+            if (!active) assertEquals("session_expired", isolated(answer), "case $index")
+        }
+    }
+
+    // SCN-003: the receipt is read as the header of an HTTP request is.
+
+    @Test
+    fun scn003_aReceiptMayHoldATabAndTheUpperHalfOfLatin1AsAnHttpHeaderMay() {
+        enroll("run-a")
+
+        val tab = processed(intake.receive(message("run-a", arrival("EV-A1", "PAC-A", "10:00"), "with\ttab")))
+        val accent = processed(intake.receive(message("run-a", triage("EV-A2", "PAC-A", "10:05"), "caf\u00e9")))
+
+        assertEquals("accepted" to null, outcome(tab))
+        assertEquals("accepted" to null, outcome(accent))
+        assertEquals(listOf<Any?>("EV-A1", "EV-A2"), applied("run-a"))
+    }
+
+    @Test
+    fun scn003_theOtherControlCharactersAreNotAReceipt() {
+        enroll("run-a")
+        val good = arrival("EV-1", "PAC-A", "10:00")
+
+        listOf("line\nfeed", "carriage\rreturn", "bell\u0007", "unit\u001fseparator", "del\u007f").forEach {
+            assertEquals("idempotency_key_required", isolated(intake.receive(message("run-a", good, it))), it)
+        }
         assertEquals(emptyList<Any?>(), applied("run-a"))
     }
 }

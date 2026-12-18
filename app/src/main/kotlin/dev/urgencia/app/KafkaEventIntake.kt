@@ -2,6 +2,7 @@ package dev.urgencia.app
 
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
+import java.time.Clock
 import dev.urgencia.app.Intake.Isolated
 import dev.urgencia.app.Intake.Processed
 
@@ -20,9 +21,9 @@ sealed interface Intake {
     class Isolated(val code: String) : Intake
 }
 
-/** Finds the session that owns a run. */
+/** Finds the session that owns a run and keeps it locked until the transaction ends, as the routes of HTTP do. */
 fun interface RunSessions {
-    fun sessionOf(runId: String): String?
+    fun lockOwnerOf(runId: String): StoredSession?
 }
 
 /**
@@ -37,6 +38,7 @@ class KafkaEventIntake(
     private val processor: EventProcessor,
     private val store: EventStore,
     private val runs: RunSessions,
+    private val clock: Clock,
     private val maxBody: Long = DEFAULT_MAX_BODY,
 ) {
     fun receive(message: EventMessage): Intake {
@@ -50,7 +52,7 @@ class KafkaEventIntake(
         // The run must be the one its session acts on, as the route of HTTP applies the event to that run. A key that
         // the session already holds is answered from its record, whichever run is active now.
         return store.transaction {
-            val session = runs.sessionOf(runId)?.takeIf(store::lockSession) ?: return@transaction Isolated("run_not_found")
+            val session = runs.lockOwnerOf(runId)?.digest?.takeIf(store::lockSession) ?: return@transaction Isolated("run_not_found")
             if (store.action(session, key) == null && store.activeRun(session)?.runId != runId) return@transaction Isolated("run_not_active")
             Processed(processor.record(session, key, event))
         }

@@ -5,8 +5,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties
 import org.springframework.context.ApplicationContext
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry
+import org.springframework.kafka.core.ConsumerFactory
+import org.springframework.kafka.core.KafkaAdmin
+import org.springframework.kafka.core.KafkaTemplate
+import org.springframework.kafka.core.ProducerFactory
 
 /**
  * The base start: no broker is named by the tests and none is needed, because the consumer exists only when the
@@ -32,6 +37,16 @@ class KafkaBaseProfileTest(@Autowired private val context: ApplicationContext) {
         assertEquals(emptyList<String>(), context.getBeanNamesForType(RunSessions::class.java).toList())
         val registry = context.getBeanProvider(KafkaListenerEndpointRegistry::class.java).getIfAvailable()
         assertTrue(registry == null || registry.listenerContainers.isEmpty())
+    }
+
+    @Test
+    fun scn003_withoutTheProfileSpringBootCreatesNothingOfKafkaNotEvenTheTemplateTheAdminOrTheFactories() {
+        val types = listOf(
+            KafkaTemplate::class.java, KafkaAdmin::class.java, ProducerFactory::class.java, ConsumerFactory::class.java,
+            KafkaProperties::class.java, KafkaListenerEndpointRegistry::class.java,
+        )
+
+        types.forEach { assertEquals(emptyList<String>(), context.getBeanNamesForType(it).toList(), it.simpleName) }
     }
 
     @Test
