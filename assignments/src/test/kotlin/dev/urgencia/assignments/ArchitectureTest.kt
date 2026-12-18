@@ -72,6 +72,24 @@ class ArchitectureTest {
         ServiceRules.assertAccepts(rule, PureRule::class.java)
     }
 
+    /**
+     * SCN-037 on the bytecode of Asignaciones, read without starting Spring: the engine reaches no adapter and no class
+     * reaches the implementation of another service. The synthetic violations of both rules, apart from the service,
+     * are rejected, and the positive control is imported and passes both.
+     */
+    @Test
+    fun scn037_theEngineReachesNoAdapterNoClassReachesAnotherServiceAndThePositiveControlPasses() {
+        ServiceRules.assertWithoutSpring(javaClass)
+        ServiceRules.domainWithoutAdapters(scope, domain).check(product)
+        ServiceRules.independent(scope, mapOf("io.github.resilience4j.." to at(scope, "Resilience4jCircuitBreaker"))).check(product)
+        val domainRule = ServiceRules.domainWithoutAdapters(fixtures, at(fixtures, "PureRule", "RuleThatQueriesAnAdapter"))
+        val serviceRule = ServiceRules.independent(fixtures)
+        ServiceRules.assertRejects(domainRule, RuleThatQueriesAnAdapter::class.java)
+        ServiceRules.assertRejects(serviceRule, ReachesAnotherService::class.java)
+        ServiceRules.assertAccepts(domainRule, PureRule::class.java)
+        ServiceRules.assertAccepts(serviceRule, PureRule::class.java)
+    }
+
     @Test
     fun packagesAreFreeOfCycles() {
         ServiceRules.freeOfCycles(scope).check(product)

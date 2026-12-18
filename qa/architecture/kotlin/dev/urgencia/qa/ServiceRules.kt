@@ -71,6 +71,15 @@ object ServiceRules {
         rule.check(classes)
     }
 
+    /**
+     * The rules read bytecode only: the test class that checks them carries no Spring annotation (a Spring Boot test,
+     * a test slice or a context configuration), so no application context starts for it.
+     */
+    fun assertWithoutSpring(test: Class<*>) {
+        val spring = test.annotations.map { it.annotationClass.java.name }.filter { it.startsWith("org.springframework.") }
+        assertTrue(spring.isEmpty(), "${test.name} starts Spring through $spring")
+    }
+
     /** The named classes together with the classes the compiler nests in them: companions, lambdas, references. */
     private fun named(names: Collection<String>, description: String) =
         DescribedPredicate.describe<JavaClass>(description) { type -> names.any { type.name == it || type.name.startsWith("$it$") } }
