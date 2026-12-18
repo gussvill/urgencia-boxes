@@ -117,7 +117,7 @@ export function createShift() {
       return schedule()
     }
     const evidence = queue.mode === 'replay' ? await readEvidence(runId) : undefined
-    const run: Run = { runId, origin: queue.mode === 'replay' ? 'replay' : recallOrigin(runId), queue, alerts, history, evidence }
+    const run: Run = { runId, origin: originOf(queue.mode, runId), queue, alerts, history, evidence }
     delay = pace
     publish({ phase: 'open', run, lost: undefined, changedElsewhere: false, changing: false, unresolved: unresolved > 0 }, [summary(run)])
     schedule()
@@ -337,6 +337,12 @@ export function createShift() {
 }
 
 export type Shift = ReturnType<typeof createShift>
+
+/** A replay is the one of a file, except the day that a case of this tab opened empty because it has no file to import. */
+function originOf(mode: Queue['mode'], runId: string): Origin {
+  const remembered = recallOrigin(runId)
+  return mode === 'replay' && remembered !== 'case' ? 'replay' : remembered
+}
 
 const changedNews = 'El turno activo cambió.'
 const origins = { empty: 'live', queue: 'example', saturation: 'saturation' } as const
