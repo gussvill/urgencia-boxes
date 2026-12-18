@@ -23,7 +23,7 @@ El arranque deja en marcha:
 
 Todos los contenedores propios se ejecutan con el usuario 10001, sistema de archivos raíz de solo lectura, temporales en memoria, sin capacidades añadidas y con límites de memoria, CPU y procesos.
 
-Esta etapa no incluye la asignación de box de Urgencia ni la reentrega de mensajes. Camas ya simula reservas por turno (ver «Límites de Camas»), pero que el arranque quede sano no demuestra esas funciones.
+Esta etapa no incluye la reentrega de mensajes. La asignación de box de Urgencia está en `docs/asignaciones.md` y Camas simula reservas por turno (ver «Límites de Camas»), pero que el arranque quede sano no demuestra esas funciones.
 
 ## Primer arranque
 

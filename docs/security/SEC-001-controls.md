@@ -93,14 +93,15 @@ larga (414); ninguna revela detalles internos. Fuera de `/api/`, la web responde
 - Existen los escenarios `empty`, `queue` y `saturation`. Los dos últimos cargan sus eventos en la misma
   transacción que abre el turno (`docs/cola.md`), así que si algo falla no queda turno, clave ni cuota
   gastada. `retry` y `outage` dan 422 `scenario_unavailable` mientras quien posee las camas no los cargue,
-  sin gastar un turno de la cuota. El procesador de eventos, la cola, las alertas, la importación y el
-  historial por turno ya existen (`docs/eventos.md`, `docs/cola.md`); las asignaciones, no.
+  sin gastar un turno de la cuota. El procesador de eventos, la cola, las alertas, la importación, el
+  historial por turno y las órdenes de box ya existen (`docs/eventos.md`, `docs/cola.md`,
+  `docs/asignaciones.md`).
 - El aislamiento entre sesiones se prueba con turnos que reciben eventos por `POST /api/v1/events` (dos
   sesiones con el mismo paciente y el mismo `event_id` no comparten turno ni clave:
   `aSessionKnowsNothingOfAnotherSession` en `EventScenariosTest`, que también corre sobre PostgreSQL) y con
   turnos importados o cargados por un escenario: la evidencia de un turno de otra sesión da el mismo 404
   que un turno inexistente (`QueueHttpTest`, y `PostgresApplicationTest` sobre PostgreSQL). Las pruebas que
-  mezclan la cola con las asignaciones se hacen después de integrar los módulos, porque las asignaciones
-  todavía no existen.
+  mezclan la cola con las órdenes de box, también entre sesiones, están en `docs/asignaciones.md` (sección
+  «Pruebas») y sus controles en `docs/security/URG-005-controls.md`.
 - La autenticación del broker no forma parte de estos controles.
 - Publicar con HTTPS exige declarar el origen en `urgency.allowed-origins`.

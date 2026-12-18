@@ -1,6 +1,6 @@
 # Urgencia y asignación de boxes
 
-La primera revisión permite compilar y arrancar tres servicios independientes, comprobar sus rutas de salud y abrir la consola React del turno. Los cuatro documentos OpenAPI de `contracts/` describen las interfaces previstas. La consola opera la cola, los eventos, el reloj y la importación según el contrato, como explica `docs/consola.md`. La cola de atención y la reproducción del día están descritas en `docs/cola.md`; la asignación de boxes y la simulación de fallos siguen pendientes.
+La primera revisión permite compilar y arrancar tres servicios independientes, comprobar sus rutas de salud y abrir la consola React del turno. Los cuatro documentos OpenAPI de `contracts/` describen las interfaces previstas. La consola opera la cola, los eventos, el reloj y la importación según el contrato, como explica `docs/consola.md`. La cola de atención y la reproducción del día están descritas en `docs/cola.md`; la asignación de boxes, con sus reintentos y su conciliación, en `docs/asignaciones.md`, y el simulador de camas y sus fallos en `docs/beds-simulator.md`. Los escenarios `retry` y `outage` de la consola siguen pendientes.
 
 ## Verificación local
 
@@ -29,7 +29,7 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 ./gradlew e2eTest
 ```
 
-El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`) y WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`). `startupTest`, `securityTest`, `postgresTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest` y `componentTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
+El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`) y WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest` y `componentTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
 
 ## Arranque de desarrollo
 
@@ -90,7 +90,7 @@ Las asignaciones históricas son observaciones. En la reproducción nunca se res
 
 La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml`. `POST /asignar` recibe `paciente_id` y `clave`. El simulador responde en 0 a 6 segundos y falla una de cada cinco llamadas con 503. El conector espera 3 segundos por envío y admite hasta dos reintentos con la misma clave. `GET /estado` lista las asignaciones.
 
-En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos de prueba. La implementación con estado persistente corresponde a la tarea URG-005.
+En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos de prueba. La implementación con estado persistente corresponde a la tarea URG-005 y está descrita en `docs/asignaciones.md`.
 
 * **D1**: caída de exactamente 7200 segundos, de las 01:00 a las 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. Un salto de 10800 segundos no cumple la prueba. La cola y las alertas continúan, se pausa la integración y se concilia antes de reanudar de forma explícita, sin un cuarto envío. La conciliación tiene tres resultados: confirmada, ausencia solo con una garantía definitiva ajena a la API oficial, o incertidumbre que se mantiene.
 * **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta.
@@ -100,4 +100,4 @@ En esta tarea D1, B7 y D2 son obligaciones de contrato, documentación y datos d
 
 Kotlin y Spring Boot separan los procesos para poder ensayar fallos de camas de forma independiente. La consola utiliza React y TypeScript estricto. Las horas locales del desafío se interpretan en `America/Santiago` solo en el borde de importación.
 
-Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la consola, con el servicio simulado y en un navegador sobre el producto. Todavía faltan las pruebas funcionales de las asignaciones; las de la cola están en `docs/cola.md`.
+Se usó IA generativa para preparar la estructura, el adaptador, las pruebas y la documentación, y los datos de ejemplo son sintéticos y generados. La verificación de esta etapa cubre el arranque HTTP, los contratos OpenAPI, las fechas con y sin zona horaria, los escenarios de entrada y la consola, con el servicio simulado y en un navegador sobre el producto. Las pruebas funcionales de las asignaciones están en `docs/asignaciones.md` (sección «Pruebas») y sus controles en `docs/security/URG-005-controls.md`; las de la cola están en `docs/cola.md`.

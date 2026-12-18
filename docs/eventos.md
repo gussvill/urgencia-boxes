@@ -94,6 +94,6 @@ Las pruebas HTTP (`EventsHttpTest` con almacenes en memoria y `PostgresApplicati
 Límites conocidos:
 
 - El reinicio que se prueba es el de la aplicación sobre los mismos datos, no el de los contenedores del stack.
-- Las métricas `attempts` y `retries` del historial valen siempre 0 hasta que existan las asignaciones. `overdueVisits` y `excessSeconds` se calculan sobre la cola activa (`docs/cola.md`).
+- Las métricas `attempts` y `retries` del historial salen de las órdenes de box del turno (`docs/asignaciones.md`): `attempts` suma los envíos a camas que Asignaciones informó en cada orden y `retries` suma, por orden, esos envíos menos uno, nunca menos de 0. `overdueVisits` y `excessSeconds` se calculan sobre la cola activa (`docs/cola.md`).
 - La importación del JSONL a una corrida de reproducción pasa cada línea por el adaptador y el procesador (`docs/cola.md`); `POST /api/v1/events` sigue siendo la vía de un turno en vivo. El archivo entero cuenta como una sola escritura de la sesión.
 - Una fecha anterior al origen del turno no tiene límite inferior: un evento fechado antes del origen, incluso décadas antes, se aplica si su visita lo permite y no mueve el reloj, porque los límites de 86 400 segundos y 48 horas solo acotan el avance. Lo que sí se rechaza como `invalid_event` es una fecha cuyo año, en la hora con que el historial la escribe, queda antes de 0001 o desde 10000.
