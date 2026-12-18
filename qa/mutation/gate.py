@@ -159,6 +159,29 @@ def judge(module: str, found: list[dict[str, str]], entries) -> list[str]:
     return problems
 
 
+SCENARIO = ("SCN-038: each of R3, R4, R5 and R7 has mutants in its report, the tests of each rule detect its controlled "
+            "change and no mutant survives without a review")
+
+
+def scenario_problems(services: dict[str, list[str]], rules: dict[str, list[str]],
+                      controls: dict[str, tuple[str, list[str]]]) -> list[str]:
+    """SCN-038 as one proof, from what the gate found: the problems of each service, of each rule and of each controlled
+    change (named by its rule code, R3 for instance). Every service is judged and every rule has a report of its own
+    and at least one controlled change."""
+    problems = []
+    for module in SERVICES:
+        problems += services.get(module, [f"{module}: not judged"])
+    for rule in RULES:
+        problems += rules.get(rule, [f"{rule}: no report"])
+        code = rule.split()[0]
+        changes = [found for owner, found in controls.values() if owner == code]
+        if not changes:
+            problems.append(f"{rule}: no controlled change")
+        for found in changes:
+            problems += found
+    return problems
+
+
 def sample(status: str, method: str = "decide", klass: str = "dev.urgencia.app.Rule") -> bytes:
     return (
         f'<?xml version="1.0"?><mutations><mutation detected="false" status="{status}">'
@@ -225,6 +248,23 @@ def negative_proofs() -> list[tuple[str, list[str]]]:
                    judge_control("C", *control_results([suite(passed, asserted)]))))
     proofs.append(("accepts a controlled change that a double refused through a checked invariant",
                    judge_control("C", *control_results([suite(passed, checked)]))))
+
+    # The rules, controlled changes and services of the scenario as one proof: a sound gate, then one fault each.
+    services = {module: [] for module in SERVICES}
+    rules = {rule: [] for rule in RULES}
+    controls = {rule.split()[0] + " change": (rule.split()[0], []) for rule in RULES}
+    proofs.append(("accepts the scenario when every rule, controlled change and service holds",
+                   scenario_problems(services, rules, controls)))
+    expect("rejects the scenario when a rule has no mutants",
+           scenario_problems(services, dict(rules, **{"R4 rise of a visit": ["R4: no mutant"]}), controls), "no mutant")
+    expect("rejects the scenario when a controlled change survived",
+           scenario_problems(services, rules, dict(controls, **{"R5 change": ("R5", ["fourthSend: survived"])})), "survived")
+    expect("rejects the scenario when a rule has no controlled change",
+           scenario_problems(services, rules, {k: v for k, v in controls.items() if v[0] != "R7"}), "no controlled change")
+    expect("rejects the scenario when a mutant survives without a review",
+           scenario_problems(dict(services, assignments=["undetected 1, reviewed 0"]), rules, controls), "reviewed 0")
+    expect("rejects the scenario when a service was not judged",
+           scenario_problems({"app": [], "beds": []}, rules, controls), "not judged")
     return proofs
 
 
@@ -233,6 +273,7 @@ def main() -> int:
         entries = reviewed(list(csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)))
     unknown = {key[0] for key in entries} - set(SERVICES)
     cases = []
+    judged, tallied, detected = {}, {}, {}
     for module in SERVICES:
         started = time.monotonic()
         path = ROOT / module / "build" / "reports" / "pitest" / "mutations.xml"
@@ -244,9 +285,11 @@ def main() -> int:
         except (OSError, ValueError, ET.ParseError) as error:
             problems, summary = [f"{module}: {type(error).__name__}"], ""
         print(f"mutationTest: {module}: {summary}")
+        judged[module] = problems
         cases.append(("mutationTest.services", f"{module}: every mutant is detected or reviewed", problems,
                       time.monotonic() - started))
     if unknown:
+        judged["reviews"] = [f"unknown {sorted(unknown)}"]
         cases.append(("mutationTest.services", "reviews name only known services", [f"unknown {sorted(unknown)}"], 0.0))
     for rule, (module, owners) in RULES.items():
         path = ROOT / module / "build" / "reports" / "pitest" / "mutations.xml"
@@ -255,6 +298,7 @@ def main() -> int:
         except (OSError, ValueError, ET.ParseError) as error:
             problems, summary = [f"{rule}: {type(error).__name__}"], ""
         print(f"mutationTest: {rule}: {summary}")
+        tallied[rule] = problems
         cases.append(("mutationTest.rules", f"{rule}: the report holds mutants of the rule", problems, 0.0))
     for control in json.loads(CONTROLS.read_text(encoding="utf-8"))["controls"]:
         name = f"{control['rule']} {control['name']}: {control['change']}"
@@ -265,7 +309,12 @@ def main() -> int:
             print(f"mutationTest: {control['name']}: {asserted} of {tests} tests detected the change")
         except (OSError, ValueError, ET.ParseError) as error:
             problems = [f"{control['name']}: {type(error).__name__}"]
+        detected[control["name"]] = (control["rule"], problems)
         cases.append(("mutationTest.controls", name, problems, 0.0))
+    # SCN-038 as one case: the outcome of every rule, controlled change and service above, together.
+    problems = scenario_problems(judged, tallied, detected) + judged.get("reviews", [])
+    print(f"mutationTest: {SCENARIO}: {'failed' if problems else 'passed'}")
+    cases.append(("mutationTest.scenarios", SCENARIO, problems, 0.0))
     for name, problems in negative_proofs():
         cases.append(("mutationTest.gate", name, problems, 0.0))
 
