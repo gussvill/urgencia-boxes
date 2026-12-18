@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
 import { announced, chooseFile, column, fill, goTo, importChosen, jsonl, lastResult, openConsole, startShift } from '../support/console'
-import { answer, LostAnswer, refusal, Service } from '../support/service'
+import { answer, csrfMark, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift } from '../support/shift'
 
 const renewed = 'La autorización de esta página venció. La acción no se aplicó: confírmala de nuevo y se enviará con una autorización nueva.'
@@ -133,9 +133,9 @@ describe('W8 · slow answers and lost connection', () => {
 
   it('renews the token of the page after a refusal and lets the person confirm again', async () => {
     const { service, user } = await openConsole(shift(0))
-    service.csrfToken = 'csrf-renewed'
+    service.csrfToken = csrfMark.renewed
     service.on('recordEvent', ({ csrfToken }) =>
-      csrfToken === 'csrf-renewed' ? answer(200, { outcome: 'accepted', reason: null }) : refusal(403, 'csrf_rejected'))
+      csrfToken === csrfMark.renewed ? answer(200, { outcome: 'accepted', reason: null }) : refusal(403, 'csrf_rejected'))
     await goTo(user, 'Eventos')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))

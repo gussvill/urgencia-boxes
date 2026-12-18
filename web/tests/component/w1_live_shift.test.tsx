@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
 import type { HistoryTransition, InCare } from '../../src/api/contract'
 import { announced, column, explanationOf, facts, fill, goTo, lastResult, openConsole, rows } from '../support/console'
-import { answer, refusal, Service, type Shift } from '../support/service'
+import { answer, csrfMark, refusal, Service, type Shift } from '../support/service'
 import { at, shift, transition, waiting } from '../support/shift'
 
 interface SentEvent {
@@ -35,7 +35,7 @@ describe('W1 · from an empty queue to the end of the care', () => {
     })
     await user.click(open)
     await screen.findByText('La cola está vacía.')
-    expect(service.requests('createSession')[0]).toMatchObject({ body: {}, csrfToken: 'csrf-to-open' })
+    expect(service.requests('createSession')[0]).toMatchObject({ body: {}, csrfToken: csrfMark.opening })
 
     const transitions: HistoryTransition[] = []
     const cuts: Partial<Record<SentEvent['tipo'], (revision: number) => Shift>> = {

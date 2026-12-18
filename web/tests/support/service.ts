@@ -42,6 +42,9 @@ export function takeProblems(): string[] {
   return problems.splice(0)
 }
 
+/** Plain labels the fake service hands out as the CSRF value of a page. Tests compare them as they are. */
+export const csrfMark = { session: 'csrf-of-the-session', opening: 'csrf-to-open', renewed: 'csrf-renewed' }
+
 /**
  * Replaces `fetch`, the only boundary with the service. It checks every request and every answer against the contract
  * and has no rules of its own: each test states what the service answers.
@@ -49,7 +52,7 @@ export function takeProblems(): string[] {
 export class Service {
   readonly received: { operation: OperationId; request: Received }[] = []
   readonly evidence = new Map<string, Evidence>()
-  csrfToken = 'csrf-of-the-session'
+  csrfToken = csrfMark.session
   private readonly handlers = new Map<OperationId, Handler>()
 
   constructor(public shift: Shift | undefined) {
@@ -57,7 +60,7 @@ export class Service {
     this.on('getBootstrap', () =>
       answer(200, this.shift
         ? { csrfToken: this.csrfToken, runId: this.shift.queue.runId, revision: this.shift.queue.revision }
-        : { csrfToken: 'csrf-to-open' }))
+        : { csrfToken: csrfMark.opening }))
     this.on('readQueue', () => this.read((shift) => shift.queue))
     this.on('readAlerts', () => this.read((shift) => shift.alerts))
     this.on('readHistory', () => this.read((shift) => shift.history))

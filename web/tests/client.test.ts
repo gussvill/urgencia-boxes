@@ -18,7 +18,8 @@ describe('the client of the service', () => {
     expect(await advance()).toEqual({ revision: 2, now: '2026-12-16T11:00:01-03:00' })
     const [path, init] = fetch.mock.calls[0] ?? []
     expect(path).toBe('/api/v1/clock/advance')
-    expect(init).toMatchObject({ method: 'POST', body: '{"seconds":1}', cache: 'no-store', credentials: 'same-origin' })
+    expect(init).toMatchObject({ method: 'POST', body: '{"seconds":1}', cache: 'no-store' })
+    expect(init?.credentials).toBe('same-origin')
     expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
       accept: 'application/json', 'content-type': 'application/json', 'x-csrf-token': 'csrf', 'idempotency-key': 'key-1',
     })
