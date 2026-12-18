@@ -91,10 +91,21 @@ class AssignmentsApiTest : ServiceScenarios() {
         assertCode(503, "beds_unavailable", api.reconcile("op-1", post(run)))
         assertCode(404, "not_found", api.reconcile("op-9", post(run)))
         assertCode(422, "invalid_request", api.reconcile("op-1", post("{}")))
+        beds.reading = {
+            service.simulate("run-1", Mode.OFFLINE)
+            exhaust("op-3")
+            Listed(emptyList())
+        }
+        assertCode(409, "circuit_open", api.reconcile("op-1", post(run)))
+        service.simulate("run-1", Mode.NORMAL)
 
+        later(Duration.ofSeconds(30))
+        beds.reading = { Listed(emptyList()) }
+        assertEquals(200, api.reconcile("op-1", post(run)).statusCode.value(), "the probe that closes it")
         service.simulate("run-1", Mode.OFFLINE)
         exhaust("op-2")
         assertAnswer(409, mapOf("code" to "probe_not_due", "retryAfterSeconds" to 30), api.reconcile("op-1", post(run)))
+        beds.reading = { Unreadable }
         later(Duration.ofSeconds(30))
         assertAnswer(503, mapOf("code" to "probe_failed", "probePerformed" to true, "operationId" to "op-1"), api.reconcile("op-1", post(run)))
         later(Duration.ofSeconds(30))

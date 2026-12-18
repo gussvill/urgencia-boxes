@@ -31,6 +31,9 @@ data object ProbeLost : Reconciliation
 
 data object NoReading : Reconciliation
 
+/** The protection of the run opened during an ordinary reading, which is dropped. No probe is running. */
+data object CircuitOpen : Reconciliation
+
 /**
  * Takes each order from its admission to a box, or to a pending state that a person can resolve.
  *

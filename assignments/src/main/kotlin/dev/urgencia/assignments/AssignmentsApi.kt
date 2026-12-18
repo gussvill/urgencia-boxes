@@ -62,6 +62,7 @@ class AssignmentsApi(private val services: ObjectProvider<Assignments>) {
             Missing -> throw missing()
             ProbeRunning -> throw Refusal(409, "probe_in_progress")
             NoReading -> throw Refusal(503, "beds_unavailable")
+            CircuitOpen -> throw Refusal(409, "circuit_open")
         }
     }
 

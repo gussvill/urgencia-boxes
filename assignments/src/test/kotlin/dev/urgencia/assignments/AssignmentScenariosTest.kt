@@ -12,6 +12,80 @@ import org.junit.jupiter.api.Test
 
 /** What one order may do: its budget, its key, its holder and its doubts. Every criterion names its scenario. */
 abstract class AssignmentScenariosTest : ServiceScenarios() {
+    /** The storage under test, where a change can land just before the next lock is granted, as another transaction would. */
+    private class Interleaved(private val inner: AssignmentStore) : AssignmentStore by inner {
+        var beforeLock: () -> Unit = {}
+
+        override fun lock(runId: String): Circuit {
+            val change = beforeLock
+            beforeLock = {}
+            change()
+            return inner.lock(runId)
+        }
+    }
+
+    /** A reading that fails is not a reading: the doubt is read again later, and nothing is sent before. */
+    @Test
+    fun aReadingThatFailsBeforeASendSendsNothingUntilOneSucceeds() {
+        beds.script("op-1", Expired, Expired, Expired)
+        val key = admit("op-1")
+        beds.reading = { Unreadable }
+        work(key)
+        assertEquals(1, sends(key).size, "the doubt is read before another send")
+        assertTrue(operation(key).verify)
+        assertState(key, Status.PROCESSING, Resolution.UNCERTAIN, 1)
+        repeat(3) {
+            later()
+            work(key)
+        }
+        assertEquals(1, sends(key).size)
+        assertEquals(4, beds.readings.size)
+
+        beds.reading = { Listed(emptyList()) }
+        later()
+        work(key)
+        assertEquals(3, sends(key).size, "the same key, and no fourth send")
+        assertEquals(1, sends(key).toSet().size)
+        assertState(key, Status.PENDING, Resolution.UNCERTAIN, 3)
+        assertNull(operation(key).box)
+    }
+
+    /** The worker stores the end of its send while a reconciliation waits for the lock: it decides on what it finds then. */
+    @Test
+    fun aReconciliationDecidesOnTheOrderAsItIsUnderTheLock() {
+        var sending: Operation? = null
+        beds.onSend("op-1", { sending = operation(Key("run-1", "op-1")); Expired })
+        val key = admit("op-1")
+        assertTrue(service.step(key))
+        val doubtful = operation(key)
+        assertEquals(listOf(true, false), listOf(doubtful.doubt, doubtful.inFlight))
+        store.transaction {
+            store.lock(key.runId)
+            store.save(requireNotNull(sending))
+        }
+        val interleaved = Interleaved(store)
+        interleaved.beforeLock = { interleaved.save(doubtful) }
+        val reconciled = Assignments(interleaved, beds, urgency, Resilience4jCircuitBreaker(time, time), time).reconcile(key)
+
+        assertEquals(1, beds.readings.size, "an order in doubt is read")
+        assertEquals(Resolution.UNCERTAIN, (reconciled as Reconciled).operation.resolution)
+    }
+
+    /** The protection opens while an ordinary reading goes on: the reading is dropped, and no probe is said to run. */
+    @Test
+    fun aReadingDuringWhichTheProtectionOpensSaysThatItIsOpen() {
+        beds.script("op-1", Expired, NoCapacity)
+        val key = admit("op-1").also { work(it) }
+        val before = operation(key)
+        beds.reading = {
+            service.simulate("run-1", Mode.OFFLINE)
+            exhaust("op-2")
+            Listed(listOf(Entry("PAC-op-1", "BOX-1")))
+        }
+        assertEquals(CircuitOpen, service.reconcile(key))
+        assertEquals(listOf(true, null), circuit().let { listOf(it.open, it.probe) })
+        assertEquals(before, operation(key), "the reading changed nothing")
+    }
     @Test
     fun scn005_ca5_twoFailuresAndASuccessReserveOnce() {
         beds.script("op-21", Failed, Failed, Assigned("BOX-01"))
