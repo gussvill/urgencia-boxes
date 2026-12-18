@@ -23,7 +23,7 @@ El arranque deja en marcha:
 
 Todos los contenedores propios se ejecutan con el usuario 10001, sistema de archivos raíz de solo lectura, temporales en memoria, sin capacidades añadidas y con límites de memoria, CPU y procesos.
 
-Esta etapa no incluye la reentrega de mensajes. La asignación de box de Urgencia está en `docs/asignaciones.md` y Camas simula reservas por turno (ver «Límites de Camas»), pero que el arranque quede sano no demuestra esas funciones.
+La asignación de box de Urgencia está en `docs/asignaciones.md`, Camas simula reservas por turno (ver «Límites de Camas») y Urgencia recibe eventos de un tema de Kafka con el perfil `kafka` (ver `docs/mensajeria.md`), pero que el arranque quede sano no demuestra esas funciones.
 
 ## Primer arranque
 
@@ -55,7 +55,7 @@ Si las claves originales se perdieron, la única salida es descartar los datos l
 ## Perfiles
 
 - Base, sin broker: es el arranque por defecto. Urgencia sigue disponible aunque falten Asignaciones, Camas o Kafka.
-- `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host.
+- `kafka`: `URGENCY_KAFKA_ENABLED=true ./dev up` añade un broker Kafka en la red interna de eventos, sin puertos hacia el host, y activa en Urgencia el consumidor del tema `urgency.events` (ver `docs/mensajeria.md`). Sin este perfil Urgencia no crea ningún componente de Kafka.
 - `official-qa`: levanta `beds-official`, la misma imagen de Camas en modo aislado (`BEDS_SCOPE=isolated`), con almacén efímero y el escenario de `BEDS_SCENARIO` (`success` si no se define). Solo se conecta a la red `official_qa`, sin puertos al host, sin credenciales, sin base de datos y sin Flyway. Su sonda es `/actuator/health/readiness`, no `/estado`, para que un escenario `offline` siga contando como instancia viva. `BEDS_SEED`, `BEDS_FAST_MODE` y `BEDS_CAPACITY` también llegan a esta instancia y a `beds`. La suite de arranque lo usa con `offline` y con el escenario por defecto. Para levantarlo a mano después de `./dev up`: `docker compose --profile official-qa up -d --wait beds-official`.
 
 ## Límites de Camas

@@ -31,6 +31,8 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 
 El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias. En esta base están disponibles las tareas de URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`) y WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest` y `e2eTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest` y `componentTest` no. Pedir una selección desconocida o una prueba aún sin implementar detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local. La aceptación del desafío requiere pruebas adicionales.
 
+MSG-001 añade `integrationTest` (descrita en `docs/mensajeria.md`): ejecuta las clases de `app` con la etiqueta `integration`, hoy `KafkaDeliveryTest` con un broker Kafka y una base de datos PostgreSQL reales, y necesita Docker. `./gradlew test` no la ejecuta.
+
 ## Arranque de desarrollo
 
 Usa una terminal por servicio. Cada proceso escucha en la interfaz local y expone `GET /actuator/health`.
