@@ -417,6 +417,23 @@ describe('W7 · a case that is not applied, or whose answer was lost, leaves no 
     expect(rows('Ejecuciones de esta pestaña')).toHaveLength(1)
   })
 
+  it('treats the 503 of a case whose order was not placed as an action to repeat with its key, and does not call it refused', async () => {
+    const { service, user } = await openConsole(example.atTheLimit)
+    service.on('runCase', () => refusal(503, 'assignments_unavailable'))
+    await runCase(user, 'CA5')
+    await screen.findByText('No sabemos si el servicio aplicó esta acción.')
+    expect(screen.queryByText(/El servicio rechazó la acción/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText('El turno activo sigue siendo el mismo. Puedes reenviar la acción: conserva su clave y no se aplicará dos veces.')
+
+    opens(service, plain('CA5', 'run-30'))
+    await user.click(screen.getByRole('button', { name: 'Reenviar la misma acción' }))
+    await within(await regionOf('CA5', 1)).findByText('No aprobado')
+    const [first, again] = service.requests('runCase')
+    expect(again?.key).toBe(first?.key)
+    expect(rows('Ejecuciones de esta pestaña')).toEqual([['1', 'CA5', 'run-30', 'Ver la ejecución 1']])
+  })
+
   it('stops a second case while the first one has no known result', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
     service.on('runCase', () => { throw new LostAnswer() })
