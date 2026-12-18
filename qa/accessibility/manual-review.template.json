@@ -8,7 +8,7 @@
   "integrated_commit": "<integrated_commit of the closure record>",
   "integrated_tree": "<integrated_tree of the closure record>",
   "check": "<keyboard | screen_reader | zoom | physical_mobile>",
-  "status": "passed",
+  "status": "<passed, written only when everything the guide asks for this check was seen and holds>",
   "checked_at": "<instant of the review with its offset, such as 2026-12-18T10:00:00-03:00>",
   "reviewer": "<who did the review>",
   "device": "<device, system, browser and assistive technology with their versions>",
