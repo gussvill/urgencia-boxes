@@ -37,8 +37,17 @@ tasks.register<Test>("architectureTest") {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 pitest {
-    // Floor of the measured score. The exact control is the gate of mutationTest (qa/mutation): every
-    // mutant that is not detected must be reviewed there. The floor leaves room for the three reviewed unreachable getters out of 256 mutants.
-    mutationThreshold.set(98)
-    coverageThreshold.set(98)
+    // The simulation of Camas (turns, draws, the state of a run and the idempotency of a key) and the private boundary,
+    // each with the fast tests that decide it. The gate of mutationTest (qa/mutation) judges the result:
+    // every mutant that is not detected must be reviewed.
+    targetClasses.set(
+        listOf("BedSimulator", "Draws", "RunState", "ServiceCredentialFilter")
+            .flatMap { listOf("dev.urgencia.beds.$it", "dev.urgencia.beds.$it\$*") },
+    )
+    targetTests.set(
+        listOf(
+            "BedSimulatorContractTest", "BedsScenarioContractTest", "BedsSessionRunTest", "StoreOutageTest", "BedsHttpContractTest",
+            "BedsIsolatedContractTest", "ServiceCredentialFilterTest", "PrivateBoundaryTest",
+        ).map { "dev.urgencia.beds.$it" },
+    )
 }

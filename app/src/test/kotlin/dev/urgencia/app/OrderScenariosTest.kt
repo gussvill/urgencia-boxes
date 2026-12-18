@@ -266,6 +266,19 @@ abstract class OrderScenariosTest {
     }
 
     @Test
+    fun scn006_theAlertsOfTheQueueAndOfTheOrdersComeInTheOrderOfTheirInstants() {
+        waiting("PAC-103", "01:00", 2)
+        waiting("PAC-104", "01:10", 4)
+        uncertain(ordered())
+
+        advance(60)
+
+        val items = rows(requireNotNull(queue.alerts(session)), "items")
+        assertEquals(listOf("pending_box", "overdue"), items.map { it["type"] })
+        assertEquals(items.map { it["at"] as String }.sorted(), items.map { it["at"] })
+    }
+
+    @Test
     fun scn006_anExhaustedOrderStaysInTheQueueWithOneAlert() {
         waiting("PAC-103", "01:00", 2)
         waiting("PAC-104", "01:10", 4)

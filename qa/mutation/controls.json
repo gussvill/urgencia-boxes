@@ -1,0 +1,46 @@
+{
+  "comment": "SCN-038: semantic changes of R3, R4, R5 and R7 that PIT does not make exactly. Each one is applied to a copy of the named source files, compiled over the classes of the service and run against the tests of its rule, which must fail. A change whose text is not found exactly once stops the build.",
+  "controls": [
+    {
+      "name": "orderInversion",
+      "rule": "R3",
+      "module": "app",
+      "change": "the queue is ordered backwards",
+      "edits": [
+        {"file": "QueueView.kt", "from": "{ it.visit.ordinal }))", "to": "{ it.visit.ordinal }).reversed())"}
+      ],
+      "tests": ["dev.urgencia.app.QueueProcessorTest"]
+    },
+    {
+      "name": "riseOnEquality",
+      "rule": "R4",
+      "module": "app",
+      "change": "a visit rises when its wait equals twice its target",
+      "edits": [
+        {"file": "QueueRules.kt", "from": "plusSeconds(limit(category) + 1)", "to": "plusSeconds(limit(category))"},
+        {"file": "QueueView.kt", "from": "waited > QueueRules.limit(it.category)", "to": "waited >= QueueRules.limit(it.category)"}
+      ],
+      "tests": ["dev.urgencia.app.QueueProcessorTest", "dev.urgencia.app.QueueRulesTest"]
+    },
+    {
+      "name": "fourthSend",
+      "rule": "R5",
+      "module": "assignments",
+      "change": "an operation is sent a fourth time",
+      "edits": [
+        {"file": "Assignments.kt", "from": "current.attempts == Budget.SENDS ->", "to": "current.attempts == Budget.SENDS + 1 ->"}
+      ],
+      "tests": ["dev.urgencia.assignments.AssignmentsTest"]
+    },
+    {
+      "name": "saturationWithFourC3",
+      "rule": "R7",
+      "module": "app",
+      "change": "the saturation alert fires with four effective C3",
+      "edits": [
+        {"file": "QueueEngine.kt", "from": ">= QueueRules.SATURATION_COUNT", "to": ">= QueueRules.SATURATION_COUNT - 1"}
+      ],
+      "tests": ["dev.urgencia.app.QueueProcessorTest"]
+    }
+  ]
+}

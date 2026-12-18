@@ -185,13 +185,19 @@ tasks.register<Test>("architectureTest") {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 pitest {
-    // The minions run the same tests as the test task, so they need the contracts folder too. PIT joins its
-    // arguments with commas, so the directory list cannot travel; the only test that reads it inspects the
-    // documentation and never runs a production class, so it cannot kill a mutant and stays out of the run.
+    // SCN-038: the rules of the queue (R3 order, R4 rise, R7 saturation) and the controls of the boundary (session
+    // limits, origin and body guard, session guard, service credential), each with the fast tests that decide it.
+    // The gate of mutationTest (qa/mutation) judges the result: every mutant that is not detected must be reviewed.
+    targetClasses.set(
+        listOf("QueueRules", "QueueEngine", "QueueView", "SessionLimits", "RequestGuard", "SessionGuard", "ServiceCredentialFilter")
+            .flatMap { listOf("dev.urgencia.app.$it", "dev.urgencia.app.$it\$*") },
+    )
+    targetTests.set(
+        listOf(
+            "QueueProcessorTest", "QueueRulesTest", "ReplayImportTest", "EventProcessorTest", "HistoryViewTest", "QueueApiTest", "OrdersTest",
+            "SessionLimitsTest", "SessionBoundaryTest", "ServiceCredentialFilterTest", "ServiceCredentialTest", "PrivateRoutesTest",
+        ).map { "dev.urgencia.app.$it" },
+    )
+    // The minions run the tests like the test task, so they need the contracts folder too.
     jvmArgs.add("-DpublicContracts=" + root.dir("contracts").asFile.absolutePath)
-    excludedTestClasses.add("dev.urgencia.app.ReferenceDocumentationTest")
-    // Floor of the measured score. The exact control is the gate of mutationTest (qa/mutation): every
-    // mutant that is not detected must be reviewed there. The floor leaves room for the two reviewed equivalent mutants out of 192.
-    mutationThreshold.set(98)
-    coverageThreshold.set(100)
 }

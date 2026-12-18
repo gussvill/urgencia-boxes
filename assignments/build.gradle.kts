@@ -59,7 +59,27 @@ tasks.register<Test>("architectureTest") {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 pitest {
-    // Every mutant is detected; the gate of mutationTest (qa/mutation) keeps it that way.
-    mutationThreshold.set(100)
-    coverageThreshold.set(100)
+    // SCN-038: the budget of an operation (R5: three sends with one key, the attempt consumed before each send, the
+    // doubt that ends it), the protection of a run and the private boundary, each with the fast tests that decide it.
+    // The gate of mutationTest (qa/mutation) judges the result: every mutant that is not detected must be reviewed.
+    targetClasses.set(
+        listOf("Assignments", "CircuitBreaker", "RealWait", "ServiceCredentialFilter")
+            .flatMap { listOf("dev.urgencia.assignments.$it", "dev.urgencia.assignments.$it\$*") },
+    )
+    // What the engine does besides spending the budget stays with assignmentTest: the admission of an order, the
+    // delivery of its results to Urgencia, the reading that settles a doubt (reconcile, the holder of a list), the
+    // release of a box, the change of the simulator and the resume after a hold. None of them sends a reservation.
+    excludedMethods.addAll(
+        listOf(
+            "admit*", "known", "deliverAll*", "reconcile*", "conclude", "apply", "holder", "free", "getOpen", "release*",
+            "simulate*", "lift*", "permitted*",
+        ),
+    )
+    targetTests.set(
+        listOf(
+            "AssignmentsTest", "AssignmentsAfterAStopTest", "AssignmentWorkerTest", "AssignmentsApiTest", "CircuitBreakerTest",
+            "ServiceCredentialFilterTest", "PrivateBoundaryTest",
+        )
+            .map { "dev.urgencia.assignments.$it" },
+    )
 }

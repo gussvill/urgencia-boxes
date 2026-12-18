@@ -325,6 +325,16 @@ abstract class QueueScenariosTest {
     }
 
     @Test
+    fun scn001_withinACategoryTheEarlierTriageGoesFirstEvenAfterALaterArrival() {
+        arrive("PAC-311", "09:50")
+        arrive("PAC-312", "09:55")
+        triage("PAC-312", "10:00", 3)
+        triage("PAC-311", "10:05", 3)
+
+        assertEquals(listOf("PAC-312", "PAC-311"), patients(queue()))
+    }
+
+    @Test
     fun scn001_aSecondReadOfTheSameCutIsTheSameAndStoresNothing() {
         isolatedCase()
         advanceTo("11:05")
@@ -642,6 +652,52 @@ abstract class QueueScenariosTest {
         assertEquals(1L, number(rows(queue(), "inCare").single(), "excessSeconds"))
         assertEquals(1, alertsOf("overdue").size)
     }
+
+    @Test
+    fun scn019_aStartDatedExactlyAtTheTargetCorrectsTheAlert() {
+        waiting("PAC-A", "10:00", 2)
+        arrive("PAC-Q", "10:15")
+
+        begin("PAC-A", "10:10")
+
+        assertEquals(listOf("late_care_start: wait 600 s"), correctionReasons())
+    }
+
+    @Test
+    fun scn019_aStartDatedExactlyAtTheLimitCorrectsTheRise() {
+        waiting("PAC-A", "10:00", 3)
+        arrive("PAC-Q", "12:05")
+        assertEquals(1, rows(history(), "items").count { it["kind"] == "escalation" })
+
+        begin("PAC-A", "12:00")
+
+        assertEquals(listOf("late_care_start: wait 7200 s"), correctionReasons())
+    }
+
+    @Test
+    fun aDischargeTakesTheVisitOutOfCare() {
+        waiting("PAC-A", "10:00", 2)
+        waiting("PAC-B", "10:00", 2)
+        begin("PAC-A", "10:05")
+        begin("PAC-B", "10:06")
+
+        finish("PAC-A", "10:30")
+
+        assertEquals(listOf("PAC-B"), rows(queue(), "inCare").map { it["patientId"] })
+    }
+
+    @Test
+    fun aStartInABoxThatAnotherVisitHoldsIsAConflict() {
+        waiting("PAC-A", "10:00", 2)
+        waiting("PAC-B", "10:00", 2)
+        begin("PAC-A", "10:05")
+
+        send(IncomingEvent("start-B", "PAC-B", EventKind.CARE_START, at("10:06"), null, "BOX-PAC-A"))
+
+        assertEquals(mapOf("PAC-A" to false, "PAC-B" to true), rows(queue(), "inCare").associate { it["patientId"] to it["conflict"] })
+    }
+
+    private fun correctionReasons(): List<Any?> = rows(history(), "items").filter { it["kind"] == "wait_correction" }.map { it["reason"] }
 
     // SCN-007: five effective C3 at 10:55, repeated at most every 3600 seconds while they stay.
 

@@ -1,5 +1,6 @@
 import info.solidsoft.gradle.pitest.PitestPluginExtension
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
+import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.tasks.options.Option
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
@@ -56,6 +57,9 @@ subprojects {
         excludedTestClasses.set(setOf("dev.urgencia.${project.name}.*ArchitectureTest"))
         excludedMethods.set(setOf("equals", "hashCode", "toString", "component*", "copy", "copy\$default"))
         avoidCallsTo.set(setOf("kotlin.jvm.internal"))
+        // The suites that need Docker (a database, a broker) or inspect bytecode kill no mutant faster than the unit
+        // tests of the same rule, and a minion would start a container for every mutant.
+        excludedGroups.set(setOf("postgres", "recovery", "integration", "architecture"))
         // A rehearsal instance has four CPUs. Each mutated class runs in a fresh, short-lived minion JVM, so the
         // client compiler and the serial collector start it faster than the defaults.
         threads.set(4)
@@ -63,6 +67,72 @@ subprojects {
         outputFormats.set(setOf("XML"))
         timestampedReports.set(false)
         exportLineCoverage.set(false)
+    }
+}
+
+// SCN-038: the controlled changes of qa/mutation/controls.json, for the semantic changes of R3, R4, R5 and R7 that PIT
+// does not make exactly. For each one, a copy of the named sources with the change applied is compiled over the
+// classes of the service, and the tests of its rule run with that copy first on the classpath. Their failures are the
+// expected outcome, so the run never fails the build: qa/mutation/gate.py requires them in the reports.
+@Suppress("UNCHECKED_CAST")
+val controlledChanges = (groovy.json.JsonSlurper().parse(file("qa/mutation/controls.json")) as Map<String, Any>)["controls"]
+    as List<Map<String, Any>>
+val controlledTests = controlledChanges.map { control ->
+    val name = control.getValue("name") as String
+    val module = control.getValue("module") as String
+    val edits = control.getValue("edits") as List<Map<String, String>>
+    val tests = control.getValue("tests") as List<String>
+    val service = project(":$module")
+    val capital = name.replaceFirstChar { it.uppercase() }
+    val sourceSetName = "control$capital"
+    val sources = service.layout.projectDirectory.dir("src/main/kotlin/dev/urgencia/$module")
+    val copy = service.layout.buildDirectory.dir("qa/controlled/$name/src")
+    val prepare = service.tasks.register("prepare${capital}Control") {
+        description = "Copy the sources of the controlled change $name with the change applied"
+        inputs.file(rootProject.layout.projectDirectory.file("qa/mutation/controls.json"))
+        inputs.files(edits.map { sources.file(it.getValue("file")) })
+        outputs.dir(copy)
+        doLast {
+            val directory = copy.get().asFile
+            directory.deleteRecursively()
+            directory.mkdirs()
+            edits.groupBy { it.getValue("file") }.forEach { (source, changes) ->
+                var text = sources.file(source).asFile.readText()
+                changes.forEach { edit ->
+                    val from = edit.getValue("from")
+                    check(text.split(from).size == 2) { "$name: '$from' is not found exactly once in $source" }
+                    text = text.replace(from, edit.getValue("to"))
+                }
+                directory.resolve(source).writeText(text)
+            }
+        }
+    }
+    val sourceSets = service.extensions.getByType<SourceSetContainer>()
+    sourceSets.create(sourceSetName)
+    val kotlinProject = service.extensions.getByType<KotlinJvmProjectExtension>()
+    kotlinProject.sourceSets.getByName(sourceSetName).kotlin.srcDir(service.files(copy).builtBy(prepare))
+    val main = kotlinProject.target.compilations.getByName("main")
+    kotlinProject.target.compilations.getByName(sourceSetName).apply {
+        // The copy replaces classes of the service, internal ones too, and needs exactly what they need.
+        associateWith(main)
+        compileDependencyFiles = service.files(main.output.classesDirs, main.compileDependencyFiles)
+    }
+    service.extensions.configure<KoverProjectExtension> {
+        currentProject {
+            sources { excludedSourceSets.add(sourceSetName) }
+            instrumentation { disabledForTestTasks.add(sourceSetName + "Test") }
+        }
+    }
+    service.tasks.register<Test>(sourceSetName + "Test") {
+        group = "verification"
+        description = "Run the tests of ${control.getValue("rule")} against the controlled change $name, which they must detect"
+        testClassesDirs = sourceSets.getByName("test").output.classesDirs
+        classpath = sourceSets.getByName(sourceSetName).output + sourceSets.getByName("test").runtimeClasspath
+        filter { tests.forEach { includeTestsMatching(it) } }
+        ignoreFailures = true
+        reports.junitXml.outputLocation.set(service.layout.buildDirectory.dir("qa/controlled/$name/results"))
+        reports.html.required.set(false)
+        outputs.upToDateWhen { false }
     }
 }
 
@@ -286,9 +356,11 @@ tasks.register("architectureTest") {
 // QA-001: PIT on the three services, then the gate that accepts only detected or reviewed mutants.
 tasks.register<Exec>("mutationTest") {
     group = "verification"
-    description = "Run PIT on the three services and gate the undetected mutants against qa/mutation/reviewed.tsv"
-    dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest")
+    description = "Run PIT on the rules and boundaries of the three services and the controlled changes, and gate the " +
+        "undetected mutants against qa/mutation/reviewed.tsv"
+    dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest", controlledTests)
     inputs.file("qa/mutation/reviewed.tsv")
+    inputs.file("qa/mutation/controls.json")
     outputs.file("build/suite-reports/mutationTest.xml")
     commandLine("python3", "-B", "qa/mutation/gate.py")
 }
