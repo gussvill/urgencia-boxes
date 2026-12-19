@@ -41,6 +41,20 @@ export async function watch(context) {
   return faults
 }
 
+/**
+ * Hands the first request that the page sends to `url` to `handle`, and lets the browser send the next ones as they
+ * are. The route stays while the page lives: when the last route of a page ends, Playwright stops intercepting its
+ * requests, and a request that the page sends at that moment gets no answer and raises no event.
+ */
+export async function routeFirst(page, url, handle) {
+  let taken = false
+  await page.route(url, (route) => {
+    if (taken) return route.continue()
+    taken = true
+    return handle(route)
+  })
+}
+
 export async function visit(context) {
   const page = await context.newPage()
   page.setDefaultTimeout(15_000)

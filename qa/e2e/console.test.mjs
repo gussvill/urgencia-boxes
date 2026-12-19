@@ -9,7 +9,8 @@ import { after, before, describe, it } from 'node:test'
 import { address, createProduct, launchBrowser } from './product.mjs'
 import {
   advanceUntil, alerts, button, chooseFile, confirm, covered, draft, evidenceOf, eventually, factOf, factsOf, goTo, importFile,
-  keyboard, lastResult, openShift, read, record, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, touch, visit, watch,
+  keyboard, lastResult, openShift, read, record, routeFirst, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, touch, visit,
+  watch,
 } from './screen.mjs'
 
 const uncertain = 'No sabemos si el servicio aplicó esta acción.'
@@ -375,16 +376,17 @@ describe('Console over the running product', () => {
     await goTo(page, 'Cola')
     await seen(text(page, 'PAC-905'))
 
-    // The next reading leaves while this shift is the active one, and its answer reaches the page much later.
+    // The next reading leaves while this shift is the active one, and its answer reaches the page much later. The route
+    // stays after it, because the page asks for the alerts and the history as soon as that answer arrives.
     let release
     const held = new Promise((resolve) => { release = resolve })
     let late
-    await page.route('**/api/v1/queue', async (route) => {
+    await routeFirst(page, '**/api/v1/queue', async (route) => {
       const answer = await route.fetch()
       late = answer.json()
       await held
       await route.fulfill({ response: answer })
-    }, { times: 1 })
+    })
     await eventually(() => assert.ok(late, 'no reading is under way'))
 
     const other = await visit(context)
@@ -425,7 +427,7 @@ describe('Console over the running product', () => {
 
   journey('SCN-032 does not resend an event to the shift that another page started', async (context) => {
     const page = await openShift(context)
-    await page.route('**/api/v1/events', (route) => route.abort(), { times: 1 })
+    await routeFirst(page, '**/api/v1/events', (route) => route.abort())
     await draft(page, { type: 'Llegada', patient: 'PAC-906', time: '09:00:00' })
     await confirm(page)
     await seen(text(page, uncertain))
@@ -477,10 +479,10 @@ describe('Console over the running product', () => {
   journey('SCN-003 finds in the history an event whose answer was lost, without sending it again', async (context) => {
     const page = await openShift(context)
     const deliveries = deliveriesOf(page)
-    await page.route('**/api/v1/events', async (route) => {
+    await routeFirst(page, '**/api/v1/events', async (route) => {
       await route.fetch({ headers: { ...route.request().headers(), origin: address } })
       await route.abort()
-    }, { times: 1 })
+    })
     await draft(page, { type: 'Llegada', patient: 'PAC-908', time: '09:00:00' })
     await confirm(page)
     await seen(text(page, uncertain))
@@ -493,7 +495,7 @@ describe('Console over the running product', () => {
   journey('SCN-003 resends an event that never arrived with the same key, and it applies once', async (context) => {
     const page = await openShift(context)
     const deliveries = deliveriesOf(page)
-    await page.route('**/api/v1/events', (route) => route.abort(), { times: 1 })
+    await routeFirst(page, '**/api/v1/events', (route) => route.abort())
     await draft(page, { type: 'Llegada', patient: 'PAC-909', time: '09:00:00' })
     await confirm(page)
     await seen(text(page, uncertain))
