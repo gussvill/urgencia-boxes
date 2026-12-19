@@ -5,14 +5,14 @@ revisiones que hace una persona: teclado, lector de pantalla, zoom y un móvil f
 cómo dejar cada resultado. Nadie más que quien hizo la revisión llena estos datos: no se copian de una ejecución
 automática ni se dan por aprobados sin haberlos visto.
 
-## Dónde las lee el cierre
+## Qué exige el cierre
 
-La función `manual_results` de `plan/fabrica/gates.py`, que el cierre llama solo para QA-002, exige:
+El verificador del cierre no forma parte de este repositorio. Solo para QA-002, exige:
 
 - El registro de cierre de la tarea lleva `manual_checks` con exactamente cuatro claves: `keyboard`,
   `screen_reader`, `zoom` y `physical_mobile`.
-- Cada clave apunta a un archivo con `{"path": "evidencia/...", "sha256": "..."}`. La ruta es relativa a la raíz del
-  plan, debe empezar por `evidencia/` y no puede ser un enlace simbólico. El sha256 es el del archivo tal como queda.
+- Cada clave apunta a un archivo con `{"path": "evidencia/...", "sha256": "..."}`. La ruta es relativa a la carpeta
+  de los registros, debe empezar por `evidencia/` y no puede ser un enlace simbólico. El sha256 es el del archivo tal como queda.
 - Cada archivo es un objeto JSON sin claves repetidas que:
   - repite los campos de vínculo del registro de cierre con el mismo valor y tipo: `project`, `revision`,
     `plan_run_id`, `manifest_sha256`, `control`, `run_id`, `integrated_commit` e `integrated_tree`;
