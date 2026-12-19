@@ -281,6 +281,25 @@ def resolve(root, files, profiles):
     return json.loads(result.stdout)
 
 
+def compose_problems(root):
+    """What Docker Compose resolves from its files that their text does not write, and own images that it may pull or build."""
+    names = [name for name in tree(root) if COMPOSE.search(name)]
+    profiles = sorted({profile.strip().strip("\"'") for name in names
+                       for listed in PROFILES.findall(read(root, name)) for profile in listed.split(",") if profile.strip()})
+    images, _, _ = observed(root)
+    resolved, problems = set(), []
+    for files in [["compose.yaml"]] + [["compose.yaml", name] for name in names if name != "compose.yaml"]:
+        for service, entry in resolve(root, files, profiles)["services"].items():
+            resolved.add(entry.get("image"))
+            if "build" in entry:
+                problems.append(f"Compose builds {service} itself ({', '.join(files)})")
+            if images.get(entry.get("image"), ("",))[0] == "propia" and entry.get("pull_policy") != "never":
+                problems.append(f"Compose may pull {service} ({', '.join(files)})")
+    if resolved != set(compose_images(root)):
+        problems.append("Compose resolves other images than its files write")
+    return problems
+
+
 class InventoryTest(unittest.TestCase):
     def test_the_inventory_lists_each_image_once_with_a_known_class(self):
         rows, problems = inventory(ROOT)
@@ -311,31 +330,20 @@ class BuildTest(unittest.TestCase):
 
 class ComposeTest(unittest.TestCase):
     def test_compose_resolves_the_same_images_and_never_pulls_an_own_one(self):
-        written = compose_images(ROOT)
-        names = [name for name in tree(ROOT) if COMPOSE.search(name)]
-        self.assertIn("compose.yaml", names)
-        profiles = sorted({profile.strip().strip("\"'") for name in names
-                           for listed in PROFILES.findall(read(ROOT, name)) for profile in listed.split(",") if profile.strip()})
-        images, _, _ = observed(ROOT)
-        resolved = set()
-        for files in [["compose.yaml"]] + [["compose.yaml", name] for name in names if name != "compose.yaml"]:
-            for service, entry in resolve(ROOT, files, profiles)["services"].items():
-                resolved.add(entry.get("image"))
-                self.assertNotIn("build", entry, f"Compose builds {service} itself ({', '.join(files)})")
-                if images.get(entry.get("image"), ("",))[0] == "propia":
-                    self.assertEqual(entry.get("pull_policy"), "never", f"Compose may pull {service} ({', '.join(files)})")
-        self.assertEqual(resolved, set(written), "Compose resolves other images than its files write")
+        self.assertIn("compose.yaml", list(tree(ROOT)))
+        self.assertEqual(compose_problems(ROOT), [])
 
 
 class ControlTest(unittest.TestCase):
     """The checks refuse what they must: a copy of the files they read, changed one way at a time."""
 
-    def test_an_unpinned_extra_or_missing_image_is_refused(self):
+    def test_an_unpinned_extra_missing_or_misplaced_image_is_refused(self):
         rows, _ = inventory(ROOT)
         run = compose_images(ROOT)
         third = next(image for image, (kind, _, _) in sorted(rows.items()) if kind == "tercero" and image in run)
         base, dockerfile = next((image, name) for name in tree(ROOT) if DOCKERFILE.search(name)
                                 for _, image in from_lines(read(ROOT, name)) if image in rows and rows[image][0] == "base")
+        web_base = from_lines(read(ROOT, "web/Dockerfile"))[-1][1]
         # Written in two parts, so that the mentions of this file stay those of the tree.
         digest, unbuilt = "@sha256:" + "0f" * 32, "urgency-" + "cache:local"
         extra_row = f"| `busybox:1.37{digest}` | tercero | Docker Hub | {NONE} | Nada |\n"
@@ -357,7 +365,28 @@ class ControlTest(unittest.TestCase):
              f"{third}: compose.yaml"),
             ("own image that nothing builds", "docs/setup.md", lambda text: text + f"\n`{unbuilt}`\n",
              f"names {unbuilt}, which nothing here builds or runs"),
+            ("publication on another base", "infra/plan.json", lambda text: text.replace(web_base, web_base.split(":")[0] + ":1.0" + digest, 1),
+             "infra/plan.json gives web the base"),
+            ("class of another use", INVENTORY, lambda text: text.replace(f"| `{third}` | tercero |", f"| `{third}` | base |", 1),
+             f"{third}: {INVENTORY} says base / "),
+            ("unknown class", INVENTORY, lambda text: text.replace(f"| `{third}` | tercero |", f"| `{third}` | otra |", 1),
+             f"{third} has the unknown class 'otra'"),
+            ("image missing from the setup guide", "docs/setup.md", lambda text: text.replace(third, "", 1),
+             f"docs/setup.md does not fetch {third}"),
+            ("image that the setup guide fetches for nothing", "docs/setup.md",
+             lambda text: text.replace("for ref in \\\n", f"for ref in \\\n  busybox:1.37{digest} \\\n", 1),
+             f"docs/setup.md fetches busybox:1.37{digest}, which no start or build uses"),
+            ("build with network", "scripts/build-images.sh", lambda text: text.replace("--network=none", "", 1),
+             "scripts/build-images.sh must build with"),
         ]
+        resolved_changes = [
+            ("own image that Compose may pull", "compose.yaml", lambda text: text.replace("pull_policy: never", "pull_policy: always"),
+             "Compose may pull app (compose.yaml)"),
+            ("own image that Compose builds", "compose.yaml",
+             lambda text: text.replace("    image: urgency-app:local\n", "    image: urgency-app:local\n    build: ./app\n", 1),
+             "Compose builds app itself (compose.yaml)"),
+        ]
+        changes = [(*change, problems) for change in changes] + [(*change, compose_problems) for change in resolved_changes]
         with tempfile.TemporaryDirectory(prefix="image-inventory-control-") as folder:
             copy = Path(folder)
             for name in tree(ROOT):
@@ -365,15 +394,15 @@ class ControlTest(unittest.TestCase):
                         or name in (INVENTORY, "docs/setup.md", "scripts/build-images.sh", "infra/plan.json")):
                     (copy / name).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(ROOT / name, copy / name)
-            self.assertEqual(problems(copy), [], "The unchanged copy must pass")
-            for label, name, change, expected in changes:
+            self.assertEqual(problems(copy) + compose_problems(copy), [], "The unchanged copy must pass")
+            for label, name, change, expected, check in changes:
                 with self.subTest(label):
                     original = read(copy, name)
                     changed = change(original)
                     self.assertNotEqual(changed, original, "The change must apply")
                     (copy / name).write_text(changed, encoding="utf-8")
                     try:
-                        found_problems = problems(copy)
+                        found_problems = check(copy)
                     finally:
                         (copy / name).write_text(original, encoding="utf-8")
                     self.assertTrue(any(expected in problem for problem in found_problems), f"{expected!r} not in {found_problems}")

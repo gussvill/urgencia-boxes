@@ -3,7 +3,9 @@
 The suite reads a temporary clone, never the working tree. In a checkout with git it clones HEAD, so files that are not
 committed do not count. A copy of the tree without git (a measurement copies the files of the commit and builds them
 before this suite runs) is committed first to a scratch repository with the rules of .gitignore, and that repository is
-cloned. Nothing is built here: the build that runs this suite is the build of a clean clone.
+cloned. There, a file that .gitignore excludes must sit in a folder of build outputs: any other one could be a file of
+the commit that such a clone would lose without a word. Nothing is built here: the build that runs this suite is the
+build of a clean clone.
 """
 
 import json
@@ -19,6 +21,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT = 60
+# The folders of .gitignore that the build and the installed packages fill.
+OUTPUTS = {".gradle", ".kotlin", "build", "node_modules", "coverage", "dist", "runs"}
 # Fragments are joined so that this file does not hold what it looks for.
 HOME_FOLDERS = ("ho" + "me", "Us" + "ers")
 LOCAL_PATH = re.compile(r"(?<![\w.~-])/(?:" + "|".join(HOME_FOLDERS) + r")/[A-Za-z0-9._-]+"
@@ -59,6 +63,12 @@ def committed_checkout(root):
     return run("git", "-C", str(root), "rev-parse", "HEAD").strip()
 
 
+def left_out(*repository):
+    """Files that .gitignore keeps out of the repository and that are not in a folder of build outputs."""
+    names = run("git", *repository, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0")
+    return [name for name in names if name and not OUTPUTS & set(name.rstrip("/").split("/"))]
+
+
 def clone(root, into):
     """Clone the commit of root into a new folder of into and return the folder and the commit."""
     commit = committed_checkout(root)
@@ -66,7 +76,11 @@ def clone(root, into):
     if commit is None:
         source = into / "source"
         run("git", "init", "-q", str(source))
-        run("git", "--git-dir", str(source / ".git"), "--work-tree", str(root), "add", "-A")
+        repository = ("--git-dir", str(source / ".git"), "--work-tree", str(root))
+        run("git", *repository, "add", "-A")
+        lost = left_out(*repository)
+        if lost:
+            raise AssertionError(f"The copy has files that .gitignore excludes and that no build leaves: {', '.join(lost)}")
         run("git", "-C", str(source), "commit", "-q", "-m", "tree")
         commit = run("git", "-C", str(source), "rev-parse", "HEAD").strip()
     target = into / "clone"
@@ -290,6 +304,94 @@ class ControlTest(unittest.TestCase):
             (Path(folder) / "second").mkdir()
             exported, _ = clone(export, Path(folder) / "second")
             self.assertEqual(sorted(versioned(exported)), sorted([*names, ".gitignore"]))
+            # An excluded file in any other place may be one of the commit, so the copy is refused.
+            (export / ".gitignore").write_text("build/\n*.log\n")
+            (export / "docs/kept.log").write_text("versioned by force\n")
+            (Path(folder) / "third").mkdir()
+            with self.assertRaisesRegex(AssertionError, "no build leaves: docs/kept.log$"):
+                clone(export, Path(folder) / "third")
+
+    def test_a_clone_that_cannot_be_built_the_same_way_is_refused(self):
+        def replaced(name, old, new):
+            def change(folder):
+                text = (folder / name).read_text(encoding="utf-8")
+                self.assertIn(old, text, f"The change of {name} must apply")
+                (folder / name).write_text(text.replace(old, new, 1), encoding="utf-8")
+            return change
+
+        def without_line(name, start):
+            def change(folder):
+                lines = (folder / name).read_text(encoding="utf-8").splitlines(keepends=True)
+                kept = [line for line in lines if not line.startswith(start)]
+                self.assertLess(len(kept), len(lines), f"The change of {name} must apply")
+                (folder / name).write_text("".join(kept), encoding="utf-8")
+            return change
+
+        def without_wrapper_class(folder):
+            with zipfile.ZipFile(folder / "gradle/wrapper/gradle-wrapper.jar", "w") as jar:
+                jar.writestr("empty.txt", "")
+
+        def without_integrity(folder):
+            path = folder / "web/package-lock.json"
+            lock = json.loads(path.read_text(encoding="utf-8"))
+            next(entry for name, entry in lock["packages"].items() if name and "integrity" in entry).pop("integrity")
+            path.write_text(json.dumps(lock), encoding="utf-8")
+
+        def other_version(folder):
+            path = folder / "web/package.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["dependencies"][next(iter(manifest["dependencies"]))] = "0.0.0"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        holds = (CloneTest, "test_the_clone_holds_the_commit_and_nothing_else")
+        wrapper = (BuildInputTest, "test_the_gradle_wrapper_comes_with_the_clone_and_pins_its_distribution")
+        backend = (BuildInputTest, "test_the_backend_resolves_its_dependencies_from_lockfiles")
+        frontend = (BuildInputTest, "test_the_frontend_installs_exactly_its_lockfile")
+        images = (BuildInputTest, "test_compose_and_the_dockerfiles_use_only_pinned_or_own_images")
+        changes = [
+            ("secret name", holds, lambda folder: (folder / "infra/deploy.pem").write_text("synthetic\n"), "A key, an environment file"),
+            ("absolute link", holds, lambda folder: (folder / "docs/host").symlink_to("/etc/hostname"), "docs/host links outside the clone"),
+            ("link above the root", holds, lambda folder: (folder / "docs/up").symlink_to("../../other"), "docs/up links outside the clone"),
+            ("excluded file", holds, lambda folder: (folder / "docs/kept.log").write_text("synthetic\n"), "A versioned file is one that .gitignore excludes"),
+            ("wrapper that cannot run", wrapper, lambda folder: (folder / "gradlew").chmod(0o644), "gradlew must be versioned as an executable"),
+            ("wrapper without its class", wrapper, without_wrapper_class, "GradleWrapperMain.class"),
+            ("distribution without its checksum", wrapper,
+             without_line("gradle/wrapper/gradle-wrapper.properties", "distributionSha256Sum"), "The distribution needs its checksum"),
+            ("module without its lockfile", backend, lambda folder: (folder / "beds/gradle.lockfile").unlink(), "beds has no lockfile"),
+            ("repository of one computer", backend, replaced("build.gradle.kts", "\nsubprojects {", "\nrepositories { mavenLocal() }\nsubprojects {"),
+             "The build reads something that only one computer has"),
+            ("package without its checksum", frontend, without_integrity, "not fixed to the public registry"),
+            ("manifest ahead of its lockfile", frontend, other_version, "package-lock.json is behind package.json"),
+            ("Compose image without a digest", images, lambda folder: self.unpin(folder / "compose.yaml"), "These images are not pinned by digest"),
+            ("base image without a digest", images, lambda folder: self.unpin(folder / "web/Dockerfile"), "These images are not pinned by digest"),
+        ]
+        with tempfile.TemporaryDirectory(prefix="clean-clone-control-") as scratch:
+            folder, commit = clone(ROOT, Path(scratch))
+
+            def check(test):
+                case = test[0](test[1])
+                case.clone, case.commit, case.names = folder, run("git", "-C", str(folder), "rev-parse", "HEAD").strip(), versioned(folder)
+                case.texts = texts(folder, case.names)
+                getattr(case, test[1])()
+
+            for test in (holds, wrapper, backend, frontend, images):
+                check(test)
+            for label, test, change, expected in changes:
+                with self.subTest(label):
+                    change(folder)
+                    run("git", "-C", str(folder), "add", "--all", "--force")
+                    run("git", "-C", str(folder), "commit", "-q", "-m", "control")
+                    try:
+                        with self.assertRaisesRegex(AssertionError, re.escape(expected)):
+                            check(test)
+                    finally:
+                        run("git", "-C", str(folder), "reset", "-q", "--hard", commit)
+
+    def unpin(self, path):
+        text = path.read_text(encoding="utf-8")
+        changed = re.sub(r"@sha256:[0-9a-f]{64}", "", text, count=1)
+        self.assertNotEqual(changed, text, "The change must apply")
+        path.write_text(changed, encoding="utf-8")
 
 
 if __name__ == "__main__":
