@@ -1,8 +1,8 @@
 # Revisión manual de accesibilidad (SCN-039)
 
 axe-core (`accessibilityTest`) encuentra solo una parte de los problemas. Esta guía dice qué más conviene revisar a mano:
-teclado, lector de pantalla, zoom y un móvil físico. La entrega no la exige y nadie la ha completado, así que ningún
-resultado de este repositorio la da por hecha.
+teclado, lector de pantalla, zoom y un móvil físico. Nadie la ha completado, y ningún resultado de este
+repositorio la da por hecha.
 
 ## Qué revisar
 
