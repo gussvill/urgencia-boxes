@@ -670,7 +670,7 @@ tasks.register("stressTest") {
 tasks.register<Exec>("startupTest") {
     group = "verification"
     description = "Exercise two starts and the isolated service profiles with Docker Compose"
-    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, "inputContractTest")
+    dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
     environment("URGENCY_PREBUILT", "true")
     commandLine("python3", "-B", "qa/tests/startup.py")
     // Live containers and persisted rows are not reproducible task outputs.
@@ -680,7 +680,8 @@ tasks.register<Exec>("startupTest") {
 tasks.register<Exec>("securityTest") {
     group = "verification"
     description = "Verify session ownership, CSRF, quotas and service credentials on the Compose stack"
-    dependsOn(":app:test", ":assignments:test", ":beds:test")
+    // The unit tests are in every selection through check, and nothing here reads them. If this suite needed them, they
+    // would all have to end before startupTest (see beforeTheSuitesAlone), with nothing else to run meanwhile.
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck)
     // Both suites publish 127.0.0.1:8080.
     mustRunAfter("startupTest")
@@ -762,6 +763,8 @@ tasks.register<Exec>("infrastructureTest") {
     // The live suites use the same :local tags and the same port, so they never run at the same time.
     mustRunAfter("startupTest", "securityTest")
     commandLine("python3", "-B", "qa/tests/infrastructure.py")
+    // It runs beside the modules for minutes, so its cases are in a report and not in what it prints (see TaskOutput).
+    outputs.file("build/suite-reports/infrastructureTest.xml")
     // The rehearsal starts containers, which are not reproducible task outputs.
     doNotTrackState("A live rehearsal must run every time")
 }

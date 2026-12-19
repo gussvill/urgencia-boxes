@@ -27,6 +27,11 @@ import provider
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "qa/isolated"))
+
+from report import Cases  # noqa: E402
+
+REPORT = ROOT / "build/suite-reports/infrastructureTest.xml"
 INFRA = ROOT / "infra"
 TEMPLATES = ("foundation", "demo")
 SERVICES = {"web": 8080, "app": 8080, "assignments": 8082, "beds": 8081}
@@ -1578,7 +1583,9 @@ class RehearsalTest(InfrastructureCase):
         return {*(config.get("Env") or []), *(f"{key}={value}" for key, value in (config.get("Labels") or {}).items()), *history.splitlines()}
 
     def test_scn_015_rehearsal_of_the_machine(self):
-        built = execute(["bash", str(ROOT / "scripts/build-images.sh")], timeout=300)
+        # Through the entry point of the product, which takes turns with the suites that build the same tags in the background.
+        built = execute([sys.executable, "-B", "-c", "import runtime; runtime.build_images()"], timeout=300, cwd=ROOT,
+                        env={**os.environ, "PYTHONPATH": str(ROOT / "scripts")})
         self.assertEqual(built.returncode, 0, "The images could not be built")
         self.docker("build", "--network=none", "--tag", self.image, "--file", str(INFRA / "Dockerfile"), str(ROOT), timeout=120)
         # It never runs: nothing in it is root and there is no process to check.
@@ -1667,5 +1674,33 @@ class RehearsalTest(InfrastructureCase):
         self.assertEqual(self.validator.identity_problems(own, []), [])
 
 
+class Reported(unittest.TextTestResult):
+    """Keeps every case with its time. A case that does not pass, or that is skipped, is a failure of the report."""
+
+    def __init__(self, *arguments, **options):
+        super().__init__(*arguments, **options)
+        self.cases = Cases("infrastructureTest", "qa.tests.infrastructure")
+
+    def problems(self):
+        return [*self.failures, *self.errors, *self.skipped, *self.expectedFailures, *((test, "unexpected success") for test in self.unexpectedSuccesses)]
+
+    def startTest(self, test):
+        self.began, self.known = time.monotonic(), len(self.problems())
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        reason = "did not pass" if len(self.problems()) > self.known else None
+        self.cases.record(test.id().removeprefix("__main__."), time.monotonic() - self.began, reason)
+
+
+def main():
+    """Runs the cases and leaves their report, which an earlier run never stands for."""
+    REPORT.unlink(missing_ok=True)
+    result = unittest.main(testRunner=unittest.TextTestRunner(resultclass=Reported), exit=False).result
+    result.cases.write(REPORT)
+    return 0 if result.testsRun and not result.problems() else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())
