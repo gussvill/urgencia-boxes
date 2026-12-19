@@ -51,8 +51,8 @@ abstract class BuildEvents @Inject constructor(val registry: BuildEventsListener
 // it ends, or once it has run 30 s without printing. A task that prints after another task printed gets its header
 // again, and the measurement reads each suite under exactly one header. So a task prints what it has to say when it
 // ends only if it ends within 20 s of its start; the output of a longer one is printed when the build ends, after every
-// header. The suites whose evidence is their own output (webCheck, webCoverageVerify, startupTest, securityTest) print
-// it always, and the build gives them the conditions for it to be one block: short, or alone.
+// header. The suites whose evidence is their own output (printsItsEvidence) print it always, and the build gives them
+// the conditions for it to be one block: short, or alone.
 abstract class TaskOutput : BuildService<BuildServiceParameters.None>, AutoCloseable {
     private val deferred = ConcurrentLinkedQueue<String>()
     private val logger = Logging.getLogger(TaskOutput::class.java)

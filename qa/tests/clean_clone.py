@@ -21,8 +21,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT = 60
-# The folders of .gitignore that the build and the installed packages fill.
+# The folders of .gitignore that the build and the installed packages fill, at the root or in a module.
 OUTPUTS = {".gradle", ".kotlin", "build", "node_modules", "coverage", "dist", "runs"}
+MODULES = {"app", "assignments", "beds", "web"}
 # Fragments are joined so that this file does not hold what it looks for.
 HOME_FOLDERS = ("ho" + "me", "Us" + "ers")
 LOCAL_PATH = re.compile(r"(?<![\w.~-])/(?:" + "|".join(HOME_FOLDERS) + r")/[A-Za-z0-9._-]+"
@@ -63,10 +64,15 @@ def committed_checkout(root):
     return run("git", "-C", str(root), "rev-parse", "HEAD").strip()
 
 
+def is_output(name):
+    first, *rest = name.rstrip("/").split("/")
+    return first in OUTPUTS or first in MODULES and bool(rest) and rest[0] in OUTPUTS
+
+
 def left_out(*repository):
     """Files that .gitignore keeps out of the repository and that are not in a folder of build outputs."""
     names = run("git", *repository, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0")
-    return [name for name in names if name and not OUTPUTS & set(name.rstrip("/").split("/"))]
+    return [name for name in names if name and not is_output(name)]
 
 
 def clone(root, into):
@@ -76,7 +82,8 @@ def clone(root, into):
     if commit is None:
         source = into / "source"
         run("git", "init", "-q", str(source))
-        repository = ("--git-dir", str(source / ".git"), "--work-tree", str(root))
+        # From the root of the copy, because git lists files from the folder where it runs.
+        repository = ("-C", str(root), "--git-dir", str(source / ".git"), "--work-tree", str(root))
         run("git", *repository, "add", "-A")
         lost = left_out(*repository)
         if lost:
@@ -305,11 +312,14 @@ class ControlTest(unittest.TestCase):
             exported, _ = clone(export, Path(folder) / "second")
             self.assertEqual(sorted(versioned(exported)), sorted([*names, ".gitignore"]))
             # An excluded file in any other place may be one of the commit, so the copy is refused.
-            (export / ".gitignore").write_text("build/\n*.log\n")
-            (export / "docs/kept.log").write_text("versioned by force\n")
-            (Path(folder) / "third").mkdir()
-            with self.assertRaisesRegex(AssertionError, "no build leaves: docs/kept.log$"):
-                clone(export, Path(folder) / "third")
+            (export / ".gitignore").write_text("build/\nruns/\n*.log\n")
+            for index, name in enumerate(("docs/kept.log", "docs/runs/kept.txt")):
+                (export / name).parent.mkdir(exist_ok=True)
+                (export / name).write_text("versioned by force\n")
+                (Path(folder) / f"refused-{index}").mkdir()
+                with self.assertRaisesRegex(AssertionError, f"no build leaves: {os.path.dirname(name)}/"):
+                    clone(export, Path(folder) / f"refused-{index}")
+                (export / name).unlink()
 
     def test_a_clone_that_cannot_be_built_the_same_way_is_refused(self):
         def replaced(name, old, new):
