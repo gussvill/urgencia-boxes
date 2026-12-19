@@ -1584,7 +1584,8 @@ class RehearsalTest(InfrastructureCase):
 
     def test_scn_015_rehearsal_of_the_machine(self):
         # Through the entry point of the product, which takes turns with the suites that build the same tags in the background.
-        built = execute([sys.executable, "-B", "-c", "import runtime; runtime.build_images()"], timeout=300, cwd=ROOT,
+        # It may wait 600 s for its turn and then build for 480 s, so this limit is above both.
+        built = execute([sys.executable, "-B", "-c", "import runtime; runtime.build_images()"], timeout=1100, cwd=ROOT,
                         env={**os.environ, "PYTHONPATH": str(ROOT / "scripts")})
         self.assertEqual(built.returncode, 0, "The images could not be built")
         self.docker("build", "--network=none", "--tag", self.image, "--file", str(INFRA / "Dockerfile"), str(ROOT), timeout=120)

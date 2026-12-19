@@ -69,7 +69,7 @@ abstract class TaskOutput : BuildService<BuildServiceParameters.None>, AutoClose
 }
 
 val taskOutput = gradle.sharedServices.registerIfAbsent("taskOutput", TaskOutput::class) {}
-val printsItsEvidence = setOf("webCheck", "startupTest", "securityTest")
+val printsItsEvidence = setOf("webCheck", "startupTest", "securityTest", "cleanCloneTest", "imageInventoryTest")
 
 // What a suite that passed prints: the lines that count and time its run, not a line per case or per file. Its cases
 // are in its JUnit report, which the measurement reads apart, and the measurement keeps only the last 64 KiB of the log.
