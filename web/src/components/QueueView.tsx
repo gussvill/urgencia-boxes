@@ -80,7 +80,10 @@ export function QueueView({ layout, search, selected, select, panel, prepare, go
     const { current } = focused
     if (current && document.activeElement === document.body) {
       focused.current = undefined
-      goToHeading()
+      // A visit that went up is drawn again in its new category, and the focus follows it there.
+      const row = current.visit && rowOf(current.visit.visitId)
+      if (row) row.focus()
+      else goToHeading()
       if (current.visit && !isWaiting(current.visit)) setGone(current.visit.patientId)
     }
     if (selected && !isWaiting(selected)) {

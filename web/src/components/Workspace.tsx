@@ -154,6 +154,14 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
     if (document.activeElement === document.body) focusOn(tool ? titleOf(tool) : headingOf(place))
   }, [runId, place, tool])
 
+  // A control can leave with the visit it was about. Its focus goes to the place, unless the place gave it to something else.
+  const held = useRef<Element>(undefined)
+  useEffect(() => {
+    if (!held.current || held.current.isConnected) return
+    held.current = undefined
+    if (document.activeElement === document.body) focusOn(headingOf(place))
+  })
+
   // Drafts belong to a run and do not pass to another one.
   const content: Record<Part, ReactNode> = {
     queue: (
@@ -254,7 +262,12 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
         <ShiftFacts inert={isCovered} />
       </header>
       <div className="content">
-        <div className="places" inert={isCovered}>
+        <div
+          className="places"
+          inert={isCovered}
+          onFocus={({ target }) => { held.current = target }}
+          onBlur={() => { held.current = undefined }}
+        >
           <ShiftNotices goToTitle={goToTitle} />
           {placeNames.map((name) => {
             const { label, parts } = places[name]

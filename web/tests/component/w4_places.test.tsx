@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { pack, placeOf } from '../../src/components/Horizon'
 import { announced, fill, goTo, openConsole, openTool } from '../support/console'
@@ -88,6 +88,36 @@ describe('W4 · the plan of the floor', () => {
     expect(screen.getByText('La cola está vacía.')).toBeTruthy()
     expect(room('Triage 1').getByText('200')).toBeTruthy()
     expect(plan().queryAllByRole('button')).toHaveLength(0)
+  })
+})
+
+describe('A1 · the focus when another page moves the shift', () => {
+  const changeTo = (service: Awaited<ReturnType<typeof openConsole>>['service'], next: typeof service.shift) => {
+    service.shift = next
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  }
+
+  it.each(['Plano', 'Lista', 'Horizonte'] as const)('stays on a visit that goes up, in its new place of the %s', async (layout) => {
+    const { service } = await openConsole(example.atTheLimit, layout)
+    document.getElementById('visit-visit-104')?.focus()
+    changeTo(service, example.atElevenOhFive)
+    await waitFor(() => expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 11:05:00'))
+    expect(document.activeElement?.id).toBe('visit-visit-104')
+  })
+
+  it.each([
+    ['Cola', /^1 C2 PAC-1/, 'Cola'],
+    ['En uso', 'Preparar inicio de atención de PAC-1', 'Boxes'],
+    ['Alertas', 'Ver en la cola: PAC-1', 'Avisos'],
+  ] as const)('goes to the place when a control of %s leaves with its visit', async (part, control, place) => {
+    const reserved = waiting('PAC-1', 2, '10:00:00', 60, 0, { boxStatus: 'reserved', box: 'BOX-07', operationId: 'op-1', eligible: false })
+    const other = waiting('PAC-2', 3, '10:00:00', 60, 0)
+    const alerts = [{ type: 'overdue' as const, patientId: 'PAC-1', at: at('10:30:01') }]
+    const { service, user } = await openConsole(shift(1, { items: [reserved, other], alerts }), 'Plano')
+    await goTo(user, part)
+    screen.getByRole('button', { name: control }).focus()
+    changeTo(service, shift(2, { items: [other], alerts }))
+    await waitFor(() => expect(document.activeElement).toBe(heading(place)))
   })
 })
 
