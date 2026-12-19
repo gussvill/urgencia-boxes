@@ -698,6 +698,8 @@ tasks.register("e2eTest") {
     // Every suite that starts the product publishes 127.0.0.1:8080. This one goes last of them and of the suites of the
     // shared stack, so the faults started early in the background have the most time to end before it waits for them.
     mustRunAfter("startupTest", "securityTest", "newmanTest", "contractTest", "stressTest")
+    // It also goes after PIT, whose four minions would take the CPUs of the browser while its waits run.
+    mustRunAfter(":app:pitest", ":assignments:pitest", ":beds:pitest")
     usesService(backgroundSuites)
     usesService(taskOutput)
     outputs.file("build/suite-reports/e2eTest.xml")

@@ -42,7 +42,7 @@ QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest`
 - Las tres comparten una sola corrida de unos 300 s sobre una pila propia (`qa/isolated/shared.py`), que la compilación lanza en segundo plano en cuanto están listos los JAR y la consola. Pedir una sola de ellas ejecuta la corrida completa. Las fallas distribuidas (`qa/isolated/distributed.py`) corren igual, unos 300 s más sobre otra pila, y `e2eTest` las espera al final.
 - Los informes JUnit quedan en `build/suite-reports` y el detalle de cada corrida, en `build/qa/isolated`.
 
-La compilación ejecuta los módulos en paralelo con cuatro trabajadores (`gradle.properties`), y las tres pruebas de mutación de PIT van una después de otra. Una suite que pasa imprime solo su resumen; los casos quedan en su informe JUnit y la salida de PIT, en `build/reports/pitest/pitest.log` de cada módulo.
+La compilación ejecuta los módulos en paralelo con cuatro trabajadores (`gradle.properties`), y las tres pruebas de mutación de PIT van una después de otra; `e2eTest` corre después de ellas, para que el navegador no comparta las CPU con PIT. Una suite que pasa imprime solo su resumen; los casos quedan en su informe JUnit y la salida de PIT, en `build/reports/pitest/pitest.log` de cada módulo.
 
 ## Arranque de desarrollo
 
