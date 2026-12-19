@@ -66,7 +66,7 @@ La referencia es el caso del enunciado o de las pruebas ampliadas: CA1 a CA6 y R
 | SCN-024 | REQ-004 | B5 | Si la atención ya empezó no hay más envíos y se concilia lo que estaba en vuelo. | URG-005 | verificado |
 | SCN-025 | REQ-009 | B6 | Un reinicio en el primer o en el tercer intento deja a lo sumo dos o cero envíos. | URG-005 | verificado |
 | SCN-026 | REQ-009 | B7 | Las ocho ternas de fallo recuperable y vencimiento (FFF a TTT) dejan un pendiente y una alerta por operación, con una clave y sin cuarto envío. | URG-005 | verificado |
-| SCN-027 | REQ-009 | D1 | Tras la caída, una reserva inequívoca se reconoce una vez y una ausencia incierta conserva el pendiente y la alerta. El cierre definitivo no se ofrece. | URG-005, WEB-002, QA-002 | verificado |
+| SCN-027 | REQ-009 | D1 | Tras la caída, una reserva inequívoca se reconoce una vez y una ausencia incierta conserva el pendiente y la alerta. Con una diferencia: el cierre definitivo y la autorización de una clave nueva no se ofrecen y se rechazan de forma explícita (`README.md`, «Diferencias con el contrato»). | URG-005, WEB-002, QA-002 | verificado |
 | SCN-028 | REQ-009 | D2 | Una falta de capacidad después de un envío vencido conserva la duda. No prueba una ausencia ni una caída general. | URG-005, WEB-002, QA-002 | verificado |
 | SCN-029 | REQ-006 | I0 | Sin token CSRF o con un propietario ajeno la escritura se rechaza, sin efectos en el turno ajeno. | SEC-001 | verificado |
 | SCN-030 | REQ-007 | O1 | `./dev up` dos veces sobre un clon limpio deja imágenes sanas, roles aislados y datos conservados. | OPS-001 | verificado |
@@ -83,7 +83,7 @@ La referencia es el caso del enunciado o de las pruebas ampliadas: CA1 a CA6 y R
 
 ## Evidencia de cierre por tarea
 
-En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002, QA-001 y QA-002 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002, QA-001 y QA-002 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite. La de `newmanTest` es la de esa corrida y puede variar en otra: sus colecciones repiten una lectura hasta que el servicio termina, y cada repetición cuenta sus comprobaciones.
+En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002, QA-001 y QA-002 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002, QA-001 y QA-002 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite. La de `newmanTest` es la de esa corrida y puede variar en otra: sus colecciones repiten una lectura hasta que el servicio termina, y cada repetición cuenta sus comprobaciones. Los casos `scn031_` de Kotlin tenían otro nombre en el cierre de URG-001: el identificador se añadió después, y el de los cuatro contratos comprueba ahora también la regla del desfase horario.
 
 | Tarea | Commit integrado | Suites aprobadas (casos) |
 | --- | --- | --- |

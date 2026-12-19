@@ -30,12 +30,12 @@ Si piden la caída completa, en un turno nuevo:
 1. «Eventos»: una `llegada` y un `triage` C2 de PAC-103 a las 01:00:00.
 2. «Recuperación»: «Activar la caída» y «Pausar despachos».
 3. «Reloj y alertas»: en «Avanzar hasta» escribe `2026-12-16 01:30:00` y pulsa «Avanzar hasta esa hora». Aparece el exceso del objetivo de PAC-103.
-4. En la terminal, `docker compose restart app`, y espera a que `curl -fsS http://127.0.0.1:8080/api/v1/health` responda `ok`. La consola sigue en el mismo turno: el reloj, la cola, la alerta, la caída y la pausa no cambiaron.
+4. En la terminal, desde la raíz del repositorio, `docker compose restart app`, y espera a que `curl -fsS http://127.0.0.1:8080/api/v1/health` responda `ok`. La consola sigue en el mismo turno: el reloj, la cola, la alerta, la caída y la pausa no cambiaron.
 5. «Reloj y alertas»: avanza hasta `2026-12-16 02:00:00`. «Eventos»: una `llegada` y un `triage` C5 de PAC-902 a las 02:00:00. Se aceptan aunque Camas siga caída.
 6. «Reloj y alertas»: avanza hasta `2026-12-16 03:00:00`. Pasaron 7200 segundos desde la caída, y la espera de PAC-103 creció lo mismo.
 7. «Recuperación»: «Restaurar el servicio» (la pausa sigue), «Conciliar» y «Reanudar despachos». La reanudación pide confirmación y no envía ninguna orden por sí misma.
 
-`e2eTest` recorre esta línea de tiempo con los servicios reales, y además con una orden pendiente de respuesta, en `SCN-011 D1 moves the clock and the wait of PAC-103 exactly 7200 s through an outage, a restart at 01:30 and PAC-902 at 02:00`. La misma línea está en `scn011_twoHoursOfOutageMoveTheClockAndKeepTheDoubtAndItsAlert`, en memoria y sobre PostgreSQL. Los botones de la consola los recorre `W6 goes through the outage, the pause, two hours, the restore and the explicit resume`, con un solo avance de dos horas y sin reinicio.
+`e2eTest` recorre esta línea de tiempo con los servicios reales, y además con una orden pendiente de respuesta, en `SCN-011 D1 moves the clock and the wait of PAC-103 exactly 7200 s through an outage, a restart at 01:30 and PAC-902 at 02:00`. La misma línea está en `scn011_twoHoursOfOutageMoveTheClockAndKeepTheDoubtAndItsAlert`, en memoria y sobre PostgreSQL. Los botones de la consola los recorre `W6 goes through the outage, the pause, two hours, the restore and the explicit resume`, con un solo avance de dos horas y sin reinicio. Estos pasos no piden un box, así que no dejan una duda: la que sobrevive a la caída se muestra con CA6 en el minuto 3 del guion.
 
 ## Comandos de respaldo
 

@@ -25,6 +25,8 @@ do
 done
 ```
 
+Las pruebas de Kotlin con contenedores usan además `testcontainers/ryuk:0.14.0`, que Testcontainers trae por su cuenta la primera vez (ver `docs/imagenes.md`). Sin red, esa imagen también debe estar en la caché.
+
 ## Alcance
 
 El arranque deja en marcha:

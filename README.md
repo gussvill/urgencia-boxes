@@ -14,6 +14,8 @@ Servicio para la urgencia de un hospital ficticio. Registra los eventos de cada 
 | `docs/security/` | Controles de seguridad de cada tarea |
 | `docs/aws.md` | Publicación en AWS, costos, reversión y desmontaje |
 | `docs/trazabilidad.md` | Los 15 requisitos y los 40 escenarios con sus casos de prueba y su evidencia |
+| `docs/imagenes.md` | Inventario de las imágenes que se construyen, se ejecutan y se publican |
+| `qa/accessibility/manual-review.md` | Guía de la revisión manual de accesibilidad |
 | `docs/defensa.md` | Guion de la defensa con sus comandos |
 
 ## Inicio rápido
@@ -59,7 +61,7 @@ Las piezas de la tabla no son dependencias del proyecto y se instalan aparte. El
 | Ejemplos de aceptación del paquete oficial (`e2eTest` y `newmanTest`) | `URGENCY_OFFICIAL_EXAMPLES` | Ninguno |
 | `k6` 2.4.0 (`loadTest` y `stressTest`) | `PATH` | Ninguno |
 
-Los valores por defecto son las rutas de la imagen de pruebas. Los archivos del paquete oficial no tienen valor por defecto, porque ninguno entra al repositorio: las pruebas de Kotlin que los leen se omiten si faltan, y `e2eTest` y `newmanTest` fallan. En otro equipo, instala los módulos y el navegador en una carpeta fuera del repositorio y define las variables con rutas absolutas. Las dos variables de módulos pueden apuntar a la misma carpeta. El segundo comando informa dónde deja el navegador.
+Los valores por defecto son las rutas de la imagen de pruebas. Los archivos del paquete oficial no tienen valor por defecto, porque ninguno entra al repositorio: las pruebas de Kotlin que los leen se omiten si faltan, y `e2eTest` y `newmanTest` fallan. En otro equipo, instala los módulos y el navegador en una carpeta fuera del repositorio y define las variables con rutas absolutas. Las dos variables de módulos pueden apuntar a la misma carpeta. El segundo comando informa dónde deja el navegador. Las versiones son las de la imagen de pruebas, donde corren las suites; esta instalación no se ha ensayado en un equipo nuevo. `k6` se obtiene de las versiones publicadas de `grafana/k6` en GitHub.
 
 ```sh
 npm install --prefix "$HOME/urgencia-e2e" playwright-core@1.60.0 @axe-core/playwright@4.14.1 newman@6.2.3 ajv@6.15.0 yaml@2.9.1

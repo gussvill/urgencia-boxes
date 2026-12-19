@@ -1,6 +1,6 @@
 # Inventario de imágenes
 
-Estas son todas las imágenes que el repositorio construye o ejecuta, ni una más ni una menos. Las cuatro propias del producto se construyen aquí con `scripts/build-images.sh` y Compose nunca las descarga (`pull_policy: never`). Toda imagen que viene de un registro está fijada por versión y por digest sha256, así que su etiqueta no puede cambiar de contenido.
+Estas son todas las imágenes que nombran los archivos del repositorio para construir, arrancar o publicar el producto, ni una más ni una menos. Las cuatro propias del producto se construyen aquí con `scripts/build-images.sh` y Compose nunca las descarga (`pull_policy: never`). Toda imagen que viene de un registro está fijada por versión y por digest sha256, así que su etiqueta no puede cambiar de contenido.
 
 `imageInventoryTest` (`qa/tests/image_inventory.py`, sin red y sin el demonio de Docker) compara esta tabla con los archivos de Compose, también como Docker Compose los resuelve, los Dockerfile, `scripts/build-images.sh`, `infra/plan.json` (lo que sube la publicación y el revisor que usa) y la lista de imágenes que `docs/setup.md` manda traer. Falla si sobra o falta una imagen, si una imagen de un registro no lleva versión y digest o usa una etiqueta como `latest`, si la base de una imagen propia no es la de su Dockerfile o si una clase no corresponde al uso. Para repetirla sola:
 
@@ -31,5 +31,7 @@ Estas son todas las imágenes que el repositorio construye o ejecuta, ni una má
 | `urgency-deploy:local` | publicación | `infra/Dockerfile` | `scratch` | Archivos que la máquina publicada copia; no ejecuta nada |
 | `urgency-postgres:local` | publicación | copia de `postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1` | — | Servicio `db` de `infra/compose.cloud.yaml`: la máquina no llega al registro y carga esta copia |
 | `ghcr.io/aquasecurity/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222` | herramienta | GitHub Container Registry | — | Revisión de vulnerabilidades de las imágenes antes de publicarlas (`infra/plan.json`) |
+
+Queda fuera de la tabla una imagen que ningún archivo nombra: `testcontainers/ryuk:0.14.0`, el contenedor auxiliar con el que Testcontainers borra los suyos al terminar. Lo elige la biblioteca, por etiqueta y sin digest, y solo lo usan las pruebas de Kotlin con contenedores (`postgresTest`, `recoveryTest` e `integrationTest`). El producto no lo ejecuta ni lo publica.
 
 Las imágenes propias no tienen digest en el repositorio: se construyen en cada equipo a partir del mismo commit. La publicación registra el digest de cada imagen construida al subirla, como explica `docs/aws.md`.
