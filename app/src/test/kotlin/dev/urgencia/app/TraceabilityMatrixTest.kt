@@ -9,9 +9,8 @@ import org.junit.jupiter.api.Test
 /**
  * The traceability matrix (docs/trazabilidad.md) ties each of the 15 requirements and each of the 40 scenarios to
  * the test cases that verify it and to the closures where they passed. This test reads the matrix and the test
- * sources of the checkout, with no network and no service: a scenario that the matrix gives as verified must name
- * cases that are declared in the tree and carry its identifier, and a scenario that waits for a later task must not
- * already have one, so that the matrix is reconciled again when that task arrives.
+ * sources of the checkout, with no network and no service: every scenario must be verified and name cases that are
+ * declared in the tree and carry its identifier, and every case of the tree that carries one must be in the matrix.
  */
 class TraceabilityMatrixTest {
     private val root: Path = Path.of(System.getProperty("publicContracts")).parent
@@ -19,8 +18,6 @@ class TraceabilityMatrixTest {
 
     private val scenarios = (1..40).map { "SCN-%03d".format(it) }
     private val requirements = (1..15).map { "REQ-%03d".format(it) }
-    private val states = setOf("verificado", "parcial", "pendiente de integración")
-    private val laterTasks = setOf("QA-002")
     private val task = "[A-Z]{2,3}-\\d{3}"
 
     /** Where the test cases of the product are declared, and how each language names one. */
@@ -29,22 +26,27 @@ class TraceabilityMatrixTest {
     private val declarations = listOf(
         Regex("""\bfun\s+`?(scn_?\d{3}\w*)""") to setOf("kt"),
         Regex("""\bdef\s+(test_scn_\d{3}\w*)""") to setOf("py"),
-        Regex("""\b(?:describe|it|test|journey)\(\s*(['"`])((?:(?!\1).)*?SCN-\d{3}(?:(?!\1).)*)\1""") to setOf("ts", "tsx", "mjs", "js"),
+        Regex("""\b(?:describe|it|test|journey|scenario)\(\s*(['"`])((?:(?!\1).)*?SCN-\d{3}(?:(?!\1).)*)\1""") to setOf("ts", "tsx", "mjs", "js"),
     )
 
     /**
-     * The suites that write their own JUnit report (newmanTest, mutationTest) name the case of a scenario in a module
-     * constant of Python, a string in parentheses that may be split over several lines and starts with SCN-NNN:.
-     * The name of the case is the whole string, as the report writes it.
+     * The suites that write their own JUnit report name the case of a scenario in strings of Python that may be split
+     * over several lines: newmanTest and mutationTest in a module constant that starts with SCN-NNN:, and the suites of
+     * the shared stack in the title that cases.check receives. The name of the case is the whole string, as the report
+     * writes it.
      */
-    private val reportCase = Regex("""(?m)^[A-Z][A-Z0-9_]*\s*=\s*\(((?:\s*"[^"\\\n]*")+)\s*\)""")
+    private val reportCase = listOf(
+        Regex("""(?m)^[A-Z][A-Z0-9_]*\s*=\s*\(((?:\s*"[^"\\\n]*")+)\s*\)""") to Regex("""^SCN-\d{3}:"""),
+        Regex("""\bcases\.check\(((?:\s*"[^"\\\n]*")+)""") to Regex("""^SCN-\d{3} """),
+    )
     private val literal = Regex(""""([^"\\\n]*)"""")
 
     private fun reportCases(text: String): List<String> =
-        reportCase.findAll(text)
-            .map { found -> literal.findAll(found.groupValues[1]).joinToString("") { it.groupValues[1] } }
-            .filter { Regex("""^SCN-\d{3}:""").containsMatchIn(it) }
-            .toList()
+        reportCase.flatMap { (declaration, start) ->
+            declaration.findAll(text)
+                .map { found -> literal.findAll(found.groupValues[1]).joinToString("") { it.groupValues[1] } }
+                .filter { start.containsMatchIn(it) }
+        }
 
     private val scenarioToken = Regex("""(?i)scn[-_]?(\d{3})""")
 
@@ -69,7 +71,7 @@ class TraceabilityMatrixTest {
     private fun scenarioRows(): Map<String, Row> {
         val rows = rows("Escenarios", Regex("SCN-\\d{3}"))
         assertEquals(rows.size, rows.map { it[0] }.toSet().size, "a scenario appears twice in the scenario table")
-        rows.forEach { assertEquals(7, it.cells.size, "the row of ${it[0]} must have seven cells") }
+        rows.forEach { assertEquals(6, it.cells.size, "the row of ${it[0]} must have six cells") }
         return rows.associateBy { it[0] }
     }
 
@@ -145,52 +147,33 @@ class TraceabilityMatrixTest {
     }
 
     @Test
-    fun theStateOfEachRequirementFollowsTheStatesOfItsScenarios() {
-        val rows = scenarioRows()
-        for (row in requirementRows().values) {
-            val own = ids(row[2], "SCN-\\d{3}").map { scenario ->
-                requireNotNull(rows[scenario]) { "${row[0]} lists $scenario, which has no row in the scenario table" }[6]
-            }.toSet()
-            val expected = when {
-                own == setOf("verificado") -> "verificado"
-                own == setOf("pendiente de integración") -> "pendiente de integración"
-                else -> "parcial"
-            }
-            assertEquals(expected, row[3], "${row[0]} has scenarios in the states $own")
-        }
+    fun everyRequirementAndEveryScenarioIsVerified() {
+        assertEquals(emptyList<String>(), requirementRows().values.filter { it[3] != "verificado" }.map { it[0] })
+        assertEquals(emptyList<String>(), scenarioRows().values.filter { it[5] != "verificado" }.map { it[0] })
     }
 
     @Test
-    fun eachScenarioStateNamesTheClosuresAndTheTasksItStillWaitsFor() {
+    fun eachScenarioNamesTheClosuresWhereItsCasesPassed() {
         val closures = rows("Evidencia de cierre por tarea", Regex(task))
         assertTrue(closures.isNotEmpty(), "the matrix lists no closure")
         closures.forEach { assertTrue(Regex("[0-9a-f]{40}").matches(it[1]), "the closure of ${it[0]} needs its full commit: ${it[1]}") }
         val closed = closures.map { it[0] }.toSet()
-        assertTrue(closed.none { it in laterTasks }, "a task that is not integrated cannot have a closure yet")
         for (row in scenarioRows().values) {
-            val state = row[6]
-            assertTrue(state in states, "${row[0]} has the unknown state '$state'")
             val evidence = ids(row[4], task)
-            val waiting = ids(row[5], task)
-            assertTrue(waiting.all { it in laterTasks }, "${row[0]} waits for a task that is not pending: $waiting")
+            assertTrue(evidence.isNotEmpty(), "${row[0]} names no closure")
             assertTrue(evidence.all { it in closed }, "${row[0]} names a closure that the matrix does not list: $evidence")
-            when (state) {
-                "verificado" -> assertTrue(evidence.isNotEmpty() && waiting.isEmpty(), "${row[0]} is verified by closures and waits for nothing")
-                "parcial" -> assertTrue(evidence.isNotEmpty() && waiting.isNotEmpty(), "${row[0]} is partial: it has closures and waits for a task")
-                else -> assertTrue(evidence.isEmpty() && waiting.isNotEmpty(), "${row[0]} pends: no closure yet and a task to wait for")
-            }
         }
     }
 
     @Test
-    fun eachScenarioThatIsNotPendingNamesCasesOfTheTreeThatCarryItsIdentifier() {
+    fun eachScenarioNamesCasesOfTheTreeThatCarryItsIdentifier() {
         val listed = listedCases()
-        for (row in scenarioRows().values.filter { it[6] != "pendiente de integración" }) {
-            val cases = listed[row[0]].orEmpty()
-            assertTrue(cases.isNotEmpty(), "${row[0]} is ${row[6]} but the matrix names no case for it")
+        for (scenario in scenarios) {
+            val cases = listed[scenario].orEmpty()
+            assertTrue(cases.isNotEmpty(), "the matrix names no case for $scenario")
             assertTrue(
-                cases.any { (file, name) -> name in declared[file].orEmpty() && row[0] in scenariosOf(name) },
-                "${row[0]} has no case of the tree with its identifier in the name",
+                cases.any { (file, name) -> name in declared[file].orEmpty() && scenario in scenariosOf(name) },
+                "$scenario has no case of the tree with its identifier in the name",
             )
         }
     }
@@ -211,10 +194,11 @@ class TraceabilityMatrixTest {
     }
 
     @Test
-    fun aScenarioPendingIntegrationHasNoCaseInTheTreeYet() {
-        val inTree = declared.values.flatten().flatMap { scenariosOf(it) }.toSet()
-        val pending = scenarioRows().values.filter { it[6] == "pendiente de integración" }.map { it[0] }
-        assertEquals(emptyList<String>(), pending.filter { it in inTree }, "these scenarios have cases now: reconcile the matrix")
-        assertEquals(emptyList<String>(), pending.filter { listedCases()[it].orEmpty().isNotEmpty() }, "a pending scenario lists cases")
+    fun eachCaseOfTheTreeThatCarriesAScenarioIsListedUnderIt() {
+        val listed = listedCases()
+        val missing = declared.flatMap { (file, names) ->
+            names.flatMap { name -> scenariosOf(name).filter { (file to name) !in listed[it].orEmpty() }.map { "$it: $file: $name" } }
+        }
+        assertEquals(emptyList<String>(), missing, "these cases are not in the matrix: reconcile it")
     }
 }

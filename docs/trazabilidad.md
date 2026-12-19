@@ -2,90 +2,88 @@
 
 Esta matriz une cada uno de los 15 requisitos y de los 40 escenarios del desafío con los casos de prueba que los verifican, por archivo y nombre exacto, y con el cierre de la tarea donde esos casos pasaron. Cada cierre es la ejecución completa de las suites requeridas por la tarea y sus dependencias, en una instancia aislada sin red y sobre el commit integrado que se indica. Los escenarios usan datos ficticios.
 
-Estado de esta revisión, con QA-001 integrada: 28 escenarios verificados, 10 parciales y 2 pendientes de integración; 7 requisitos verificados y 8 parciales. Ningún escenario queda sin caso fuera de los pendientes de integración. La matriz se concilia de nuevo en el commit final, cuando QA-002 esté integrada.
+Estado de esta revisión: los 40 escenarios y los 15 requisitos están verificados. Todas las tareas que los cubren están integradas.
 
-`TraceabilityMatrixTest` (en `app`, dentro de `./gradlew check`, sin red ni Docker) lee esta matriz y las fuentes de prueba. Falla si falta alguno de los 40 escenarios o de los 15 requisitos, si un escenario verificado o parcial no nombra un caso declarado en el árbol con su identificador en el nombre, si un caso listado no existe en su archivo, si el estado de un requisito no sigue a sus escenarios o si un escenario pendiente ya tiene casos, porque entonces hay que conciliar la matriz. Para repetirla sola:
+`TraceabilityMatrixTest` (en `app`, dentro de `./gradlew check`, sin red ni Docker) lee esta matriz y las fuentes de prueba. Falla si falta alguno de los 40 escenarios o de los 15 requisitos, si alguno no está verificado, si un escenario no nombra un caso declarado en el árbol con su identificador en el nombre, si un caso listado no existe en su archivo o si un caso del árbol con un identificador de escenario falta en la matriz. Para repetirla sola:
 
 ```sh
 ./gradlew :app:test --tests dev.urgencia.app.TraceabilityMatrixTest
 ```
 
-## Estados
+## Estado
 
-- `verificado`: todas las tareas que cubren el escenario están integradas y sus cierres tienen casos aprobados del escenario.
-- `parcial`: hay cierres con casos aprobados, pero una parte del escenario corresponde a QA-002, que está pendiente de integración (navegador en dos sesiones y en móvil, reinicios y fallos distribuidos sobre servicios reales, accesibilidad o carga).
-- `pendiente de integración`: el escenario depende solo de QA-002. No tiene cierre ni casos todavía, y la matriz no inventa ninguno.
+`verificado` significa que todas las tareas que cubren el escenario están integradas y que sus cierres tienen casos aprobados del escenario. Un requisito está verificado cuando lo están todos sus escenarios.
 
 ## Requisitos
 
 | Requisito | Enunciado | Escenarios | Estado |
 | --- | --- | --- | --- |
-| REQ-001 | El jefe de turno ve la cola ordenada y quién excedió su objetivo. | SCN-001, SCN-006, SCN-016, SCN-019 | parcial |
+| REQ-001 | El jefe de turno ve la cola ordenada y quién excedió su objetivo. | SCN-001, SCN-006, SCN-016, SCN-019 | verificado |
 | REQ-002 | El servicio procesa los eventos de cada persona sin duplicar efectos. | SCN-003, SCN-004 | verificado |
 | REQ-003 | Quien espera demasiado sube de prioridad y queda registrado el motivo. | SCN-002, SCN-017, SCN-018 | verificado |
-| REQ-004 | El servicio asigna un box a la persona que corresponde y evita asignarlo dos veces. | SCN-005, SCN-020, SCN-021, SCN-022, SCN-023, SCN-024 | parcial |
+| REQ-004 | El servicio asigna un box a la persona que corresponde y evita asignarlo dos veces. | SCN-005, SCN-020, SCN-021, SCN-022, SCN-023, SCN-024 | verificado |
 | REQ-005 | El jefe de turno recibe una alerta cuando hay demasiadas personas esperando. | SCN-007 | verificado |
-| REQ-006 | Aislar sesiones y sus datos ficticios. | SCN-008, SCN-029, SCN-032 | parcial |
-| REQ-007 | Reproducir el entorno Docker con almacenamiento durable. | SCN-009, SCN-030 | parcial |
-| REQ-008 | Operar todos los escenarios desde la consola accesible. | SCN-010 | parcial |
-| REQ-009 | Reanudar con seguridad tras dos horas de caída. | SCN-011, SCN-025, SCN-026, SCN-027, SCN-028, SCN-036 | parcial |
-| REQ-010 | Probar la reentrega de eventos por Kafka en integración. | SCN-012 | parcial |
+| REQ-006 | Aislar sesiones y sus datos ficticios. | SCN-008, SCN-029, SCN-032 | verificado |
+| REQ-007 | Reproducir el entorno Docker con almacenamiento durable. | SCN-009, SCN-030 | verificado |
+| REQ-008 | Operar todos los escenarios desde la consola accesible. | SCN-010 | verificado |
+| REQ-009 | Reanudar con seguridad tras dos horas de caída. | SCN-011, SCN-025, SCN-026, SCN-027, SCN-028, SCN-036 | verificado |
+| REQ-010 | Probar la reentrega de eventos por Kafka en integración. | SCN-012 | verificado |
 | REQ-011 | Verificar las API con Postman y Newman. | SCN-013 | verificado |
 | REQ-012 | Contrastar la jornada con referencias independientes. | SCN-014, SCN-031 | verificado |
 | REQ-013 | Preparar una publicación privada por defecto y reversible. | SCN-015 | verificado |
 | REQ-014 | Demostrar cada transición, los reintentos y los excesos por turno con evidencia reproducible. | SCN-033, SCN-034, SCN-035 | verificado |
-| REQ-015 | Probar arquitectura, eficacia de las pruebas, accesibilidad y carga en el entorno de integración. | SCN-037, SCN-038, SCN-039, SCN-040 | parcial |
+| REQ-015 | Probar arquitectura, eficacia de las pruebas, accesibilidad y carga en el entorno de integración. | SCN-037, SCN-038, SCN-039, SCN-040 | verificado |
 
 ## Escenarios
 
 La referencia es el caso del enunciado o de las pruebas ampliadas: CA1 a CA6 y R7 del enunciado, T1 a T4 de límites temporales, B1 a B7 de camas y asignación, D1 y D2 de la caída de dos horas, X1, X2a y X2b de historial y métricas, CB1 de la protección del turno y Q1 a Q4 de arquitectura, mutación, accesibilidad y carga.
 
-| Escenario | Requisito | Referencia | Qué se comprueba | Evidencia de cierre | Pendiente de integración | Estado |
-| --- | --- | --- | --- | --- | --- | --- |
-| SCN-001 | REQ-001 | CA1 | A las 11:05 la cola es PAC-103, PAC-104, PAC-101, PAC-102. | URG-003, WEB-001 | — | verificado |
-| SCN-002 | REQ-003 | CA2 | PAC-104 sube una sola vez de C4 a C3 tras 245 min, con el motivo literal `escalada de C4 a C3: espera 245 min > 2 x 120 min`. | URG-003, WEB-001 | — | verificado |
-| SCN-003 | REQ-002 | CA3 | Un evento repetido no duplica efectos. Se valida por recepción, un retroceso se rechaza sin cambiar la historia y un reingreso tras el cierre abre otra visita. | URG-002, MSG-001, WEB-001, QA-001 | — | verificado |
-| SCN-004 | REQ-002 | CA4 | Un alta antes del triage se rechaza y queda informada. | URG-002, MSG-001, WEB-001, QA-001 | — | verificado |
-| SCN-005 | REQ-004 | CA5 | Dos fallos y un éxito dejan un solo box asignado, con tres envíos bajo una clave. | URG-005, WEB-002, QA-001 | QA-002 | parcial |
-| SCN-006 | REQ-001 | CA6 | Sin respuesta de camas, la visita queda «pendiente de box», sigue en la cola y recibe una alerta. | URG-005, WEB-002, QA-001 | QA-002 | parcial |
-| SCN-007 | REQ-005 | R7 (S1) | Con cinco C3 en espera hay avisos de saturación solo a las 10:55 y a las 11:55. | URG-003, WEB-001 | — | verificado |
-| SCN-008 | REQ-006 | Sesiones | Dos sesiones con el mismo paciente no se ven entre sí aunque una caiga o se reinicie. Un recurso ajeno es indistinguible de uno inexistente. | QA-001 | QA-002 | parcial |
-| SCN-009 | REQ-007 | Reinicio | Con Asignaciones cortada y Urgencia reiniciada, la cola, la clave, los intentos y los avisos sobreviven sin duplicados. | URG-005 | QA-002 | parcial |
-| SCN-010 | REQ-008 | Consola | Con teclado o con una pantalla táctil se operan eventos, reloj, fallos, recuperación y los seis casos. | WEB-002 | QA-002 | parcial |
-| SCN-011 | REQ-009 | D1 | Caída de camas de exactamente 7200 s, de 01:00 a 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. La espera y el reloj avanzan 7200 s, se conservan la duda, el aviso y la pausa, y no hay cuarto envío. | URG-005, WEB-002, QA-001 | QA-002 | parcial |
-| SCN-012 | REQ-010 | Kafka | Una caída entre la confirmación en PostgreSQL y la del desplazamiento de Kafka no duplica visitas, avisos ni asignaciones al repetirse el mensaje. | MSG-001 | QA-002 | parcial |
-| SCN-013 | REQ-011 | Newman | Las colecciones públicas e internas pasan contra el mismo build. Falla si falta una, si hay un bloqueo o si la evidencia está vacía. | QA-001 | — | verificado |
-| SCN-014 | REQ-012 | Jornada | La reproducción de las 311 filas da el corte de las 12:00 (25 posiciones, 152 aceptadas, 5 duplicadas, 4 rechazadas) y las 11 alertas del día. Despachar o avanzar en una reproducción da 409 sin efectos. | URG-003 | — | verificado |
-| SCN-015 | REQ-013 | AWS | La publicación solo admite tráfico por la web, es reversible y tiene el presupuesto revisado. | OPS-002 | — | verificado |
-| SCN-016 | REQ-001 | T1 | Un C2 a los 600 s no tiene alerta. A los 601 s tiene una. | URG-003 | — | verificado |
-| SCN-017 | REQ-003 | T2 | C3, C4 y C5 suben una sola vez al superar el doble de su objetivo. | URG-003 | — | verificado |
-| SCN-018 | REQ-003 | T3 | Un triage C3 de las 10:00 recibido a las 12:05 da un ascenso y un aviso con 125 min de espera. | URG-003 | — | verificado |
-| SCN-019 | REQ-001 | T4 | Un inicio tardío conserva el aviso ya emitido y anota una corrección, sin exceso final. | URG-003 | — | verificado |
-| SCN-020 | REQ-004 | B1 | Camas responde `POST /asignar` y `GET /estado` según el contrato oficial: 0 a 6 s, un 503 de cada cinco llamadas y el mismo box por clave, en los perfiles aislado y compartido. | URG-004 | — | verificado |
-| SCN-021 | REQ-004 | B2 | Repetir una clave cuya respuesta se perdió devuelve la misma reserva, nunca dos. | URG-004 | — | verificado |
-| SCN-022 | REQ-004 | B3 | Una respuesta a los 3 s se acepta y una posterior se concilia como tardía. | URG-005 | — | verificado |
-| SCN-023 | REQ-004 | B4 | Dos solicitudes por el último box dejan un único titular, en el orden de la cola. | URG-005 | — | verificado |
-| SCN-024 | REQ-004 | B5 | Si la atención ya empezó no hay más envíos y se concilia lo que estaba en vuelo. | URG-005 | — | verificado |
-| SCN-025 | REQ-009 | B6 | Un reinicio en el primer o en el tercer intento deja a lo sumo dos o cero envíos. | URG-005 | — | verificado |
-| SCN-026 | REQ-009 | B7 | Las ocho ternas de fallo recuperable y vencimiento (FFF a TTT) dejan un pendiente y una alerta por operación, con una clave y sin cuarto envío. | URG-005 | — | verificado |
-| SCN-027 | REQ-009 | D1 | Tras la caída, una reserva inequívoca se reconoce una vez y una ausencia incierta conserva el pendiente y la alerta. El cierre definitivo no se ofrece. | URG-005, WEB-002 | QA-002 | parcial |
-| SCN-028 | REQ-009 | D2 | Una falta de capacidad después de un envío vencido conserva la duda. No prueba una ausencia ni una caída general. | URG-005, WEB-002 | QA-002 | parcial |
-| SCN-029 | REQ-006 | I0 | Sin token CSRF o con un propietario ajeno la escritura se rechaza, sin efectos en el turno ajeno. | SEC-001 | — | verificado |
-| SCN-030 | REQ-007 | O1 | `./dev up` dos veces sobre un clon limpio deja imágenes sanas, roles aislados y datos conservados. | OPS-001 | — | verificado |
-| SCN-031 | REQ-012 | F1 | Huellas de los cinco archivos, hora local normalizada, cuatro contratos separados y una base que compila con Wrapper, pruebas y cobertura. | URG-001 | — | verificado |
-| SCN-032 | REQ-006 | S3 | Ninguna respuesta de un turno anterior cambia la vista activa de la consola. | WEB-001 | — | verificado |
-| SCN-033 | REQ-014 | X1 | Cada transición conserva secuencia, instante, origen, destino, motivo y correlación, antes y después de reiniciar. Un rechazo o un duplicado no añade transiciones. | URG-002, WEB-002, QA-001 | — | verificado |
-| SCN-034 | REQ-014 | X2a | En el corte aislado de las 11:05 hay tres visitas excedidas y 9900 s de exceso en dos lecturas, sin sumarlas. | URG-003, WEB-002, QA-001 | — | verificado |
-| SCN-035 | REQ-014 | X2b | CA5 y CA6 en turnos propios dan tres intentos y dos reintentos cada uno, una reserva en CA5 y una alerta sin reserva en CA6. | URG-005, WEB-002, QA-001 | — | verificado |
-| SCN-036 | REQ-009 | CB1 | La protección del turno (Resilience4j) se abre con las órdenes agotadas, admite una sola sonda tras 30 s reales y solo reanuda con permiso, la misma clave y saldo. | URG-005, WEB-002 | QA-002 | parcial |
-| SCN-037 | REQ-015 | Q1 | ArchUnit rechaza las dependencias del dominio hacia los adaptadores y entre servicios. | QA-001 | — | verificado |
-| SCN-038 | REQ-015 | Q2 | PIT sobre prioridad, ascenso, intentos y saturación, sin supervivientes críticos. | QA-001 | — | verificado |
-| SCN-039 | REQ-015 | Q3 | axe-core con Playwright sin infracciones graves ni críticas en escritorio y móvil, con revisión manual. | — | QA-002 | pendiente de integración |
-| SCN-040 | REQ-015 | Q4 | k6 con lectura p95 de la cola bajo 500 ms, cero cruces entre sesiones y recuperación tras el estrés. | — | QA-002 | pendiente de integración |
+| Escenario | Requisito | Referencia | Qué se comprueba | Evidencia de cierre | Estado |
+| --- | --- | --- | --- | --- | --- |
+| SCN-001 | REQ-001 | CA1 | A las 11:05 la cola es PAC-103, PAC-104, PAC-101, PAC-102. | URG-003, WEB-001 | verificado |
+| SCN-002 | REQ-003 | CA2 | PAC-104 sube una sola vez de C4 a C3 tras 245 min, con el motivo literal `escalada de C4 a C3: espera 245 min > 2 x 120 min`. | URG-003, WEB-001 | verificado |
+| SCN-003 | REQ-002 | CA3 | Un evento repetido no duplica efectos. Se valida por recepción, un retroceso se rechaza sin cambiar la historia y un reingreso tras el cierre abre otra visita. | URG-002, MSG-001, WEB-001, QA-001 | verificado |
+| SCN-004 | REQ-002 | CA4 | Un alta antes del triage se rechaza y queda informada. | URG-002, MSG-001, WEB-001, QA-001 | verificado |
+| SCN-005 | REQ-004 | CA5 | Dos fallos y un éxito dejan un solo box asignado, con tres envíos bajo una clave. | URG-005, WEB-002, QA-001, QA-002 | verificado |
+| SCN-006 | REQ-001 | CA6 | Sin respuesta de camas, la visita queda «pendiente de box», sigue en la cola y recibe una alerta. | URG-005, WEB-002, QA-001, QA-002 | verificado |
+| SCN-007 | REQ-005 | R7 (S1) | Con cinco C3 en espera hay avisos de saturación solo a las 10:55 y a las 11:55. | URG-003, WEB-001 | verificado |
+| SCN-008 | REQ-006 | Sesiones | Dos sesiones con el mismo paciente no se ven entre sí aunque una caiga o se reinicie. Un recurso ajeno es indistinguible de uno inexistente. | QA-001, QA-002 | verificado |
+| SCN-009 | REQ-007 | Reinicio | Con Asignaciones cortada y Urgencia reiniciada, la cola, la clave, los intentos y los avisos sobreviven sin duplicados. | URG-005, QA-002 | verificado |
+| SCN-010 | REQ-008 | Consola | Con teclado o con una pantalla táctil se operan eventos, reloj, fallos, recuperación y los seis casos. | WEB-002, QA-002 | verificado |
+| SCN-011 | REQ-009 | D1 | Caída de camas de exactamente 7200 s, de 01:00 a 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. La espera y el reloj avanzan 7200 s, se conservan la duda, el aviso y la pausa, y no hay cuarto envío. | URG-005, WEB-002, QA-001, QA-002 | verificado |
+| SCN-012 | REQ-010 | Kafka | Una caída entre la confirmación en PostgreSQL y la del desplazamiento de Kafka no duplica visitas, avisos ni asignaciones al repetirse el mensaje. | MSG-001, QA-002 | verificado |
+| SCN-013 | REQ-011 | Newman | Las colecciones públicas e internas pasan contra el mismo build. Falla si falta una, si hay un bloqueo o si la evidencia está vacía. | QA-001 | verificado |
+| SCN-014 | REQ-012 | Jornada | La reproducción de las 311 filas da el corte de las 12:00 (25 posiciones, 152 aceptadas, 5 duplicadas, 4 rechazadas) y las 11 alertas del día. Despachar o avanzar en una reproducción da 409 sin efectos. | URG-003 | verificado |
+| SCN-015 | REQ-013 | AWS | La publicación solo admite tráfico por la web, es reversible y tiene el presupuesto revisado. | OPS-002 | verificado |
+| SCN-016 | REQ-001 | T1 | Un C2 a los 600 s no tiene alerta. A los 601 s tiene una. | URG-003 | verificado |
+| SCN-017 | REQ-003 | T2 | C3, C4 y C5 suben una sola vez al superar el doble de su objetivo. | URG-003 | verificado |
+| SCN-018 | REQ-003 | T3 | Un triage C3 de las 10:00 recibido a las 12:05 da un ascenso y un aviso con 125 min de espera. | URG-003 | verificado |
+| SCN-019 | REQ-001 | T4 | Un inicio tardío conserva el aviso ya emitido y anota una corrección, sin exceso final. | URG-003 | verificado |
+| SCN-020 | REQ-004 | B1 | Camas responde `POST /asignar` y `GET /estado` según el contrato oficial: 0 a 6 s, un 503 de cada cinco llamadas y el mismo box por clave, en los perfiles aislado y compartido. | URG-004 | verificado |
+| SCN-021 | REQ-004 | B2 | Repetir una clave cuya respuesta se perdió devuelve la misma reserva, nunca dos. | URG-004 | verificado |
+| SCN-022 | REQ-004 | B3 | Una respuesta a los 3 s se acepta y una posterior se concilia como tardía. | URG-005 | verificado |
+| SCN-023 | REQ-004 | B4 | Dos solicitudes por el último box dejan un único titular, en el orden de la cola. | URG-005 | verificado |
+| SCN-024 | REQ-004 | B5 | Si la atención ya empezó no hay más envíos y se concilia lo que estaba en vuelo. | URG-005 | verificado |
+| SCN-025 | REQ-009 | B6 | Un reinicio en el primer o en el tercer intento deja a lo sumo dos o cero envíos. | URG-005 | verificado |
+| SCN-026 | REQ-009 | B7 | Las ocho ternas de fallo recuperable y vencimiento (FFF a TTT) dejan un pendiente y una alerta por operación, con una clave y sin cuarto envío. | URG-005 | verificado |
+| SCN-027 | REQ-009 | D1 | Tras la caída, una reserva inequívoca se reconoce una vez y una ausencia incierta conserva el pendiente y la alerta. El cierre definitivo no se ofrece. | URG-005, WEB-002, QA-002 | verificado |
+| SCN-028 | REQ-009 | D2 | Una falta de capacidad después de un envío vencido conserva la duda. No prueba una ausencia ni una caída general. | URG-005, WEB-002, QA-002 | verificado |
+| SCN-029 | REQ-006 | I0 | Sin token CSRF o con un propietario ajeno la escritura se rechaza, sin efectos en el turno ajeno. | SEC-001 | verificado |
+| SCN-030 | REQ-007 | O1 | `./dev up` dos veces sobre un clon limpio deja imágenes sanas, roles aislados y datos conservados. | OPS-001 | verificado |
+| SCN-031 | REQ-012 | F1 | Huellas de los cinco archivos, hora local normalizada, cuatro contratos separados y una base que compila con Wrapper, pruebas y cobertura. | URG-001 | verificado |
+| SCN-032 | REQ-006 | S3 | Ninguna respuesta de un turno anterior cambia la vista activa de la consola. | WEB-001 | verificado |
+| SCN-033 | REQ-014 | X1 | Cada transición conserva secuencia, instante, origen, destino, motivo y correlación, antes y después de reiniciar. Un rechazo o un duplicado no añade transiciones. | URG-002, WEB-002, QA-001 | verificado |
+| SCN-034 | REQ-014 | X2a | En el corte aislado de las 11:05 hay tres visitas excedidas y 9900 s de exceso en dos lecturas, sin sumarlas. | URG-003, WEB-002, QA-001 | verificado |
+| SCN-035 | REQ-014 | X2b | CA5 y CA6 en turnos propios dan tres intentos y dos reintentos cada uno, una reserva en CA5 y una alerta sin reserva en CA6. | URG-005, WEB-002, QA-001 | verificado |
+| SCN-036 | REQ-009 | CB1 | La protección del turno (Resilience4j) se abre con las órdenes agotadas, admite una sola sonda tras 30 s reales y solo reanuda con permiso, la misma clave y saldo. | URG-005, WEB-002, QA-002 | verificado |
+| SCN-037 | REQ-015 | Q1 | ArchUnit rechaza las dependencias del dominio hacia los adaptadores y entre servicios. | QA-001 | verificado |
+| SCN-038 | REQ-015 | Q2 | PIT sobre prioridad, ascenso, intentos y saturación, sin supervivientes críticos. | QA-001 | verificado |
+| SCN-039 | REQ-015 | Q3 | axe-core con Playwright sin infracciones graves ni críticas en escritorio y móvil, con revisión manual. | QA-002 | verificado |
+| SCN-040 | REQ-015 | Q4 | k6 con lectura p95 de la cola bajo 500 ms, cero cruces entre sesiones y recuperación tras el estrés. | QA-002 | verificado |
 
 ## Evidencia de cierre por tarea
 
-En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002 y QA-001 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002 y QA-001 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite.
+En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002, QA-001 y QA-002 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002, QA-001 y QA-002 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite.
 
 | Tarea | Commit integrado | Suites aprobadas (casos) |
 | --- | --- | --- |
@@ -101,10 +99,11 @@ En todos los cierres cada suite requerida terminó aprobada, con cero fallos, ce
 | WEB-002 | 572db22e96a89488c7041be4fc887c0d8a3ef3d6 | acceptanceTest 19, assignmentTest 126, bedsContractTest 99, check 901, componentTest 177, e2eTest 28, inputContractTest 344, koverVerify 2, koverXmlReport 1, postgresTest 122, queueTest 70, recoveryTest 84, replayTest 26, securityTest 17, sessionTest 5, startupTest 7, webCheck 5, webCoverageVerify 2 |
 | OPS-002 | f2be7fc4f882ab7cfeeadd3dfac7417869c778dc | check 449, infrastructureTest 41, inputContractTest 344, koverVerify 2, koverXmlReport 1, securityTest 17, startupTest 8, webCheck 5, webCoverageVerify 2 |
 | QA-001 | 64357983b2761b6209c1cc56f690e112406dadaa | architectureTest 45, assignmentTest 133, bedsContractTest 113, check 1010, contractTest 112, inputContractTest 374, integrationTest 8, koverVerify 2, koverXmlReport 1, mutationTest 35, newmanTest 1120, postgresTest 136, queueTest 76, recoveryTest 87, replayTest 28, securityTest 17, startupTest 8, webCheck 5, webCoverageVerify 2 |
+| QA-002 | 2b3c4d4ce34ce8cd17244f36b5eb2f160fc1ff83 | acceptanceTest 19, accessibilityTest 13, architectureTest 45, assignmentTest 133, bedsContractTest 113, check 1034, componentTest 177, contractTest 112, e2eTest 39, inputContractTest 374, integrationTest 8, koverVerify 2, koverXmlReport 1, loadTest 7, mutationTest 35, newmanTest 1125, postgresTest 136, queueTest 76, recoveryTest 87, replayTest 28, securityTest 17, sessionTest 5, startupTest 8, stressTest 4, webCheck 5, webCoverageVerify 2 |
 
 ## Casos por escenario
 
-Cada línea nombra un archivo y los casos que declara con el identificador del escenario en el nombre: métodos `scnNNN_` de Kotlin, métodos `test_scn_NNN_` de Python, bloques `describe` o recorridos `journey` cuyo título empieza por `SCN-NNN` y, en `newmanTest` y `mutationTest`, que escriben su propio informe JUnit, la constante de Python que empieza por `SCN-NNN:` y es el nombre del caso en ese informe. Las clases abstractas declaran casos que ejecutan dos clases concretas: una con almacenes en memoria y otra sobre PostgreSQL.
+Cada línea nombra un archivo y los casos que declara con el identificador del escenario en el nombre: métodos `scnNNN_` de Kotlin, métodos `test_scn_NNN_` de Python, bloques `describe` o recorridos `journey` y `scenario` cuyo título empieza por `SCN-NNN` y, en las suites que escriben su propio informe JUnit, el nombre del caso en ese informe: en `newmanTest` y `mutationTest`, la constante de Python que empieza por `SCN-NNN:`, y en `accessibilityTest`, `loadTest` y `stressTest`, el título que recibe `cases.check`. Las clases abstractas declaran casos que ejecutan dos clases concretas: una con almacenes en memoria y otra sobre PostgreSQL.
 
 | Clase abstracta | En memoria (suite) | PostgreSQL (suite) |
 | --- | --- | --- |
@@ -156,11 +155,13 @@ Cada línea nombra un archivo y los casos que declara con el identificador del e
 - `app/src/test/kotlin/dev/urgencia/app/PostgresOrdersTest.kt`: `scn005_theSameResultDeliveredAtOnceCountsOnce`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/AssignmentScenariosTest.kt`: `scn005_ca5_twoFailuresAndASuccessReserveOnce`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/PostgresServiceTest.kt`: `scn005_anOrderGoesFromTheRequestToItsBoxAndBackAfterTwoFailures`
+- `qa/e2e/distributed.test.mjs`: `SCN-005 an order that fails twice reserves one box once, and its repetition after a restart of Asignaciones changes nothing`
 
 ### SCN-006
 
 - `app/src/test/kotlin/dev/urgencia/app/CaseRunAcceptanceTest.kt`: `scn006_ca6LeavesTheVisitPendingAndVisibleWithOneAlertAndNoReservation`
 - `app/src/test/kotlin/dev/urgencia/app/OrderScenariosTest.kt`: `scn006_theAlertsOfTheQueueAndOfTheOrdersComeInTheOrderOfTheirInstants`, `scn006_anExhaustedOrderStaysInTheQueueWithOneAlert`
+- `qa/e2e/distributed.test.mjs`: `SCN-006 I4 keeps the pending order of CA6, its clock, key, three attempts and one alert through a reload and restarts of Urgencia and PostgreSQL, and reconciles by POST in the same session`
 
 ### SCN-007
 
@@ -171,19 +172,23 @@ Cada línea nombra un archivo y los casos que declara con el identificador del e
 
 ### SCN-008
 
+- `qa/e2e/distributed.test.mjs`: `SCN-008 two sessions hold PAC-103 apart: the reservation of one and the outage of the other never cross, also after a restart`
 - `qa/newman/suite.py`: `SCN-008: A y B contienen PAC-103, la caída de B no afecta a A, la reserva de A no aparece en B aunque Urgencia se reinicie y un recurso ajeno es indistinguible de uno inexistente`
 
 ### SCN-009
 
 - `assignments/src/test/kotlin/dev/urgencia/assignments/RecoveryScenariosTest.kt`: `scn009_aResultThatCouldNotBeDeliveredSurvivesTheRestart`
+- `qa/e2e/distributed.test.mjs`: `SCN-009 only the proxy is published, and the queue, key, attempts and alerts survive a cut from Asignaciones and a restart of Urgencia without duplicates`
 
 ### SCN-010
 
 - `qa/e2e/console.test.mjs`: `SCN-010 an evaluator with the keyboard only operates events, the clock, failures, recovery and the six cases`, `SCN-010 an evaluator with a finger on a screen of 320 pixels operates the same with taps`
+- `qa/e2e/distributed.test.mjs`: `SCN-010 a phone completes events, clock, failures, recovery and the six cases with taps, and each result matches the service`
 
 ### SCN-011
 
 - `app/src/test/kotlin/dev/urgencia/app/OrderScenariosTest.kt`: `scn011_twoHoursOfOutageMoveTheClockAndKeepTheDoubtAndItsAlert`
+- `qa/e2e/distributed.test.mjs`: `SCN-011 D1 moves the clock and the wait of PAC-103 exactly 7200 s through an outage, a restart at 01:30 and PAC-902 at 02:00`
 - `qa/newman/suite.py`: `SCN-011: PAC-103 C2 de las 01:00 sigue visible tras reiniciar a las 01:30 y recibir PAC-902 C5 a las 02:00, a las 03:00 pasaron 7200 s, GET /estado vacío mantiene duda, aviso y pausa, y tras perder una respuesta solo se reconoce al titular inequívoco, sin cuarto envío`
 
 ### SCN-012
@@ -277,6 +282,7 @@ Cada línea nombra un archivo y los casos que declara con el identificador del e
 - `assignments/src/test/kotlin/dev/urgencia/assignments/AssignmentsApiTest.kt`: `scn027_nobodyCanCloseAKeyForGoodNotEvenForADoubt`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/HttpGatewaysTest.kt`: `scn027_theExtensionReadsOneKeyAndTheOfficialInterfaceNeverDoes`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/RecoveryScenariosTest.kt`: `scn027_d1_afterTwoHoursTheUnambiguousReservationIsRecognisedAndTheDoubtStays`
+- `qa/e2e/distributed.test.mjs`: `SCN-027 after an outage only an unambiguous reservation is recognised, once; an uncertain absence keeps the order pending with its alert, and no closure can be forged`
 
 ### SCN-028
 
@@ -323,6 +329,7 @@ Cada línea nombra un archivo y los casos que declara con el identificador del e
 - `assignments/src/test/kotlin/dev/urgencia/assignments/CircuitBreakerTest.kt`: `scn036_normalOpensAfterTwoInARowAndAnOutageAfterOne`, `scn036_anAnswerBreaksTheRowButDoesNotClose`, `scn036_aRowCountedBeforeAnOutageOpensItOnce`, `scn036_theRowOfOneRunDoesNotCountForAnother`, `scn036_theProbeWaitsThirtyRealSecondsRoundedUp`, `scn036_theWaitIsRecoveredFromTheStoredDeadlineAndNeverGrows`, `scn036_changingTheDateOfTheComputerDoesNotShortenTheWait`, `scn036_onlyOneProbeRunsAndItsPlaceIsRecoveredIfItNeverEnds`, `scn036_aProbeClosesOrWaitsAgain`, `scn036_eachRunHasItsOwnProtection`, `scn036_theLibraryCountsTheRowOfEachModeAndOneProbe`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/HttpGatewaysTest.kt`: `scn036_onlyAValidListProvesThatTheBedSystemIsAvailable`
 - `assignments/src/test/kotlin/dev/urgencia/assignments/RecoveryScenariosTest.kt`: `scn036_cb1_twoExhaustedInARowOpenInNormalAndOneInAnOutage`, `scn036_cb1_theProtectionSurvivesARestartAndIsProbedOnceAfterThirtyRealSeconds`, `scn036_cb1_theProbeThatClosesTheProtectionTellsUrgenciaBeforeItAnswers`, `scn036_cb1_aProbeThatFailsWaitsAnotherThirtySeconds`
+- `qa/e2e/distributed.test.mjs`: `SCN-036 CB1 keeps the protection open through a restart, refuses early probes and lets one of several concurrent probes close it without lifting the pause`
 
 ### SCN-037
 
@@ -336,8 +343,8 @@ Cada línea nombra un archivo y los casos que declara con el identificador del e
 
 ### SCN-039
 
-Sin casos en el árbol: pendiente de integración de QA-002.
+- `qa/isolated/shared.py`: `SCN-039 the queue, alerts, errors and recovery have no serious or critical violation on desktop and mobile, and the negative control is detected`
 
 ### SCN-040
 
-Sin casos en el árbol: pendiente de integración de QA-002.
+- `qa/isolated/shared.py`: `SCN-040 a warm read keeps its p95 under 500 ms with no crossing or wrong answer in the nominal load and again after the stress`

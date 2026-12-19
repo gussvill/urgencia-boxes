@@ -43,7 +43,7 @@ Gradle compila Kotlin, ejecuta JUnit y las pruebas HTTP con puertos efímeros. E
 Todas las suites de esta revisión, con Docker:
 
 ```sh
-./gradlew clean check assemble webCheck componentTest e2eTest acceptanceTest sessionTest infrastructureTest cleanCloneTest imageInventoryTest moduleEvidence --task-id=QA-001
+./gradlew clean check assemble webCheck moduleEvidence --task-id=URG-006
 ```
 
 `./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo y suma las fallas distribuidas, que corren en segundo plano sobre sus propias pilas (ver `docs/consola.md`). Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre, las dos primeras piezas de la tabla, que no son dependencias del proyecto, y los dos archivos del paquete oficial de la jornada, porque reproduce ese día en la consola. Si falta alguna, la suite falla y no se omite.
@@ -65,7 +65,7 @@ export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
 ./gradlew e2eTest
 ```
 
-El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias: URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`), MSG-001 (`integrationTest`, descrita en `docs/mensajeria.md`), WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`), WEB-002 (`acceptanceTest` y `sessionTest`, descritas en `docs/operacion.md`), OPS-002 (`infrastructureTest`, descrita en `docs/aws.md`), QA-001 (`architectureTest`, `contractTest`, `mutationTest` y `newmanTest`) y URG-006 (`cleanCloneTest` e `imageInventoryTest`, con el inventario de `docs/imagenes.md`). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest`, `integrationTest`, `e2eTest`, `newmanTest`, `contractTest` e `infrastructureTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest`, `componentTest`, `acceptanceTest`, `sessionTest`, `architectureTest`, `mutationTest` y `cleanCloneTest` no, e `imageInventoryTest` solo usa el comando de Docker Compose, sin su servicio. La selección QA-002 nombra suites que esta revisión todavía no incluye (accesibilidad, carga y estrés) y URG-006 la hereda: pedir cualquiera de las dos, como pedir una selección desconocida, detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local.
+El catálogo de verificación acumula las pruebas de cada tarea y sus dependencias: URG-001, OPS-001 (`startupTest`), SEC-001 (`securityTest`, descrita en `docs/security/SEC-001-controls.md`), URG-002 (`postgresTest`, descrita en `docs/eventos.md`), URG-003 (`queueTest` y `replayTest`, descritas en `docs/cola.md`), URG-004 (`bedsContractTest`, descrita en `docs/beds-simulator.md`), URG-005 (`assignmentTest` y `recoveryTest`, descritas en `docs/asignaciones.md`), MSG-001 (`integrationTest`, descrita en `docs/mensajeria.md`), WEB-001 (`componentTest` y `e2eTest`, descritas en `docs/consola.md`), WEB-002 (`acceptanceTest` y `sessionTest`, descritas en `docs/operacion.md`), OPS-002 (`infrastructureTest`, descrita en `docs/aws.md`), QA-001 (`architectureTest`, `contractTest`, `mutationTest` y `newmanTest`), QA-002 (`accessibilityTest`, `loadTest` y `stressTest`, descritas más abajo) y URG-006 (`cleanCloneTest` e `imageInventoryTest`, con el inventario de `docs/imagenes.md`). `startupTest`, `securityTest`, `postgresTest`, `recoveryTest`, `integrationTest`, `e2eTest`, `newmanTest`, `contractTest`, `infrastructureTest`, `accessibilityTest`, `loadTest` y `stressTest` necesitan Docker; `bedsContractTest`, `queueTest`, `replayTest`, `assignmentTest`, `componentTest`, `acceptanceTest`, `sessionTest`, `architectureTest`, `mutationTest` y `cleanCloneTest` no, e `imageInventoryTest` solo usa el comando de Docker Compose, sin su servicio. La selección URG-006 reúne las suites de todas las tareas. Pedir una selección desconocida detiene la compilación. El registro de tareas requeridas en `runs/` sirve para diagnóstico local.
 
 El contraste con el día oficial del desafío necesita sus dos archivos, que no están en el repositorio. Sin ellos esas pruebas se omiten; con ellos se ejecutan así:
 
@@ -225,7 +225,8 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 - Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
 - Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
 - La publicación en AWS está preparada y revisada, pero no desplegada.
-- Las pruebas de accesibilidad, carga y estrés todavía no están en esta revisión; `docs/trazabilidad.md` marca como pendiente de integración o parcial cada escenario que las espera.
+- `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. El teclado, el lector de pantalla, el zoom y un teléfono físico los revisa una persona con la guía `qa/accessibility/manual-review.md`.
+- Los tiempos de `loadTest` y `stressTest` valen para una sola máquina con Compose. No miden la publicación en AWS.
 
 ## Diferencias con el contrato
 
