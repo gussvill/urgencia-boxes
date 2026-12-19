@@ -162,5 +162,6 @@ describe('W4 · a shift without visits says what can be done', () => {
     await waitFor(() => expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101', 'PAC-102']))
     expect(service.requests('startScenario')[0]?.body).toEqual({ scenario: 'queue' })
     expect(kindOfShift()).toBe('Ejemplo aislado de las 11:05')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Cola' })))
   })
 })

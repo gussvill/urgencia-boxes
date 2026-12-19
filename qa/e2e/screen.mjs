@@ -217,12 +217,23 @@ const showsFocus = (target) => target.evaluate((control) => {
   return getComputedStyle(control).outlineStyle !== 'none' || (area.content !== 'none' && area.outlineStyle !== 'none')
 })
 
+/** A bar that stays over the page while it scrolls must not cover the control that has the focus. */
+const isUncovered = (target) => target.evaluate((control) => {
+  const { left, top, width, height } = control.getBoundingClientRect()
+  const found = document.elementFromPoint(left + width / 2, top + height / 2)
+  return Boolean(found) && (control.contains(found) || found.contains(control))
+})
+const verifyFocus = async (target, name) => {
+  assert.ok(await showsFocus(target), `${name} does not show the focus`)
+  assert.ok(await isUncovered(target), `${name} has the focus behind something else`)
+}
+
 /** Moves the focus with the keyboard only, and fails when the control cannot be reached or does not show the focus. */
 export async function tabTo(page, role, name, key = 'Tab') {
   const target = page.getByRole(role, { name, exact: true })
   for (let pressed = 0; pressed < 60; pressed += 1) {
     if (await target.evaluate((control) => control === document.activeElement)) {
-      assert.ok(await showsFocus(target), `${name} does not show the focus`)
+      await verifyFocus(target, name)
       return
     }
     await page.keyboard.press(key)
@@ -242,7 +253,7 @@ export async function reach(page, target, name) {
       return focused.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab'
     })
     if (step === 'here') {
-      assert.ok(await showsFocus(target), `${name} does not show the focus`)
+      await verifyFocus(target, name)
       return
     }
     await page.keyboard.press(step)

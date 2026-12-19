@@ -217,6 +217,17 @@ describe('A1 and A2 · the tools of the side', () => {
     expect([document.activeElement, opener.getAttribute('aria-expanded')]).toEqual([opener, 'false'])
   })
 
+  it('goes to the control of the tool when the one that opened it left meanwhile', async () => {
+    const { service, user } = await openConsole(shift(1), 'Plano')
+    await user.click(screen.getByRole('button', { name: 'Registrar una llegada' }))
+    await user.click(screen.getByRole('textbox', { name: 'Paciente' }))
+    service.shift = shift(2, { items: [waiting('PAC-1', 3, '10:00:00', 60, 0)] })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Registrar una llegada' })).toBeNull())
+    await user.keyboard('{Escape}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Registrar' }))
+  })
+
   it('keeps the draft when the tool closes and when another one opens', async () => {
     const { user } = await openConsole(example.atElevenOhFive)
     await openTool(user, 'Registrar')

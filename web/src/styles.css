@@ -132,7 +132,8 @@ nav em { color: var(--muted); font-size: 0.8125rem; font-style: normal; font-var
   .shift { margin-top: auto; padding: 0.75rem 0.375rem 0; border-top: 1px solid var(--line); }
   .shift button { margin: 0.25rem 0 0 -0.625rem; padding-inline: 0.625rem; }
   .content { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin: 0.5rem 0.5rem 0.5rem 0; overflow: hidden; background: var(--surface); border-radius: 0.875rem; box-shadow: 0 0 0 1px var(--line), 0 4px 12px -4px #0f12190d; }
-  .places { overflow-y: auto; scrollbar-width: thin; }
+  /* A control that takes the focus stops below the bar of its place, not behind it. */
+  .places { overflow-y: auto; scroll-padding-block: 4.25rem 0.5rem; scrollbar-width: thin; }
   .places > .notice { margin: 1rem 1.25rem 0; }
   .place > header { position: sticky; top: 0; z-index: 3; min-height: 3.75rem; padding: 0.625rem 1.25rem; background: var(--surface); }
   .part { max-width: 74rem; padding: 0.25rem 1.25rem 2.5rem; }
@@ -144,7 +145,8 @@ nav em { color: var(--muted); font-size: 0.8125rem; font-style: normal; font-var
 }
 
 @media (max-width: 75rem) {
-  :root { background: #fbfbfc; }
+  /* The same above the bar of the places, at the bottom of the screen. */
+  :root { scroll-padding-bottom: calc(var(--tabs) + env(safe-area-inset-bottom) + 0.5rem); background: #fbfbfc; }
   .console { padding-bottom: calc(var(--tabs) + 1rem); }
   .bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; padding: 0.75rem 1rem 0; }
   .bar > p { order: 1; flex-basis: 100%; margin-top: -0.25rem; }

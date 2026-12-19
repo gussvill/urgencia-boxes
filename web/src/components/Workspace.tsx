@@ -48,6 +48,8 @@ const toolNames = Object.keys(tools) as Tool[]
 const layouts = [['plan', 'Plano'], ['list', 'Lista'], ['horizon', 'Horizonte']] as const
 
 const focusOn = (id: string) => document.getElementById(id)?.focus()
+/** The browser takes the focus off a control that was just hidden only when it draws the page again, so both cases count. */
+const isFocusLost = () => document.activeElement === document.body || Boolean(document.activeElement?.closest('[hidden]'))
 const headingOf = (place: Place) => `view-${place}`
 const titleOf = (tool: Tool) => `tool-${tool}`
 
@@ -109,7 +111,13 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
     flushSync(() => setTool(undefined))
     const { current } = opener
     if (current instanceof HTMLElement && current !== document.body && current.isConnected) current.focus()
-    if (document.activeElement === document.body) focusOn(`open-${from}`)
+    if (isFocusLost()) focusOn(`open-${from}`)
+  }
+
+  /** Another shift starts in the queue, and the focus goes with it unless the person has it on something visible. */
+  function showStarted() {
+    flushSync(() => setPart('queue'))
+    if (isFocusLost()) focusOn(headingOf('queue'))
   }
 
   const prepare: Prepare = (tipo, values) => {
@@ -186,7 +194,7 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
     // The cases open runs, so this view belongs to the page and not to one run.
     cases: <CasesView />,
     file: <FileView key={runId} />,
-    shift: <RunSwitcher key={runId} ref={switcher} started={() => setPart('queue')} />,
+    shift: <RunSwitcher key={runId} ref={switcher} started={showStarted} />,
   }
   const toolContent: Record<Tool, ReactNode> = {
     event: <EventsView key={runId} ref={events} />,
