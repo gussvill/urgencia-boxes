@@ -75,7 +75,8 @@ describe('Distributed faults over an isolated stack', () => {
     }
     const token = async () => (await call('GET', 'bootstrap')).body.csrfToken
     const client = {
-      get: (route) => call('GET', route),
+      /** Reads a route given by its segments. Each one is encoded, so a value never changes the route around it. */
+      get: (...segments) => call('GET', segments.map(encodeURIComponent).join('/')),
       async read(route) {
         const answer = await call('GET', route)
         assert.equal(answer.status, 200, `GET ${route} answered ${answer.status}`)
@@ -212,12 +213,12 @@ describe('Distributed faults over an isolated stack', () => {
     assert.doesNotMatch(JSON.stringify(await b.read('history')), new RegExp(order.box))
 
     // A resource of the other session answers as one that does not exist, header for header but for its instant.
-    const foreign = await b.get(`dispatches/${operationId}`)
-    const missing = await b.get(`dispatches/op-${randomBytes(16).toString('hex')}`)
+    const foreign = await b.get('dispatches', operationId)
+    const missing = await b.get('dispatches', 'op-' + randomBytes(16).toString('hex'))
     assert.deepEqual([foreign.status, foreign.body], [404, { code: 'not_found' }])
     assert.deepEqual(timeless(foreign), timeless(missing))
-    const foreignRun = await b.get(`runs/${queueA.runId}/evidence`)
-    const missingRun = await b.get(`runs/run-${randomBytes(16).toString('hex')}/evidence`)
+    const foreignRun = await b.get('runs', queueA.runId, 'evidence')
+    const missingRun = await b.get('runs', 'run-' + randomBytes(16).toString('hex'), 'evidence')
     assert.deepEqual([foreignRun.status, foreignRun.body], [missingRun.status, missingRun.body])
     assert.equal(foreignRun.status, 404)
   })
@@ -334,7 +335,7 @@ describe('Distributed faults over an isolated stack', () => {
     const queue = await stranger.read('queue')
     assert.notEqual(queue.runId, first.runId)
     assert.deepEqual([queue.items, queue.pendingOperations, (await stranger.read('alerts')).items], [[], [], []])
-    assert.equal((await stranger.get(`dispatches/${first.orders[0][0]}`)).status, 404)
+    assert.equal((await stranger.get('dispatches', first.orders[0][0])).status, 404)
   }, 300_000)
 
   /** PAC-103 in C2 at 01:00, an order that the outage leaves in doubt, and the pause, as D1 begins. */
