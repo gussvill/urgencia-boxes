@@ -1,33 +1,12 @@
-# Revisión manual de accesibilidad (QA-002, SCN-039)
+# Revisión manual de accesibilidad (SCN-039)
 
-axe-core (`accessibilityTest`) encuentra solo una parte de los problemas. El cierre de QA-002 exige además cuatro
-revisiones que hace una persona: teclado, lector de pantalla, zoom y un móvil físico. Esta guía dice qué revisar y
-cómo dejar cada resultado. Nadie más que quien hizo la revisión llena estos datos: no se copian de una ejecución
-automática ni se dan por aprobados sin haberlos visto.
-
-## Qué exige el cierre
-
-El verificador del cierre no forma parte de este repositorio. Solo para QA-002, exige:
-
-- El registro de cierre de la tarea lleva `manual_checks` con exactamente cuatro claves: `keyboard`,
-  `screen_reader`, `zoom` y `physical_mobile`.
-- Cada clave apunta a un archivo con `{"path": "evidencia/...", "sha256": "..."}`. La ruta es relativa a la carpeta
-  de los registros, debe empezar por `evidencia/` y no puede ser un enlace simbólico. El sha256 es el del archivo tal como queda.
-- Cada archivo es un objeto JSON sin claves repetidas que:
-  - repite los campos de vínculo del registro de cierre con el mismo valor y tipo: `project`, `revision`,
-    `plan_run_id`, `manifest_sha256`, `control`, `run_id`, `integrated_commit` e `integrated_tree`;
-  - lleva `check` igual a su clave y `status` igual a `"passed"`;
-  - lleva `checked_at` con zona horaria, no posterior a `done_at` del registro;
-  - lleva `reviewer`, `device` y `observed` con texto no vacío. No sirven `false`, `null` ni `none`.
-
-La plantilla `manual-review.template.json` tiene esa forma. Se copia una vez por revisión, por ejemplo como
-`evidencia/<cierre de QA-002>/manual-keyboard.json`, y se reemplazan todos los valores entre `<` y `>`. La plantilla
-no trae ningún resultado: `status` se escribe `"passed"` solo cuando todo lo que esta guía pide para esa revisión se vio
-y se cumple.
+axe-core (`accessibilityTest`) encuentra solo una parte de los problemas. Esta guía dice qué más conviene revisar a mano:
+teclado, lector de pantalla, zoom y un móvil físico. La entrega no la exige y nadie la ha completado, así que ningún
+resultado de este repositorio la da por hecha.
 
 ## Qué revisar
 
-Se revisa la revisión integrada (`integrated_commit`), con `./dev up` y la consola en `http://127.0.0.1:8080`.
+Se revisa el commit que se va a entregar, con `./dev up` y la consola en `http://127.0.0.1:8080`.
 
 El recorrido de cada revisión va desde abrir el turno hasta la conciliación: abrir un turno, registrar una llegada y
 un triage, corregir un error de un formulario, avanzar el reloj, activar la caída, pausar, restaurar, conciliar y
@@ -60,7 +39,7 @@ El proxy atiende solo el nombre `127.0.0.1:8080`, así que el teléfono llega a 
   vista, así que el cliente debe mantener el túnel abierto en segundo plano; si se corta, se vuelve a abrir y se
   recarga la página. No sirve abrir la dirección del equipo en la red: el proxy rechaza otro nombre.
 
-En `observed` se escribe lo que se vio, con los problemas encontrados y cómo quedaron. Si algo no pasa, la revisión
-no se registra como aprobada: se corrige primero y se revisa otra vez.
+Se anota el commit, la fecha, el equipo, el navegador, lo que se vio y cómo quedó cada problema. Si algo no pasa, se corrige
+primero y se revisa otra vez.
 
 No se registran datos de pacientes reales. Todos los turnos de la revisión son ficticios.

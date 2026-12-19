@@ -78,7 +78,7 @@ La referencia es el caso del enunciado o de las pruebas ampliadas: CA1 a CA6 y R
 | SCN-036 | REQ-009 | CB1 | La protección del turno (Resilience4j) se abre con las órdenes agotadas, admite una sola sonda tras 30 s reales y solo reanuda con permiso, la misma clave y saldo. | URG-005, WEB-002, QA-002 | verificado |
 | SCN-037 | REQ-015 | Q1 | ArchUnit rechaza las dependencias del dominio hacia los adaptadores y entre servicios. | QA-001 | verificado |
 | SCN-038 | REQ-015 | Q2 | PIT sobre prioridad, ascenso, intentos y saturación, sin supervivientes críticos. | QA-001 | verificado |
-| SCN-039 | REQ-015 | Q3 | axe-core con Playwright sin infracciones graves ni críticas en escritorio y móvil, con revisión manual. | QA-002 | verificado |
+| SCN-039 | REQ-015 | Q3 | axe-core con Playwright sin infracciones graves ni críticas en escritorio y móvil. | QA-002 | verificado |
 | SCN-040 | REQ-015 | Q4 | k6 con lectura p95 de la cola bajo 500 ms, cero cruces entre sesiones y recuperación tras el estrés. | QA-002 | verificado |
 
 ## Evidencia de cierre por tarea

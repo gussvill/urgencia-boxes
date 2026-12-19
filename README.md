@@ -15,7 +15,7 @@ Servicio para la urgencia de un hospital ficticio. Registra los eventos de cada 
 | `docs/aws.md` | Publicación en AWS, costos, reversión y desmontaje |
 | `docs/trazabilidad.md` | Los 15 requisitos y los 40 escenarios con sus casos de prueba y su evidencia |
 | `docs/imagenes.md` | Inventario de las imágenes que se construyen, se ejecutan y se publican |
-| `qa/accessibility/manual-review.md` | Guía de la revisión manual de accesibilidad |
+| `qa/accessibility/manual-review.md` | Guía para revisar la accesibilidad a mano |
 | `docs/defensa.md` | Guion de la defensa con sus comandos |
 
 ## Inicio rápido
@@ -88,7 +88,7 @@ export URGENCY_OFFICIAL_EXAMPLES=<ruta del archivo de ejemplos de aceptación>
 
 QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker. Sus pilas son proyectos Compose propios en un puerto local que elige Docker, así que no ocupan el 8080; los recorridos de consola de `e2eTest` sí lo usan:
 
-- `accessibilityTest` ejecuta axe-core con `@axe-core/playwright` en el navegador de `e2eTest`, en escritorio y en un teléfono, sobre cinco estados de la consola y con un control negativo. Falla ante una violación grave o crítica. La revisión manual con teclado, lector de pantalla, zoom y un teléfono físico sigue `qa/accessibility/manual-review.md`.
+- `accessibilityTest` ejecuta axe-core con `@axe-core/playwright` en el navegador de `e2eTest`, en escritorio y en un teléfono, sobre cinco estados de la consola y con un control negativo. Falla ante una violación grave o crítica. Lo que solo puede revisar una persona está en `qa/accessibility/manual-review.md` y no se ha hecho (ver «Limitaciones reales»).
 - `loadTest` lee las colas de dos turnos ficticios aislados con diez lectores de k6 durante 60 s medidos, y `stressTest` sube a 10, 20 y 30 lectores durante 30 s cada vez mientras se escribe y exige que diez lectores recuperen los mismos umbrales. Necesitan `k6` en el `PATH`.
 - Las tres comparten una sola corrida de unos 300 s sobre una pila propia (`qa/isolated/shared.py`), que la compilación lanza en segundo plano en cuanto están listos los JAR y la consola. Pedir una sola de ellas ejecuta la corrida completa. Las fallas distribuidas (`qa/isolated/distributed.py`) corren igual, unos 300 s más sobre otra pila, y `e2eTest` las espera al final.
 - Los informes JUnit quedan en `build/suite-reports` y el detalle de cada corrida, en `build/qa/isolated`.
@@ -235,7 +235,7 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 - Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
 - Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
 - La publicación en AWS está preparada y revisada, pero no desplegada.
-- `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. El teclado, el lector de pantalla, el zoom y un teléfono físico los revisa una persona con la guía `qa/accessibility/manual-review.md`.
+- `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. Ninguna persona probó la consola con un lector de pantalla ni en un teléfono físico. El teclado, el tacto, el ancho de 320 píxeles y el zoom de 200 % los recorren pruebas automatizadas en un navegador de escritorio (`e2eTest`). `qa/accessibility/manual-review.md` dice cómo hacer esas revisiones.
 - Los tiempos de `loadTest` y `stressTest` valen para una sola máquina con Compose. No miden la publicación en AWS.
 
 ## Diferencias con el contrato
