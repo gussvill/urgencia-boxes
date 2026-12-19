@@ -35,7 +35,7 @@ El catálogo de verificación acumula las pruebas de cada tarea y sus dependenci
 
 MSG-001 añade `integrationTest` (descrita en `docs/mensajeria.md`): ejecuta las clases de `app` con la etiqueta `integration`, hoy `KafkaDeliveryTest` con un broker Kafka y una base de datos PostgreSQL reales, y necesita Docker. `./gradlew test` no la ejecuta.
 
-QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker, y levantan sus propios proyectos Compose en un puerto local que elige Docker, así que no ocupan el 8080:
+QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker. Sus pilas son proyectos Compose propios en un puerto local que elige Docker, así que no ocupan el 8080; los recorridos de consola de `e2eTest` sí lo usan:
 
 - `accessibilityTest` ejecuta axe-core con `@axe-core/playwright` en el navegador de `e2eTest`, en escritorio y en un teléfono, sobre cinco estados de la consola y con un control negativo. Falla ante una violación grave o crítica. La revisión manual con teclado, lector de pantalla, zoom y un teléfono físico sigue `qa/accessibility/manual-review.md`.
 - `loadTest` lee las colas de dos turnos ficticios aislados con diez lectores de k6 durante 60 s medidos, y `stressTest` sube a 10, 20 y 30 lectores durante 30 s cada vez mientras se escribe y exige que diez lectores recuperen los mismos umbrales. Necesitan `k6` en el `PATH`.

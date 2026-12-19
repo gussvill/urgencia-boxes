@@ -1,9 +1,8 @@
 import info.solidsoft.gradle.pitest.PitestPluginExtension
 import info.solidsoft.gradle.pitest.PitestTask
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
@@ -148,9 +147,9 @@ subprojects {
         // A rehearsal instance has four CPUs. Each mutated class runs in a fresh, short-lived minion JVM, so the
         // client compiler and the serial collector start it faster than the defaults.
         threads.set(4)
-        // The three services run PIT at the same time (pitestServices), so a test may take several times what it took
-        // alone. A mutant counts as timed out only past three times its normal time plus ten seconds: a reviewed
-        // survivor never becomes TIMED_OUT because the machine is busy, which would leave its review stale.
+        // PIT runs beside other suites, so a test may take several times what it took alone. A mutant counts as timed
+        // out only past three times its normal time plus ten seconds: a reviewed survivor never becomes TIMED_OUT
+        // because the machine is busy, which would leave its review stale.
         timeoutFactor.set(java.math.BigDecimal("3.0"))
         timeoutConstInMillis.set(10_000)
         jvmArgs.set(listOf("-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"))
@@ -245,8 +244,8 @@ project(":beds").tasks.matching { it.name == "pitest" }.configureEach { mustRunA
 //   its warnings when it ends, prints none: they say nothing about the product.
 val controlTasks = controlledTests.map { it.name }.toSet()
 subprojects {
-    tasks.withType<info.solidsoft.gradle.pitest.PitestTask>().configureEach {
-        val output = java.io.ByteArrayOutputStream()
+    tasks.withType<PitestTask>().configureEach {
+        val output = ByteArrayOutputStream()
         standardOutput = output
         errorOutput = output
         isIgnoreExitValue = true
@@ -307,7 +306,7 @@ kover {
 // command of this project keeps its output and gives it in one piece when it ends (see TaskOutput). A command that
 // failed prints at once and fails the task.
 tasks.withType<Exec>().configureEach {
-    val output = java.io.ByteArrayOutputStream()
+    val output = ByteArrayOutputStream()
     standardOutput = output
     errorOutput = output
     isIgnoreExitValue = true
@@ -346,7 +345,7 @@ abstract class WebCoverage @Inject constructor(private val exec: ExecOperations)
 
     @TaskAction
     fun run() {
-        val output = java.io.ByteArrayOutputStream()
+        val output = ByteArrayOutputStream()
         val result = exec.exec {
             workingDir(web.get().asFile)
             commandLine("npm", "run", "test:coverage")
@@ -697,7 +696,7 @@ tasks.register("e2eTest") {
     dependsOn(":app:bootJar", ":assignments:bootJar", ":beds:bootJar", webCheck, startDistributedFaults)
     // Every suite that starts the product publishes 127.0.0.1:8080. This one goes last of them and of the suites of the
     // shared stack, so the faults started early in the background have the most time to end before it waits for them.
-    mustRunAfter("startupTest", "securityTest", "newmanTest", "contractTest", "stressTest")
+    mustRunAfter("startupTest", "securityTest", "infrastructureTest", "newmanTest", "contractTest", "stressTest")
     // It also goes after PIT, whose four minions would take the CPUs of the browser while its waits run.
     mustRunAfter(":app:pitest", ":assignments:pitest", ":beds:pitest")
     usesService(backgroundSuites)
@@ -713,7 +712,7 @@ tasks.register("e2eTest") {
         val startedAt = System.nanoTime()
         // The reports of an earlier build never stand for this one.
         reports.forEach { it.delete() }
-        val output = java.io.ByteArrayOutputStream()
+        val output = ByteArrayOutputStream()
         val console = run.exec.exec {
             environment("URGENCY_PREBUILT", "true")
             commandLine(
@@ -727,7 +726,7 @@ tasks.register("e2eTest") {
             isIgnoreExitValue = true
         }
         val faults = background.get().finish("distributed")
-        val merged = java.io.ByteArrayOutputStream()
+        val merged = ByteArrayOutputStream()
         val merge = run.exec.exec {
             commandLine(
                 "python3", "-B", "qa/isolated/report.py", "merge", "build/suite-reports/e2eTest.xml",
@@ -774,109 +773,12 @@ tasks.register("architectureTest") {
     dependsOn(":app:architectureTest", ":assignments:architectureTest", ":beds:architectureTest")
 }
 
-/** One run of PIT as its pitest task would start it. Its output is kept until the three runs have ended. */
-class PitRun(
-    val path: String,
-    private val record: File,
-    private val main: String,
-    private val classes: List<File>,
-    private val words: List<String>,
-    private val options: List<String>,
-    private val java: String,
-    private val directory: File,
-    private val variables: Map<String, Any>,
-) {
-    val output = ByteArrayOutputStream()
-
-    /** Runs it to the end and returns the seconds it took. */
-    fun start(exec: ExecOperations): Long {
-        val begun = System.nanoTime()
-        exec.javaexec {
-            mainClass.set(main)
-            classpath(classes)
-            args(words)
-            jvmArgs(options)
-            executable = java
-            workingDir = directory
-            environment(variables)
-            standardOutput = output
-            errorOutput = output
-        }
-        return (System.nanoTime() - begun) / 1_000_000_000
-    }
-
-    /** Writes the whole output to its record and returns the statistics PIT prints at its end. */
-    fun keep(): List<String> {
-        val text = output.toString(Charsets.UTF_8)
-        record.parentFile.mkdirs()
-        record.writeText(text)
-        return text.lines().dropWhile { it != "- Statistics" }.drop(2).takeWhile { it.startsWith(">>") }
-    }
-
-    /** The whole output, for a run that failed. */
-    fun whole(): String = output.toString(Charsets.UTF_8)
-}
-
-/** What a task of this script needs to start other programs while it runs. */
-interface ProgramLauncher {
-    @get:Inject
-    val exec: ExecOperations
-}
-
-// QA-001: PIT of the three services at the same time. Each run is the one its own pitest task would start: the same
-// arguments, built by the plugin from the pitest block of the service, the same launcher, classpath and JVM. The plugin
-// only builds them in its private argumentsForPit, which is read here; a version of the plugin without it fails the
-// build. A run of PIT waits mostly for its slowest class, so three of them at once take about as long as the slowest
-// one. The whole output of each run goes to pit.log in the report directory of its service. When the three have ended,
-// the log of the build shows the statistics of each one, or the whole output of a run that failed: the log a
-// measurement keeps is only its last 64 KiB, and the tables of each mutator would push the first tasks out of it.
-val servicePits = listOf("app", "assignments", "beds").map { project(":$it").tasks.named<PitestTask>("pitest") }
-val pitestServices = tasks.register("pitestServices") {
-    group = "verification"
-    description = "Run PIT on the three services at the same time, each as its pitest task would"
-    // What each pitest task needs before it runs, without the pitest tasks themselves.
-    dependsOn(provider { servicePits.map { it.get().taskDependencies } })
-    val launcher = objects.newInstance<ProgramLauncher>()
-    doNotTrackState("The reports are judged by mutationTest, which always runs again")
-    doLast {
-        val arguments = PitestTask::class.java.getDeclaredMethod("argumentsForPit").apply { isAccessible = true }
-        // Everything is read from the pitest tasks on this thread, which holds the locks of their projects.
-        val runs = servicePits.map { it.get() }.map { pit ->
-            PitRun(
-                pit.path, pit.reportDir.get().file("pit.log").asFile,
-                pit.mainClass.get(), pit.launchClasspath.files.toList(),
-                (arguments.invoke(pit) as List<*>).map { it.toString() },
-                pit.mainProcessJvmArgs.orNull?.takeIf { it.isNotEmpty() } ?: pit.jvmArgs.orEmpty(),
-                pit.javaLauncher.get().executablePath.asFile.absolutePath, pit.workingDir, pit.environment.toMap(),
-            )
-        }
-        val pool = Executors.newFixedThreadPool(runs.size)
-        val ended = try {
-            runs.map { run -> pool.submit<Long> { run.start(launcher.exec) } }.map { runCatching { it.get() } }
-        } finally {
-            pool.shutdown()
-        }
-        runs.zip(ended).forEach { (run, seconds) ->
-            val statistics = run.keep()
-            val failure = seconds.exceptionOrNull()
-            if (failure == null) {
-                println("> PIT ${run.path}: ended in ${seconds.getOrThrow()} s, all its output in build/reports/pitest")
-                statistics.forEach(::println)
-            } else {
-                println("> PIT ${run.path}: failed: ${failure.cause?.message ?: failure.message}")
-                print(run.whole())
-            }
-        }
-        ended.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw GradleException("PIT failed", it.cause ?: it) }
-    }
-}
-
 // QA-001: PIT on the three services, then the gate that accepts only detected or reviewed mutants.
 tasks.register<Exec>("mutationTest") {
     group = "verification"
     description = "Run PIT on the rules and boundaries of the three services and the controlled changes, and gate the " +
         "undetected mutants against qa/mutation/reviewed.tsv"
-    dependsOn(pitestServices, controlledTests)
+    dependsOn(":app:pitest", ":assignments:pitest", ":beds:pitest", controlledTests)
     inputs.file("qa/mutation/reviewed.tsv")
     inputs.file("qa/mutation/controls.json")
     inputs.file("qa/mutation/gate.py")
