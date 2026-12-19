@@ -28,7 +28,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 ./dev down    # detiene los contenedores y conserva los datos
 ```
 
-La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión, «Iniciar otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y la vista «Casos» ejecuta cada criterio con su evidencia. El caso «jornada» queda bloqueado en este arranque, porque necesita el archivo oficial del día (ver «Limitaciones reales»).
+La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión. En «Escenarios», «Otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y «Casos» ejecuta cada criterio con su evidencia. El caso «jornada» queda bloqueado en este arranque, porque necesita el archivo oficial del día (ver «Limitaciones reales»).
 
 ## Verificación local
 
