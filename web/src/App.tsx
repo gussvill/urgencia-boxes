@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { Refusal } from './components/CommandStatus'
-import { ShiftHeader } from './components/ShiftHeader'
 import { Workspace } from './components/Workspace'
 import { ShiftContext, useShift, useSnapshot } from './state/context'
 import { createShift, type State } from './state/shift'
@@ -33,13 +32,15 @@ function Console() {
     request()
   }
 
+  const heading = (
+    <>
+      <h1 ref={title} tabIndex={-1}>Consola de urgencia</h1>
+      <p>Usa solo datos ficticios.</p>
+    </>
+  )
   return (
-    <main>
-      <header>
-        <h1 ref={title} tabIndex={-1}>Consola de urgencia</h1>
-        <p>Usa solo datos ficticios.</p>
-        {state.phase === 'open' && <ShiftHeader goToTitle={() => title.current?.focus()} />}
-      </header>
+    <main className={state.phase === 'open' ? 'console' : 'gate'}>
+      {state.phase === 'open' ? <Workspace goToTitle={() => title.current?.focus()}>{heading}</Workspace> : <header>{heading}</header>}
       {state.phase === 'starting' && <p>Cargando el turno.</p>}
       {state.phase === 'unreachable' && (
         <div className="panel">
@@ -48,7 +49,6 @@ function Console() {
         </div>
       )}
       {state.phase === 'closed' && <Closed state={state} open={() => ask(shift.openSession)} />}
-      {state.phase === 'open' && <Workspace />}
       <div role="log" aria-label="Novedades" className="visually-hidden">
         {news.map(({ id, text }) => <p key={id}>{text}</p>)}
       </div>

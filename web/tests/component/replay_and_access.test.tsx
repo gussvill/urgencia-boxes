@@ -168,7 +168,11 @@ describe('A1 and A2 · keyboard and screen reader', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'PAC-101' }))
   })
 
-  it('takes the focus to the queue when the focused visit leaves it', async () => {
+  it.each([
+    ['its row has the focus', false],
+    ['its detail has the focus, as on a narrow screen', true],
+  ])('takes the focus to the queue when a visit leaves it and %s', async (_, matches) => {
+    vi.stubGlobal('matchMedia', () => ({ matches }))
     const { service, user } = await openConsole(example.atTheLimit)
     await user.click(screen.getByRole('button', { name: 'PAC-103' }))
     service.shift = shift(10, { time: '11:00:00', items: example.atTheLimit.queue.items.slice(1) })

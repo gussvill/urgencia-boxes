@@ -407,7 +407,7 @@ describe('Console over the running product', () => {
     await goTo(page, 'Cola')
     await seen(text(page, 'Nadie espera triage.'))
     await page.evaluate(() => {
-      const shown = () => [...document.querySelectorAll('main > header, main > section')].some((part) => part.textContent.includes('PAC-905'))
+      const shown = () => [...document.querySelectorAll('main > header, main > .content')].some((part) => part.textContent.includes('PAC-905'))
       window.previousShiftShown = shown()
       new MutationObserver(() => { if (shown()) window.previousShiftShown = true })
         .observe(document.body, { subtree: true, childList: true, characterData: true })
@@ -675,6 +675,38 @@ describe('Console over the running product', () => {
     assert.equal(sent.length, 1)
     const queue = await read(context, 'queue')
     assert.deepEqual([queue.items.length, queue.items[0].boxStatus, queue.pendingOperations], [1, 'reserved', []])
+  })
+
+  journey('W4 W5 finds a visit with the keyboard and asks from the queue for the box of the one to call now', async (context) => {
+    const page = await openShift(context)
+    await startShift(page, 'Ejemplo aislado de las 11:05')
+    await seen(page.getByRole('region', { name: 'Llamar ahora PAC-103', exact: true }))
+    await goTo(page, 'Camas')
+    await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
+    await button(page, 'Aplicar el modo').click()
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Éxito'))
+
+    await page.keyboard.press('Control+K')
+    await page.keyboard.type('pac-102')
+    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row.slice(0, 2)), [['4', 'PAC-102']]))
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Backspace')
+    await eventually(async () => assert.equal((await rows(page, 'Cola de espera')).length, 4))
+
+    const sent = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/dispatches')) sent.push(request.url())
+    })
+    await button(page, 'Solicitar box para PAC-103').dblclick()
+    // The block moves to the next visit only because the service announces another one.
+    await seen(page.getByRole('region', { name: 'Llamar ahora PAC-104', exact: true }), slow)
+    await eventually(async () => {
+      const { items, nextEligibleVisitId } = await read(context, 'queue')
+      const reserved = items.filter(({ boxStatus }) => boxStatus === 'reserved').map(({ patientId }) => patientId)
+      const next = items.find(({ visitId }) => visitId === nextEligibleVisitId)
+      assert.deepEqual([reserved, next?.patientId], [['PAC-103'], 'PAC-104'])
+    }, slow)
+    assert.equal(sent.length, 1)
   })
 
   journey('W6 goes through the outage, the pause, two hours, the restore and the explicit resume', async (context) => {

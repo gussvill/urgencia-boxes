@@ -8,7 +8,7 @@ export async function openConsole(shift: Shift) {
   const service = new Service(shift)
   const user = userEvent.setup()
   render(<App />)
-  await screen.findByRole('table', { name: 'Cola de espera' })
+  await screen.findByRole('navigation', { name: 'Vistas' })
   return { service, user }
 }
 

@@ -30,12 +30,16 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
 
   it('keeps the position of every visit when a filter hides the others', async () => {
     const { user } = await openConsole(example.atElevenOhFive)
-    const filter = screen.getByRole('combobox', { name: 'Mostrar' })
-    await user.selectOptions(filter, 'Con exceso')
+    const filters = within(screen.getByRole('group', { name: 'Mostrar' }))
+    expect(filters.getAllByRole('button').map((filter) => filter.textContent)).toEqual([
+      'Todas 4', 'Con exceso 3', 'Dentro del objetivo 1', 'Escaladas 1',
+    ])
+    await user.click(filters.getByRole('button', { name: 'Con exceso 3' }))
+    expect(filters.getByRole('button', { name: 'Con exceso 3' }).getAttribute('aria-pressed')).toBe('true')
     expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101'])
-    await user.selectOptions(filter, 'Dentro del objetivo')
+    await user.click(filters.getByRole('button', { name: 'Dentro del objetivo 1' }))
     expect(rows('Cola de espera').map((cells) => cells.slice(0, 2))).toEqual([['4', 'PAC-102']])
-    expect(screen.getByText('4 visitas en espera en todo el turno')).toBeTruthy()
+    expect(filters.getByRole('button', { name: 'Todas 4' })).toBeTruthy()
   })
 
   it('keeps the selected visit and the focus when the order changes', async () => {

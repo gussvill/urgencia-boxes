@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { isPartial } from '../lib/news'
 import { showInstant } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
@@ -8,13 +8,15 @@ import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
 import { Confirmation, Facts } from './parts'
 
+export interface SwitcherHandle {
+  /** Asks for another shift with this one already chosen. Nothing changes until the person confirms. */
+  ask: (scenario: Scenario) => void
+}
+
 /** Which shift is on the screen, how recent it is and what can replace it. */
-export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
+export function ShiftHeader({ switcher }: { switcher: Ref<SwitcherHandle> }) {
   const shift = useShift()
-  const open = useOpenShift()
-  const id = useId()
-  const { run, lost, changedElsewhere, unresolved } = open
-  const { runId, origin, queue } = run
+  const { run: { runId, origin, queue } } = useOpenShift()
   return (
     <>
       <div className="shift">
@@ -26,11 +28,23 @@ export function ShiftHeader({ goToTitle }: { goToTitle: () => void }) {
           ]}
         />
         <button type="button" className="secondary" onClick={() => void shift.refresh()}>Actualizar</button>
-        <RunSwitcher key={runId} />
+        <RunSwitcher key={runId} ref={switcher} />
       </div>
       {origin === 'unknown' && (
         <p className="hint">Esta pestaña no inició el turno y el servicio no informa si viene de un ejemplo.</p>
       )}
+    </>
+  )
+}
+
+/** What the person has to know before trusting the view below. */
+export function ShiftNotices({ goToTitle }: { goToTitle: () => void }) {
+  const shift = useShift()
+  const id = useId()
+  const { run, lost, changedElsewhere, unresolved } = useOpenShift()
+  const { queue } = run
+  return (
+    <>
       {isPartial(run) && (
         <p className="notice">
           El servicio todavía no termina de procesar el archivo. La cola y las alertas pueden estar incompletas.
@@ -76,9 +90,9 @@ const scenarios = [
   { name: 'saturation', label: 'Ejemplo de saturación', about: 'Un turno de ejemplo para observar las alertas.' },
 ] as const
 
-type Scenario = (typeof scenarios)[number]['name']
+export type Scenario = (typeof scenarios)[number]['name']
 
-function RunSwitcher() {
+function RunSwitcher({ ref }: { ref: Ref<SwitcherHandle> }) {
   const shift = useShift()
   const open = useOpenShift()
   const id = useId()
@@ -91,6 +105,14 @@ function RunSwitcher() {
   })
   const block = blockOf(open, 'open', command.busy)
   const stopped = Boolean(block) || command.busy
+
+  useImperativeHandle(ref, () => ({
+    ask(wanted) {
+      if (stopped) return trigger.current?.focus()
+      setScenario(wanted)
+      setAsking(true)
+    },
+  }))
 
   function leave() {
     setAsking(false)
