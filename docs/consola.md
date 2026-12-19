@@ -1,8 +1,25 @@
 # Consola de urgencia
 
-La consola opera el turno activo de la sesión: cola, eventos, reloj, alertas, importación de archivos, camas, recuperación, actividad y casos. Muestra lo que responde el servicio de Urgencia y no lo recalcula. El orden de la cola, la categoría efectiva, las esperas, los excesos, la siguiente visita elegible, las alertas y los rechazos llegan en las respuestas.
+La consola opera el turno activo de la sesión. Muestra lo que responde el servicio de Urgencia y no lo recalcula. El orden de la cola, la categoría efectiva, las esperas, los excesos, la siguiente visita elegible, las alertas y los rechazos llegan en las respuestas.
 
 Las pruebas de componente simulan el servicio en la frontera HTTP. Las de extremo a extremo usan el producto completo.
+
+## Recorrido
+
+La consola tiene cuatro lugares y dos herramientas. Los lugares están en la navegación «Vistas», que en una pantalla angosta queda al pie; cada lugar recuerda la última parte que se vio.
+
+| Lugar | Partes |
+| --- | --- |
+| Cola | Plano, Lista y Horizonte: tres dibujos de la misma cola |
+| Boxes | En uso, Solicitudes y Recuperación |
+| Avisos | Alertas y Actividad |
+| Escenarios | Casos, Archivo y Otro turno |
+
+Las herramientas «Registrar» (los eventos) y «Reloj» se abren desde cualquier lugar, en un panel al costado que en una pantalla angosta cubre el lugar. Escape o su botón cierran el panel y devuelven el foco al control que lo abrió. El borrador de un evento se conserva al cerrar el panel y al cambiar de lugar.
+
+- **Plano.** Es lo primero que muestra la cola. Se lee como el recorrido de una persona: a la izquierda quien espera triage, al centro una sala por categoría y a la derecha los boxes en uso. En cada sala las personas van en el orden del servicio, con su número arriba y abajo el tiempo que les queda hasta su objetivo o, con un signo más, el que ya lo pasó. El color nunca va solo: el atraso lleva el signo, la siguiente visita elegible una flecha, la que subió de categoría una flecha hacia arriba y la que tiene una solicitud de box una cama. Pulsar a una persona abre su detalle, o prepara su triage si todavía lo espera. Quien tiene un box reservado sigue en su sala, porque aún espera, y el box dice para quién es. Los tiempos del plano omiten los segundos desde el primer minuto; el detalle, la Lista y los lectores de pantalla tienen el tiempo completo. Solo se dibujan los boxes con una persona o con una reserva, porque el servicio no informa cuáles están libres. En una pantalla ancha, la lista «En orden de llamado» acompaña al plano; en una angosta las salas van una debajo de otra, desde la más urgente, y las vacías no se muestran.
+- **Lista.** Una tabla con todos los datos de cada visita en texto, agrupada por categoría, y al costado las visitas que pasan su objetivo en la próxima hora.
+- **Horizonte.** Cada visita a un lado o al otro de la línea de su objetivo, según lo que le queda o lo que lleva de atraso. En una pantalla angosta son tres tramos de tiempo.
 
 ## Contrato
 
@@ -34,13 +51,13 @@ npm run contract
 ## Comportamiento
 
 - **Turnos.** Cada lectura recuerda el turno para el que se pidió. Su respuesta se descarta si ese turno ya no es el activo o si trae una revisión anterior a la visible. Si otra página de la sesión cambia el turno, la consola lo avisa y detiene las acciones, también los reenvíos, hasta que la persona decide. La excepción es el reenvío de una acción que abre un turno (iniciar otro turno, importar un archivo o ejecutar un caso): su consulta avisa que el turno activo puede ser el que abrió la acción, y reenviarla con su clave devuelve ese turno o abre uno nuevo que reemplaza al activo. Iniciar otro turno o importar un archivo pide confirmación.
-- **Cola.** Arriba, «Llamar ahora» nombra la siguiente visita elegible que informa el servicio, con su categoría, su espera y su objetivo, y pide su box. Es la misma solicitud de la vista «Camas», con las mismas reglas. Si nadie es elegible dice por qué: la pausa, la protección abierta o la falta de una visita elegible. La tabla se filtra, se busca por paciente con Ctrl o Comando más K desde cualquier vista y se recorre con las flechas arriba y abajo. Ni el filtro ni la búsqueda cambian la posición de una visita. La barra de cada espera marca el objetivo y repite lo que ya dice el texto. En una pantalla angosta cada visita es una tarjeta. Un turno sin visitas ofrece registrar una llegada, ver un ejemplo, que pide confirmación, o importar un archivo.
+- **Cola.** Arriba, «Llamar ahora» nombra la siguiente visita elegible que informa el servicio, con su categoría, su espera y su objetivo, y pide su box. Es la misma solicitud de «Solicitudes», en Boxes, con las mismas reglas. Si nadie es elegible dice por qué: la pausa, la protección abierta o la falta de una visita elegible. Los tres dibujos se filtran, se buscan por paciente con Ctrl o Comando más K desde cualquier lugar y se recorren con las flechas. Ni el filtro ni la búsqueda cambian la posición de una visita; en el Plano, quien no coincide queda en su lugar sin color y deja de ser un control. El anillo de cada visita se llena hasta su objetivo y repite lo que ya dice el texto. Un turno sin visitas ofrece registrar una llegada, ver un ejemplo, que pide confirmación, o importar un archivo.
 - **Tipo de turno.** La cabecera distingue la operación en vivo, los ejemplos aislados, los casos de los criterios (también la jornada, que queda bloqueada si el despliegue no entrega el archivo del día) y la reproducción de un archivo. El contrato no informa qué escenario inició un turno, por lo que cada pestaña recuerda los que abrió. Una pestaña que no abrió el turno muestra "No informado por el servicio".
 - **Acciones.** Hay una acción a la vez. Mientras una no tiene resultado conocido, la consola no inicia otra ni cambia de turno, tampoco para mostrar el que abrió otra página, porque la acción pudo aplicarse a ese turno. Cada acción nueva lleva su propia clave de idempotencia. Si se pierde la respuesta, la consola conserva la clave y el contenido, pide consultar el estado y solo entonces ofrece reenviar la misma acción.
 - **Errores.** Se muestran en español según el código del servicio, junto con ese código y su referencia. Un campo inválido recibe el foco y la región de anuncios dice que la acción no se envió. Sin conexión quedan visibles los últimos datos con su revisión, y las lecturas se espacian hasta 30 segundos.
 - **Importación.** Antes de enviar se revisan el tamaño, la cantidad de líneas, la codificación UTF-8 y que cada línea sea un objeto JSON. Los campos los valida el servicio. Como su error no trae línea ni campo, la consola compara el archivo con el contrato después del rechazo y señala lo que no cumple. La fecha sin zona es el formato del archivo del desafío, y así lo dice. Mientras el servicio procesa el archivo, la cabecera avisa que la cola y las alertas pueden estar incompletas.
 - **Reproducción.** Es de solo lectura. Los cortes de las 12:00 y las 18:37 llegan ya calculados y cambiar entre ellos no pide datos.
-- **Camas, recuperación y casos.** Las vistas «Camas», «Recuperación» y «Casos» siguen las mismas reglas de acción única, clave propia y consulta antes de reenviar. «Casos» no depende de un turno: abre uno nuevo y lo deja activo. Lo que hace cada una está en `docs/operacion.md`.
+- **Boxes, recuperación y casos.** «Solicitudes», «Recuperación» y «Casos» siguen las mismas reglas de acción única, clave propia y consulta antes de reenviar. «Casos» no depende de un turno: abre uno nuevo y lo deja activo. Lo que hace cada una está en `docs/operacion.md`.
 - **Lectura accesible.** Hay una sola región de anuncios: una nueva cabeza de cola, un ascenso, una alerta, una respuesta que tarda más de 2 segundos o el resultado de una acción se anuncian una vez. El paso del tiempo no se anuncia. Todos los estados tienen texto.
 
 ## Pruebas de componente
@@ -65,6 +82,7 @@ Las pruebas solo reemplazan `fetch`. Cada solicitud y cada respuesta simulada se
 | W2 | `scn_003_repeated_event.test.tsx` | Dos líneas aceptadas, un rechazo, un duplicado y una visita en cola |
 | W3 | `w3_import_errors.test.tsx` | Archivos rechazados, corrección y reintento |
 | W4 | `scn_001`, `scn_002`, `scn_007` y `w4_queue_desk.test.tsx` | Reloj, ascenso y alertas, la visita que se llama primero y su solicitud única, la búsqueda, las flechas y el turno sin visitas |
+| W4 | `w4_places.test.tsx` | El Plano, el Horizonte y la lista de quienes vencen en la próxima hora, en pantalla ancha y angosta, la búsqueda, los paneles de las herramientas con su foco y las alertas |
 | W5 | `w5_boxes.test.tsx` | Simulador, una sola solicitud de box por clic, reserva reconocida una vez, duda con alerta, capacidad agotada, bloqueos y respuestas perdidas |
 | W6 | `w6_recovery.test.tsx` | Caída, pausa y protección como estados distintos, dos horas de reloj con avisos, eventos durante la caída, conciliación y reanudación explícita |
 | W7 | `w7_cases.test.tsx` | Cada caso desde la consola, evidencia, repetición sin mezclar ejecuciones, comparación, exportación, caso bloqueado y respuestas perdidas |
@@ -90,21 +108,22 @@ El caso de SCN-036 prueba de punta a punta la protección abierta tras un reinic
 | SCN-007 | Alerta de la quinta visita en C3, su repetición una hora después y la que completa un ascenso |
 | Ejemplos | Escenario `queue`: la cola y las alertas de las 11:05 tal como las carga el servicio, y una atención iniciada desde el detalle. Escenario `saturation`: su alerta de las 10:55 y la siguiente a las 11:55 |
 | SCN-032 | Otra página abre un turno: la consola lo avisa, detiene las acciones y lo muestra cuando la persona lo pide. Una lectura del turno anterior que llega después no cambia el turno visible. Un evento sin respuesta no se reenvía al turno que abrió la otra página |
-| Visita completa | Alta y hospitalización desde las acciones preparadas en la cola |
+| Visita completa | Triage preparado desde la cola, y alta y hospitalización desde los boxes en uso |
+| W4 y W5 | El Plano es lo primero que se ve: cada persona en la sala de su categoría, la siguiente marcada, el detalle y el triage preparado desde ahí, y el box reservado con el nombre de quien lo espera |
 | W5 | Con el simulador en «Éxito», tres clics seguidos sobre «Solicitar el siguiente box» envían una sola solicitud, con un intento, y la visita queda con su reserva |
-| W5 y W7, CA5 | El caso CA5 desde la consola contra el simulador del producto: tres intentos, dos reintentos, reserva confirmada con su titular y sin aviso de pendiente. La vista Camas, la Actividad y el historial del servicio dicen lo mismo |
+| W5 y W7, CA5 | El caso CA5 desde la consola contra el simulador del producto: tres intentos, dos reintentos, reserva confirmada con su titular y sin aviso de pendiente. Solicitudes, Actividad y el historial del servicio dicen lo mismo |
 | W5 y W7, CA6 | El caso CA6 desde la consola: tres intentos, duda pendiente con un solo aviso, sin cierre ofrecido y con las mismas cifras en pantalla y en el servicio |
 | W6 | Caída, pausa, avance de dos horas con su aviso, llegada durante la pausa, restauración, conciliación y reanudación explícita. Los tres indicadores cambian por separado y coinciden con lo que informa el servicio |
-| W7 | CA1 a CA4 y R7 desde la vista Casos, cada uno con sus comprobaciones iguales a la evidencia del servicio. La jornada queda bloqueada con su motivo. Repetir CA1 abre otra ejecución y la primera se sigue leyendo con su evidencia. Comparación de ejecuciones y exportación |
+| W7 | CA1 a CA4 y R7 desde Casos, cada uno con sus comprobaciones iguales a la evidencia del servicio. La jornada queda bloqueada con su motivo. Repetir CA1 abre otra ejecución y la primera se sigue leyendo con su evidencia. Comparación de ejecuciones y exportación |
 | Importación | Archivo inválido sin cambio de turno, corrección y envío, y archivo con exactamente 2 MiB y 5000 líneas |
 | Reproducción | Misma evidencia después de recargar, y rechazo de un evento que llega a una reproducción abierta en otra página |
 | Borrador | Texto, foco y cursor conservados mientras el turno cambia |
-| Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados en las ocho vistas |
+| Acceso | Recorrido solo con teclado y foco visible, y ancho de 320 px y zoom al 200 % sin controles tapados en los tres dibujos de la cola, el detalle de una visita, todas las partes y las dos herramientas |
 | SCN-010 | Dos recorridos completos: uno solo con teclado (Tab, Mayús+Tab, Enter, Escape, flechas y tipeo, sin ningún clic) y otro con toques en una pantalla de 320 px. Cada uno abre el turno, registra una llegada y un triage escribiendo sus campos, mueve el reloj por segundos, por paso y hasta una hora, activa la caída y el modo «Sin conexión» del simulador, pausa, restaura, concilia y reanuda con su confirmación, y ejecuta CA1 a CA6. Después de cada acción compara la pantalla con la API y con los valores que dan los criterios, escritos en la prueba |
 
 Cada caso comprueba además que la página no viole la política de contenido, no falle en un script y no pida nada a otro servidor.
 
-La consola no ofrece los escenarios `retry` ni `outage` al iniciar un turno. Los fallos del simulador se configuran en la vista Camas, la caída en la vista Recuperación y los casos CA5 y CA6 en la vista Casos. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
+La consola no ofrece los escenarios `retry` ni `outage` al iniciar un turno. Los fallos del simulador se configuran en Solicitudes, la caída en Recuperación y los casos CA5 y CA6 se ejecutan en Casos. La jornada completa usa el archivo del desafío, que no está en el repositorio. Su comprobación hasta las 18:37 requiere ese archivo en una ruta privada.
 
 ## Límites conocidos
 

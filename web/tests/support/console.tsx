@@ -3,27 +3,54 @@ import userEvent from '@testing-library/user-event'
 import { App } from '../../src/App'
 import { Service, type Shift } from './service'
 
+type User = ReturnType<typeof userEvent.setup>
+type Layout = 'Plano' | 'Lista' | 'Horizonte'
+
+/** Chooses how the queue is drawn. The table has every datum as text, so most of the tests read it. */
+export const seeQueueAs = (user: User, layout: Layout) =>
+  user.click(within(screen.getByRole('group', { name: 'Ver la cola como' })).getByRole('button', { name: layout }))
+
 /** Opens the console on a session that already has a shift, as after a reload of the page. */
-export async function openConsole(shift: Shift) {
+export async function openConsole(shift: Shift, layout: Layout = 'Lista') {
   const service = new Service(shift)
   const user = userEvent.setup()
   render(<App />)
   await screen.findByRole('navigation', { name: 'Vistas' })
+  if (layout !== 'Plano') await seeQueueAs(user, layout)
   return { service, user }
 }
 
-type User = ReturnType<typeof userEvent.setup>
+/** Each part of the console with its place. */
+const places = {
+  Cola: 'Cola',
+  'En uso': 'Boxes',
+  Solicitudes: 'Boxes',
+  Recuperación: 'Boxes',
+  Alertas: 'Avisos',
+  Actividad: 'Avisos',
+  Casos: 'Escenarios',
+  Archivo: 'Escenarios',
+  'Otro turno': 'Escenarios',
+} as const
 
-type View = 'Cola' | 'Eventos' | 'Archivo' | 'Reloj y alertas' | 'Camas' | 'Recuperación' | 'Actividad' | 'Casos'
-
-export async function goTo(user: User, view: View) {
-  await user.click(within(screen.getByRole('navigation', { name: 'Vistas' })).getByRole('button', { name: view }))
+/** Goes to a part of the console as a person does: first its place, then the part. */
+export async function goTo(user: User, part: keyof typeof places) {
+  const place = places[part]
+  await user.click(within(screen.getByRole('navigation', { name: 'Vistas' })).getByRole('button', { name: place }))
+  if (part === 'Cola') return
+  await user.click(within(screen.getByRole('group', { name: `Partes de ${place}` })).getByRole('button', { name: part }))
 }
 
-/** The visible text of every row of a table, cell by cell. */
+/** Opens a tool of the side, unless it is already open. */
+export async function openTool(user: User, tool: 'Registrar' | 'Reloj') {
+  const opener = screen.getByRole('button', { name: tool })
+  if (opener.getAttribute('aria-expanded') !== 'true') await user.click(opener)
+}
+
+/** The visible text of every row of a table, cell by cell. The heading of a group of rows is not one of them. */
 export function rows(name: string): string[][] {
   const [, ...body] = within(screen.getByRole('table', { name })).getAllByRole('row')
-  return body.map((row) => [...row.children].map((cell) => cell.textContent ?? ''))
+  return body.filter((row) => within(row).queryAllByRole('cell').length > 0).map((row) => [...row.children].map((cell) => cell.textContent ?? ''))
 }
 
 /** The texts of one column, found by its heading. */
@@ -38,6 +65,10 @@ export async function fill(user: User, label: string, value: string) {
   const field = screen.getByRole('textbox', { name: label })
   await user.clear(field)
   if (value) await user.type(field, value)
+}
+
+export async function pickCategory(user: User, category: string) {
+  await user.click(within(screen.getByRole('group', { name: 'Categoría' })).getByRole('radio', { name: new RegExp(`^${category} `) }))
 }
 
 /** Everything that the live region has announced so far. */
@@ -68,10 +99,10 @@ export async function changeElsewhere(user: User, service: Service, other: Shift
 export const explanationOf = (control: HTMLElement) =>
   document.getElementById(control.getAttribute('aria-describedby')?.split(' ').at(-1) ?? '')?.textContent
 
-/** The alerts in the order of the screen, or none when the list is empty. */
-export function alerts(): (string | null)[] {
-  const list = screen.queryByRole('list', { name: 'Alertas del turno' })
-  return list ? within(list).getAllByRole('listitem').map((item) => item.textContent) : []
+/** The alerts from the first one to the last one, whatever place is visible, or none when there is no list. */
+export function alerts(): string[] {
+  const items = document.querySelectorAll('[aria-label="Alertas del turno"] > li > div')
+  return [...items].map((item) => [...item.children].map((part) => part.textContent).join(' · ')).toReversed()
 }
 
 /** The terms of a region with the text next to each one. */
@@ -84,6 +115,7 @@ export const lastResult = () => within(screen.getByRole('region', { name: 'Últi
 export const kindOfShift = () => screen.getByText('Tipo de turno').nextElementSibling?.textContent
 
 export async function startShift(user: User, name: 'Turno vacío' | 'Ejemplo aislado de las 11:05' | 'Ejemplo de saturación') {
+  await goTo(user, 'Otro turno')
   await user.click(screen.getByRole('button', { name: 'Iniciar otro turno' }))
   await user.click(screen.getByRole('radio', { name }))
   await user.click(screen.getByRole('button', { name: 'Iniciar este turno' }))

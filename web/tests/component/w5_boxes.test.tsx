@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
 import { boxShift, dispatchOf, withQueue } from '../support/boxes'
-import { announced, column, explanationOf, goTo, openConsole, rows } from '../support/console'
+import { announced, column, explanationOf, goTo, openConsole, openTool, rows } from '../support/console'
 import { answer, LostAnswer, refusal, type Shift } from '../support/service'
 import { shift, waiting } from '../support/shift'
 
@@ -22,7 +22,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
     })
     service.on('readDispatch', () => answer(200, dispatchOf('enProceso')))
     const release = service.hold('startDispatch')
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     const button = request()
     expect(indicator('Siguiente visita elegible')).toBe('PAC-103, C2')
     await user.click(button)
@@ -44,7 +44,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
   it('shows the attempts, the answer and the holder of a reservation, and tells it once', async () => {
     const { service, user } = await openConsole(boxShift(6, 'processing'))
     service.on('readDispatch', () => answer(200, dispatchOf('confirmada')))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     service.shift = boxShift(7, 'reserved')
     await user.click(screen.getByRole('button', { name: 'Actualizar' }))
     await waitFor(() =>
@@ -57,7 +57,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
   it('keeps a doubt as a pending visit with its alert, and offers no definitive closure', async () => {
     const { service, user } = await openConsole(boxShift(6, 'processing'))
     service.on('readDispatch', () => answer(200, dispatchOf('incierta')))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     service.shift = boxShift(7, 'uncertain')
     await user.click(screen.getByRole('button', { name: 'Actualizar' }))
     const alert = 'Pendiente de box · PAC-103 · 16-12-2026 01:00:20'
@@ -69,7 +69,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
     // The visit stays in the queue, without a box, and cannot ask for another one while the doubt lasts.
     await goTo(user, 'Cola')
     expect(column('Cola de espera', 'Box')).toEqual(['Pendiente de box'])
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     expect(request().getAttribute('aria-disabled')).toBe('true')
     expect(explanationOf(request())).toBe('Ninguna visita es elegible para pedir un box ahora.')
   })
@@ -82,7 +82,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
       service.shift = later
       return answer(200, { now: later.queue.simulatedAt, revision: 8 })
     })
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(screen.getByRole('button', { name: 'Avanzar 2 horas' }))
     await screen.findByText('El reloj del turno marca 16-12-2026 03:05:00.')
     expect(service.requests('advanceClock')[0]?.body).toEqual({ seconds: 7200 })
@@ -90,8 +90,8 @@ describe('W5 · the next box, with its attempts and its answer', () => {
     // The page restarts and the doubt is still there. Reading it orders nothing.
     cleanup()
     render(<App />)
-    await screen.findByRole('table', { name: 'Cola de espera' })
-    await goTo(user, 'Camas')
+    await screen.findByRole('group', { name: 'Plano de la urgencia' })
+    await goTo(user, 'Solicitudes')
     await waitFor(() => expect(rows('Solicitudes de box')[0]?.[3]).toBe(uncertain))
     expect(service.requests('startDispatch')).toHaveLength(0)
 
@@ -109,7 +109,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
   it('does not infer an absence or an outage from a missing capacity, and the visit may ask again', async () => {
     const { service, user } = await openConsole(boxShift(7, 'no_capacity'))
     service.on('readDispatch', () => answer(200, dispatchOf('sinCapacidad')))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await waitFor(() =>
       expect(rows('Solicitudes de box')).toEqual([
         ['op-1', 'PAC-103', '1', 'Sin capacidad informada por Camas. No prueba que no exista una reserva anterior.', pendingHolder, 'Sin aviso'],
@@ -127,7 +127,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
     ['a queue without an eligible visit', () => shift(1), 'Ninguna visita es elegible para pedir un box ahora.'],
   ])('asks for no box in %s and says why', async (_name, build, reason) => {
     const { service, user } = await openConsole(build())
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     expect(request().getAttribute('aria-disabled')).toBe('true')
     expect(explanationOf(request())).toBe(reason)
     await user.click(request())
@@ -143,7 +143,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
       service.shift = withQueue(boxShift(6, 'free'), { simulationMode: mode })
       return answer(200, { mode })
     })
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     expect(indicator('Modo actual')).toBe('Normal')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Modo del simulador' }), label)
     // Choosing does not send anything: the mode changes when the person applies it.
@@ -156,12 +156,12 @@ describe('W5 · the next box, with its attempts and its answer', () => {
 
   it('keeps the chosen mode while the person visits another view', async () => {
     const { service, user } = await openConsole(boxShift(5, 'free'))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Modo del simulador' })
     await user.selectOptions(select, 'Respuesta perdida')
     await goTo(user, 'Cola')
     window.dispatchEvent(new Event('resize'))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     expect(select.value).toBe('lost_reply')
     expect(service.requests('urgenciaSetSimulation')).toHaveLength(0)
   })
@@ -172,7 +172,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
       service.shift = withQueue(boxShift(6, 'free'), { simulationMode: 'offline' })
       throw new LostAnswer()
     })
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Modo del simulador' }), 'Sin conexión')
     await user.click(screen.getByRole('button', { name: 'Aplicar el modo' }))
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
@@ -184,7 +184,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
   it('tells when the simulator did not change after a lost answer, and repeats it with the same key', async () => {
     const { service, user } = await openConsole(boxShift(5, 'free'))
     service.on('urgenciaSetSimulation', () => { throw new LostAnswer() })
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Modo del simulador' }), 'Sin capacidad')
     await user.click(screen.getByRole('button', { name: 'Aplicar el modo' }))
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
@@ -203,7 +203,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
     const { service, user } = await openConsole(boxShift(5, 'free'))
     service.on('startDispatch', () => { throw new LostAnswer() })
     service.on('readDispatch', () => answer(200, dispatchOf('enProceso')))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await screen.findByText('No sabemos si el servicio aplicó esta acción.')
     expect(request().getAttribute('aria-disabled')).toBe('true')
@@ -234,7 +234,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
       throw new LostAnswer()
     })
     service.on('readDispatch', () => answer(200, dispatchOf('enProceso')))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
     await screen.findByText(/^El servicio registró op-1 desde tu envío\. Si es la tuya, da la acción por terminada\./)
@@ -249,7 +249,7 @@ describe('W5 · the next box, with its attempts and its answer', () => {
       service.shift = boxShift(6, 'free')
       throw new LostAnswer()
     })
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
     await screen.findByText(/La revisión pasó de 5 a 6: si la solicitud original no llegó, el servicio la rechazará por desactualizada y no reservará nada\./)
@@ -262,7 +262,7 @@ describe('I1 to I3 · a page that fell behind', () => {
     // Another page moved the shift while this one kept the revision 5.
     service.shift = boxShift(6, 'free')
     service.on('startDispatch', () => refusal(409, 'stale_dispatch'))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await screen.findByText(
       'La cola cambió desde la revisión que ves, o el turno activo es otro. La solicitud no se aplicó ni reservó nada: revisa la cola y vuelve a pedir el siguiente box.',
@@ -276,7 +276,7 @@ describe('I1 to I3 · a page that fell behind', () => {
     const { service, user } = await openConsole(boxShift(5, 'free'))
     service.shift = boxShift(6, 'free')
     service.on('startDispatch', () => refusal(409, 'stale_dispatch'))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await screen.findByText('Código stale_dispatch')
     service.on('startDispatch', () => {
@@ -300,7 +300,7 @@ describe('I1 to I3 · a page that fell behind', () => {
   ])('explains the refusal %s of the service', async (code, text) => {
     const { service, user } = await openConsole(boxShift(5, 'free'))
     service.on('startDispatch', () => refusal(409, code))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.click(request())
     await screen.findByText(text)
     expect(screen.getByText(`Código ${code}`)).toBeTruthy()

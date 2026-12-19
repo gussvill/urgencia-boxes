@@ -18,7 +18,7 @@ export async function eventually(check, patience = 10_000) {
 }
 
 export const button = (scope, name) => scope.getByRole('button', { name, exact: true })
-/** The five views stay mounted, so a text may also be in a hidden one. */
+/** The places and their parts stay mounted, so a text may also be in a hidden one. */
 export const text = (scope, content) => scope.getByText(content, { exact: true }).filter({ visible: true })
 export const seen = (locator, timeout = 10_000) => locator.waitFor({ state: 'visible', timeout })
 
@@ -69,17 +69,62 @@ export async function openShift(context) {
   return page
 }
 
-export async function goTo(page, view) {
-  await button(page.getByRole('navigation', { name: 'Vistas' }), view).click()
-  await seen(page.getByRole('heading', { name: view, exact: true, level: 2 }))
+/** Each part of the console with the place where it is. */
+const places = {
+  Cola: 'Cola',
+  'En uso': 'Boxes',
+  Solicitudes: 'Boxes',
+  Recuperación: 'Boxes',
+  Alertas: 'Avisos',
+  Actividad: 'Avisos',
+  Casos: 'Escenarios',
+  Archivo: 'Escenarios',
+  'Otro turno': 'Escenarios',
 }
+export const parts = Object.keys(places)
+/** The tools of the side, with the title that each one shows once it is open. */
+export const tools = { Registrar: 'Registrar un evento', Reloj: 'Reloj del turno' }
+
+const click = (target) => target.click()
+const isPressed = async (control) => (await control.getAttribute('aria-pressed')) === 'true'
+
+/** Goes to the place of a part and then to the part, with the given way to press a control. */
+async function walkTo(page, part, layout, press) {
+  const place = places[part]
+  assert.ok(place, `The console has no part ${part}`)
+  await press(button(page.getByRole('navigation', { name: 'Vistas' }), place), place)
+  await seen(page.getByRole('heading', { name: place, exact: true, level: 2 }))
+  const [group, option] = part === 'Cola' ? ['Ver la cola como', layout] : [`Partes de ${place}`, part]
+  const choice = button(page.getByRole('group', { name: group, exact: true }), option)
+  if (!(await isPressed(choice))) await press(choice, option)
+  assert.equal(await isPressed(choice), true, `${option} is not the visible part`)
+}
+
+/** Opens a tool of the side unless it is open. On a narrow screen, what covers the side closes before. */
+async function openToolWith(page, tool, press) {
+  const opener = button(page, tool)
+  if ((await opener.getAttribute('aria-expanded')) === 'true') return
+  if (await opener.evaluate((control) => control.closest('[inert]') !== null)) {
+    const close = page.getByRole('button', { name: /^Cerrar (el detalle|registrar un evento|reloj del turno)$/ })
+    await press(close.filter({ visible: true }), 'the button that closes the panel')
+  }
+  await press(opener, tool)
+  await seen(page.getByRole('heading', { name: tools[tool], exact: true, level: 2 }))
+}
+
+/** The table has every datum of the queue as text, so it is the layout that the journeys read unless they ask for another. */
+export const goTo = (page, part, layout = 'Lista') => walkTo(page, part, layout, click)
+export const openTool = (page, tool) => openToolWith(page, tool, click)
+
+export const chooseCategory = (page, category) =>
+  page.getByRole('group', { name: 'Categoría', exact: true }).getByRole('radio', { name: new RegExp(`^${category} `) }).check()
 
 /** Fills the form of events. A value that is not given keeps what the form proposes. */
 export async function draft(page, { type, patient, category, box, time, id }) {
-  await goTo(page, 'Eventos')
+  await openTool(page, 'Registrar')
   await page.getByLabel('Tipo de evento', { exact: true }).selectOption({ label: type })
   await page.getByLabel('Paciente', { exact: true }).fill(patient)
-  if (category) await page.getByLabel('Categoría', { exact: true }).selectOption({ label: category })
+  if (category) await chooseCategory(page, category)
   if (box) await page.getByLabel('Box', { exact: true }).fill(box)
   if (time) await page.getByLabel('Fecha y hora del turno', { exact: true }).fill(`2026-12-16 ${time}`)
   if (id) await page.getByLabel('Identificador del evento', { exact: true }).fill(id)
@@ -95,7 +140,7 @@ export async function record(page, event, expected = `Aceptado: ${event.type.toL
 }
 
 export async function advanceUntil(page, time) {
-  await goTo(page, 'Reloj y alertas')
+  await openTool(page, 'Reloj')
   await page.getByLabel('Avanzar hasta', { exact: true }).fill(`2026-12-16 ${time}`)
   await button(page, 'Avanzar hasta esa hora').click()
   await seen(text(page, `El reloj del turno marca 16-12-2026 ${time}.`))
@@ -118,12 +163,13 @@ export async function importFile(page, content, patience) {
 }
 
 export async function startShift(page, scenario) {
+  await goTo(page, 'Otro turno')
   await button(page, 'Iniciar otro turno').click()
   await page.getByRole('radio', { name: scenario, exact: true }).check()
   await button(page, 'Iniciar este turno').click()
 }
 
-/** Chooses a case in the cases view and runs it once the person confirms. */
+/** Chooses a case in its part and runs it once the person confirms. */
 export async function runCase(page, title) {
   await goTo(page, 'Casos')
   await page.getByRole('radio', { name: title, exact: true }).check()
@@ -134,16 +180,24 @@ export async function runCase(page, title) {
 export const evidenceOf = (page, caseId, number) =>
   page.getByRole('region', { name: `Evidencia de ${caseId}, ejecución ${number}`, exact: true })
 
-/** What the visible view shows next to the name of a fact. */
+/** What the visible part shows next to the name of a fact. */
 export const factOf = (page, name) =>
   page.getByText(name, { exact: true }).filter({ visible: true }).locator('xpath=following-sibling::*[1]')
 
+/** The rows of a table with their cells. The title of a group of rows has no cell and is not one of them. */
 export const rows = (page, name) =>
-  page.getByRole('table', { name, exact: true }).locator('tbody tr')
+  page.getByRole('table', { name, exact: true }).locator('tbody tr:has(td)')
     .evaluateAll((found) => found.map((row) => [...row.cells].map((cell) => cell.textContent.trim())))
 
-export const alerts = (page) =>
-  page.getByRole('list', { name: 'Alertas del turno' }).getByRole('listitem').allTextContents()
+/** The alerts as a person reads them, from the first one to the last one. The screen shows the last one first. */
+export const alerts = async (page) =>
+  (await page.getByRole('list', { name: 'Alertas del turno' }).getByRole('listitem').locator('> div')
+    .evaluateAll((found) => found.map((alert) => [...alert.children].map((part) => part.textContent.trim()).join(' · ')))).reverse()
+
+/** The boxes of a list, En atención or Reservados, with who has each one. */
+export const boxes = (page, name) =>
+  page.getByRole('list', { name, exact: true }).getByRole('listitem')
+    .evaluateAll((found) => found.map((box) => [box.querySelector('header strong'), box.querySelector('.who')].map((part) => part.textContent.trim())))
 
 export const factsOf = (scope, nth = 0) =>
   scope.locator('dl').nth(nth).evaluate((list) =>
@@ -157,13 +211,18 @@ export async function read(context, path) {
   return answer.json()
 }
 
+/** Whether a control draws the focus, on itself or on the area around it that it makes pressable. */
+const showsFocus = (target) => target.evaluate((control) => {
+  const area = getComputedStyle(control, '::after')
+  return getComputedStyle(control).outlineStyle !== 'none' || (area.content !== 'none' && area.outlineStyle !== 'none')
+})
+
 /** Moves the focus with the keyboard only, and fails when the control cannot be reached or does not show the focus. */
 export async function tabTo(page, role, name, key = 'Tab') {
   const target = page.getByRole(role, { name, exact: true })
   for (let pressed = 0; pressed < 60; pressed += 1) {
     if (await target.evaluate((control) => control === document.activeElement)) {
-      const outline = await target.evaluate((control) => getComputedStyle(control).outlineStyle)
-      assert.notEqual(outline, 'none', `${name} does not show the focus`)
+      assert.ok(await showsFocus(target), `${name} does not show the focus`)
       return
     }
     await page.keyboard.press(key)
@@ -179,18 +238,25 @@ export async function reach(page, target, name) {
   for (let pressed = 0; pressed < 60; pressed += 1) {
     const step = await target.evaluate((control) => {
       const focused = document.activeElement ?? document.body
-      if (control === focused) return getComputedStyle(control).outlineStyle === 'none' ? 'hidden' : 'here'
+      if (control === focused) return 'here'
       return focused.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab'
     })
-    if (step === 'here') return
-    assert.notEqual(step, 'hidden', `${name} does not show the focus`)
+    if (step === 'here') {
+      assert.ok(await showsFocus(target), `${name} does not show the focus`)
+      return
+    }
     await page.keyboard.press(step)
   }
   assert.fail(`The keyboard does not reach ${name}`)
 }
 
-const viewButton = (page, view) => button(page.getByRole('navigation', { name: 'Vistas' }), view)
-const heading = (page, view) => page.getByRole('heading', { name: view, exact: true, level: 2 })
+const heading = (page, name) => page.getByRole('heading', { name, exact: true, level: 2 })
+/** The ways to press a control without a mouse. */
+const pressKey = (page) => async (target, name) => {
+  await reach(page, target, name)
+  await page.keyboard.press('Enter')
+}
+const tap = (target) => target.tap()
 
 /**
  * Operates the console with the keyboard alone: Tab and Shift+Tab to a control, Enter on it, the arrows in a list and
@@ -220,11 +286,8 @@ export const keyboard = {
     await this.press(page, 'button', 'Abrir turno')
     await seen(heading(page, 'Cola'))
   },
-  async goTo(page, view) {
-    await reach(page, viewButton(page, view), view)
-    await page.keyboard.press('Enter')
-    await seen(heading(page, view))
-  },
+  goTo: (page, part) => walkTo(page, part, 'Lista', pressKey(page)),
+  openTool: (page, tool) => openToolWith(page, tool, pressKey(page)),
   async write(page, label, content) {
     await reach(page, page.getByLabel(label, { exact: true }), label)
     await page.keyboard.press('Control+A')
@@ -244,10 +307,20 @@ export const keyboard = {
     }
     assert.fail(`The arrows do not leave ${label} on ${option}`)
   },
-  /** A group of radios has one stop for Tab, the chosen one, and the arrows move the choice inside the group. */
+  /**
+   * A group of radios has one stop for Tab, the chosen one, and the arrows move the choice inside the group. When none
+   * is chosen, the stop is the first one and the space bar chooses it.
+   */
   async pick(page, label) {
     const radio = page.getByRole('radio', { name: label, exact: true })
-    await reach(page, radio.locator('xpath=ancestor::fieldset[1]').locator('input[type="radio"]:checked'), label)
+    const group = radio.locator('xpath=ancestor::fieldset[1]').locator('input[type="radio"]')
+    const chosen = group.and(page.locator(':checked'))
+    if (await chosen.count() > 0) {
+      await reach(page, chosen, label)
+    } else {
+      await reach(page, group.first(), label)
+      await page.keyboard.press('Space')
+    }
     for (let pressed = 0; pressed < 10 && !(await radio.isChecked()); pressed += 1) await page.keyboard.press('ArrowDown')
     assert.equal(await radio.isChecked(), true, `The arrows do not choose ${label}`)
   },
@@ -280,10 +353,8 @@ export const touch = {
     await this.press(page, 'button', 'Abrir turno')
     await seen(heading(page, 'Cola'))
   },
-  async goTo(page, view) {
-    await viewButton(page, view).tap()
-    await seen(heading(page, view))
-  },
+  goTo: (page, part) => walkTo(page, part, 'Lista', tap),
+  openTool: (page, tool) => openToolWith(page, tool, tap),
   async write(page, label, content) {
     const field = page.getByLabel(label, { exact: true })
     await field.tap()
@@ -302,14 +373,18 @@ export const touch = {
   },
 }
 
-/** The visible controls whose centre belongs to another element, after scrolling to each one. */
+/**
+ * The controls that a person can use now and whose centre belongs to another element, after scrolling to each one. What
+ * is under an open panel is inert, and the label of a control is also a way to press it.
+ */
 export const covered = (page) => page.evaluate(() =>
   [...document.querySelectorAll('main button, main input, main select')]
-    .filter((control) => control.checkVisibility())
+    .filter((control) => control.checkVisibility() && !control.closest('[inert]'))
     .filter((control) => {
       control.scrollIntoView({ block: 'center', inline: 'center' })
       const { x, y, width, height } = control.getBoundingClientRect()
-      return !control.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      const found = document.elementFromPoint(x + width / 2, y + height / 2)
+      return ![control, ...(control.labels ?? [])].some((part) => part.contains(found))
     })
     .map((control) => control.textContent || control.id))
 

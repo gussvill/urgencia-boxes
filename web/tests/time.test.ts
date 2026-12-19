@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { instantOf, secondsBetween, showDuration, showInstant, wallText } from '../src/lib/time'
+import { after, instantOf, secondsBetween, showBriefly, showDuration, showInstant, showTime, wallText } from '../src/lib/time'
 
 describe('the times of the shift', () => {
+  it('writes a duration in a few letters without rounding it up', () => {
+    expect([0, 59, 60, 3599, 3600, 4139, 15539].map(showBriefly)).toEqual(['0 s', '59 s', '1 min', '59 min', '1 h', '1 h 8', '4 h 18'])
+  })
+
   it('shows an instant with the clock of the service zone, whatever offset it carries', () => {
     expect(showInstant('2026-12-16T11:00:01-03:00')).toBe('16-12-2026 11:00:01')
     expect(showInstant('2026-12-16T14:00:01Z')).toBe('16-12-2026 11:00:01')
@@ -10,12 +14,21 @@ describe('the times of the shift', () => {
 
   it.each([
     [0, '0 min'],
-    [59, '0 min 59 s'],
+    [59, '59 s'],
     [60, '1 min'],
-    [14400, '240 min'],
-    [14401, '240 min 1 s'],
+    [7500, '2 h 5 min'],
+    [14400, '4 h'],
+    [14401, '4 h 1 s'],
   ])('shows %i seconds without rounding', (seconds, expected) => {
     expect(showDuration(seconds)).toBe(expected)
+  })
+
+  it('drops from a time the date of the same day and the seconds that are zero, and nothing else', () => {
+    const now = '2026-12-16T12:00:00-03:00'
+    expect(showTime('2026-12-16T11:05:00-03:00', now)).toBe('11:05')
+    expect(showTime('2026-12-16T11:05:01-03:00', now)).toBe('11:05:01')
+    expect(showTime('2026-12-15T23:59:00-03:00', now)).toBe('15-12-2026 23:59:00')
+    expect(showTime(after(now, 90), now)).toBe('12:01:30')
   })
 
   it('turns the text of the form into an instant with the offset of that day, and back', () => {

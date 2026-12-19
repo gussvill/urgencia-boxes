@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
-import { announced, chooseFile, column, fill, goTo, importChosen, jsonl, lastResult, openConsole, startShift } from '../support/console'
+import { announced, chooseFile, column, fill, goTo, importChosen, jsonl, lastResult, openConsole, openTool, startShift } from '../support/console'
 import { answer, csrfMark, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift } from '../support/shift'
 
@@ -12,7 +12,7 @@ const noMoreShifts = 'Se alcanzó el límite de turnos de la sesión. La acción
 describe('W8 · slow answers and lost connection', () => {
   it('keeps the data, the draft and the focus while the service is away, and says since which revision', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-9')
     const field = screen.getByRole('textbox', { name: 'Paciente' })
     service.on('readQueue', () => { throw new LostAnswer() })
@@ -78,7 +78,7 @@ describe('W8 · slow answers and lost connection', () => {
       return answer(200, { now: example.oneSecondLater.queue.simulatedAt, revision: 10 })
     })
     const release = service.hold('advanceClock')
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     const button = screen.getByRole('button', { name: 'Avanzar 1 segundo' })
     await user.click(button)
     await screen.findByText('Enviando. El servicio todavía no confirma la acción.')
@@ -122,7 +122,7 @@ describe('W8 · slow answers and lost connection', () => {
       service.shift = example.oneSecondLater
       throw new LostAnswer()
     })
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
     expect(await screen.findByText(/^El reloj marcaba 16-12-2026 11:00:00 y ahora marca 16-12-2026 11:00:01\./)).toBeTruthy()
@@ -136,7 +136,7 @@ describe('W8 · slow answers and lost connection', () => {
     service.csrfToken = csrfMark.renewed
     service.on('recordEvent', ({ csrfToken }) =>
       csrfToken === csrfMark.renewed ? answer(200, { outcome: 'accepted', reason: null }) : refusal(403, 'csrf_rejected'))
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     await screen.findByText(renewed)
@@ -150,7 +150,7 @@ describe('W8 · slow answers and lost connection', () => {
   ])('explains the limit %s', async (code, seconds, expected) => {
     const { service, user } = await openConsole(shift(0))
     service.on('recordEvent', () => answer(429, { code }, seconds ? { 'Retry-After': seconds } : {}))
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     expect(await screen.findByText(expected)).toBeTruthy()
@@ -162,6 +162,7 @@ describe('W8 · slow answers and lost connection', () => {
     await startShift(user, 'Ejemplo de saturación')
     expect(await screen.findByText(noMoreShifts)).toBeTruthy()
     expect(screen.getByText('Código run_quota')).toBeTruthy()
+    await goTo(user, 'Cola')
     expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
     expect(service.requests('startScenario')).toHaveLength(1)
   })
@@ -205,6 +206,6 @@ describe('W8 · slow answers and lost connection', () => {
     await screen.findByText('El servicio no está disponible.')
     service.on('getBootstrap', () => answer(200, { csrfToken: 'csrf', runId: 'run-1', revision: 9 }))
     await user.click(screen.getByRole('button', { name: 'Reintentar' }))
-    expect(await screen.findByRole('table', { name: 'Cola de espera' })).toBeTruthy()
+    expect(await screen.findByRole('group', { name: 'Plano de la urgencia' })).toBeTruthy()
   })
 })

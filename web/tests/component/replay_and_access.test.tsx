@@ -2,9 +2,10 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
-import { announced, column, facts, fill, goTo, kindOfShift, openConsole, rows, startShift } from '../support/console'
+import { announced, column, facts, fill, goTo, kindOfShift, openConsole, openTool, rows, startShift } from '../support/console'
 import { answer } from '../support/service'
 import { at, example, imported, shift, snapshots, waiting } from '../support/shift'
+import { widthOf } from '../support/width'
 
 describe('W8 · A1 to A3 · the replay of a file after a reload', () => {
   async function openReplay() {
@@ -73,13 +74,13 @@ describe('W8 · A1 to A3 · the replay of a file after a reload', () => {
 
   it('blocks events and clock with a reason and offers a live shift', async () => {
     const { service, user } = await openReplay()
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     const advance = screen.getByRole('button', { name: 'Avanzar 1 segundo' })
     expect(advance.getAttribute('aria-disabled')).toBe('true')
     expect(document.getElementById(advance.getAttribute('aria-describedby') ?? '')?.textContent)
       .toBe('La reproducción es de solo lectura. Inicia otro turno para operar.')
     await user.click(advance)
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar llegada' }))
     expect(service.requests('advanceClock')).toHaveLength(0)
@@ -117,16 +118,16 @@ describe('W8 · A1 to A3 · the replay of a file after a reload', () => {
 describe('A1 and A2 · keyboard and screen reader', () => {
   it('moves between the views with the keyboard and takes the focus to the new view', async () => {
     const { user } = await openConsole(example.atTheLimit)
-    const button = screen.getByRole('button', { name: 'Reloj y alertas' })
+    const button = screen.getByRole('button', { name: 'Boxes' })
     button.focus()
     await user.keyboard('{Enter}')
     expect(button.getAttribute('aria-current')).toBe('page')
-    expect(document.activeElement?.textContent).toBe('Reloj y alertas')
+    expect(document.activeElement?.textContent).toBe('Boxes')
     expect(document.activeElement?.tagName).toBe('H2')
     await user.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'En uso' }))
     await user.tab({ shift: true })
-    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'En uso' }))
   })
 
   it('has one live region, and the clock and the waits stay out of it', async () => {
@@ -160,19 +161,19 @@ describe('A1 and A2 · keyboard and screen reader', () => {
   })
 
   it('takes the focus to the detail on a narrow screen and returns it to the row', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    vi.stubGlobal('matchMedia', widthOf('narrow'))
     const { user } = await openConsole(example.atTheLimit)
     await user.click(screen.getByRole('button', { name: 'PAC-101' }))
     expect(screen.getByRole('region', { name: 'Detalle de PAC-101' }).contains(document.activeElement)).toBe(true)
-    await user.click(screen.getByRole('button', { name: 'Volver a la fila' }))
+    await user.click(screen.getByRole('button', { name: 'Cerrar el detalle' }))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'PAC-101' }))
   })
 
   it.each([
-    ['its row has the focus', false],
-    ['its detail has the focus, as on a narrow screen', true],
-  ])('takes the focus to the queue when a visit leaves it and %s', async (_, matches) => {
-    vi.stubGlobal('matchMedia', () => ({ matches }))
+    ['its row has the focus', 'wide'],
+    ['its detail has the focus, as on a narrow screen', 'narrow'],
+  ] as const)('takes the focus to the queue when a visit leaves it and %s', async (_, width) => {
+    vi.stubGlobal('matchMedia', widthOf(width))
     const { service, user } = await openConsole(example.atTheLimit)
     await user.click(screen.getByRole('button', { name: 'PAC-103' }))
     service.shift = shift(10, { time: '11:00:00', items: example.atTheLimit.queue.items.slice(1) })

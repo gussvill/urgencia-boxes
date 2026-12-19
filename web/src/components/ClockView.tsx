@@ -1,6 +1,5 @@
 import { useId, useRef, useState, type RefObject } from 'react'
 import { limits, type Clock } from '../api/contract'
-import { alertText } from '../lib/labels'
 import { instantOf, secondsBetween, showInstant } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
 import { blockOf, reachesAnotherRun } from '../state/shift'
@@ -15,11 +14,11 @@ const steps = [
   { seconds: 7200, label: 'Avanzar 2 horas' },
 ]
 
-/** Moves the clock of the shift. The raises and the alerts that follow are the answer of the service. */
+/** Moves the clock of the shift. The raises and the alerts that follow are the answer of the service, next to this tool. */
 export function ClockView() {
   const shift = useShift()
   const open = useOpenShift()
-  const { alerts, queue: { simulatedAt } } = open.run
+  const { simulatedAt } = open.run.queue
   const blockId = useId()
   const secondsField = useRef<HTMLInputElement>(null)
   const untilField = useRef<HTMLInputElement>(null)
@@ -79,40 +78,29 @@ export function ClockView() {
 
   const state = { 'aria-disabled': Boolean(block) || command.busy, 'aria-describedby': block ? blockId : undefined }
   return (
-    <div className="columns">
-      <div className="panel">
-        <div className="actions">
-          {steps.map((step) => (
-            <button key={step.seconds} type="button" {...state} onClick={() => advance(step.seconds)}>{step.label}</button>
-          ))}
-        </div>
-        <form className="inline" noValidate onSubmit={(event) => { event.preventDefault(); advanceSeconds() }}>
-          <Field label="Segundos" hint="Por ejemplo 299." error={errors.seconds}>
-            {(field) => <input {...field} ref={secondsField} inputMode="numeric" autoComplete="off" value={seconds} onChange={(event) => setSeconds(event.target.value)} />}
-          </Field>
-          <button type="submit" {...state}>Avanzar segundos</button>
-        </form>
-        <form className="inline" noValidate onSubmit={(event) => { event.preventDefault(); advanceUntil() }}>
-          <Field label="Avanzar hasta" hint="AAAA-MM-DD HH:MM:SS, hora de Santiago." error={errors.until}>
-            {(field) => <input {...field} ref={untilField} autoComplete="off" value={until} onChange={(event) => setUntil(event.target.value)} />}
-          </Field>
-          <button type="submit" {...state}>Avanzar hasta esa hora</button>
-        </form>
-        {block && <p id={blockId} className="notice">{block}</p>}
-        <CommandStatus command={command} blockId={block && blockId} />
-        {reached && <p className="result">{`El reloj del turno marca ${showInstant(reached)}.`}</p>}
+    <>
+      <p className="now">{showInstant(simulatedAt)}</p>
+      <p className="hint">El reloj solo avanza cuando tú lo mueves.</p>
+      <div className="steps">
+        {steps.map((step) => (
+          <button key={step.seconds} type="button" className="secondary" {...state} onClick={() => advance(step.seconds)}>{step.label}</button>
+        ))}
       </div>
-      <section className="panel">
-        <h3 id="alerts">Alertas del turno</h3>
-        {alerts.items.length === 0 ? <p>El turno no tiene alertas.</p> : (
-          <ol aria-labelledby="alerts">
-            {alerts.items.map((alert) => {
-              const text = alertText(alert)
-              return <li key={text}>{text}</li>
-            })}
-          </ol>
-        )}
-      </section>
-    </div>
+      <form className="inline" noValidate onSubmit={(event) => { event.preventDefault(); advanceSeconds() }}>
+        <Field label="Segundos" hint="Por ejemplo 299." error={errors.seconds}>
+          {(field) => <input {...field} ref={secondsField} inputMode="numeric" autoComplete="off" value={seconds} onChange={(event) => setSeconds(event.target.value)} />}
+        </Field>
+        <button type="submit" {...state}>Avanzar segundos</button>
+      </form>
+      <form className="inline" noValidate onSubmit={(event) => { event.preventDefault(); advanceUntil() }}>
+        <Field label="Avanzar hasta" hint="AAAA-MM-DD HH:MM:SS, hora de Santiago." error={errors.until}>
+          {(field) => <input {...field} ref={untilField} autoComplete="off" value={until} onChange={(event) => setUntil(event.target.value)} />}
+        </Field>
+        <button type="submit" {...state}>Avanzar hasta esa hora</button>
+      </form>
+      {block && <p id={blockId} className="notice">{block}</p>}
+      <CommandStatus command={command} blockId={block && blockId} />
+      {reached && <p className="result">{`El reloj del turno marca ${showInstant(reached)}.`}</p>}
+    </>
   )
 }

@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Alert } from '../../src/api/contract'
-import { alerts, announced, column, fill, goTo, openConsole } from '../support/console'
+import { alerts, announced, column, fill, goTo, openConsole, openTool } from '../support/console'
 import { answer } from '../support/service'
 import { at, escalatedTo, shift, waiting } from '../support/shift'
 
@@ -13,7 +13,8 @@ describe('SCN-007 · W4 · saturation alerts', () => {
   it('S1 · shows the alerts of 10:55 and 11:55, announces each one once and deduces none', async () => {
     // Five visits in category 3 and no alert in the answer: the console must not raise one by itself.
     const { service, user } = await openConsole(shift(1, { time: '10:55:00', items: visits(5, 300) }))
-    await goTo(user, 'Reloj y alertas')
+    await goTo(user, 'Alertas')
+    await openTool(user, 'Reloj')
     expect(screen.getByText('El turno no tiene alertas.')).toBeTruthy()
 
     const [first, second] = [saturation('10:55:00'), saturation('11:55:00')]
@@ -27,13 +28,13 @@ describe('SCN-007 · W4 · saturation alerts', () => {
       return answer(200, { now: service.shift?.queue.simulatedAt, revision: service.shift?.queue.revision })
     })
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
-    await waitFor(() => expect(alerts()).toEqual(['Saturación · 16-12-2026 10:55:00']))
+    await waitFor(() => expect(alerts()).toEqual(['Saturación · 10:55']))
     await fill(user, 'Segundos', '3598')
     await user.click(screen.getByRole('button', { name: 'Avanzar segundos' }))
     await screen.findByText('El reloj del turno marca 16-12-2026 11:54:59.')
-    expect(alerts()).toEqual(['Saturación · 16-12-2026 10:55:00'])
+    expect(alerts()).toEqual(['Saturación · 10:55'])
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
-    await waitFor(() => expect(alerts()).toEqual(['Saturación · 16-12-2026 10:55:00', 'Saturación · 16-12-2026 11:55:00']))
+    await waitFor(() => expect(alerts()).toEqual(['Saturación · 10:55', 'Saturación · 11:55']))
 
     expect(service.requests('advanceClock').map((request) => request.body)).toEqual([{ seconds: 1 }, { seconds: 3598 }, { seconds: 1 }])
     expect(announced().filter((text) => text?.startsWith('Alerta: Saturación'))).toEqual([
@@ -49,10 +50,10 @@ describe('SCN-007 · W4 · saturation alerts', () => {
       service.shift = shift(2, { time: '11:00:01', items, alerts: [saturation('11:00:01')] })
       return answer(200, { now: at('11:00:01'), revision: 2 })
     })
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
-    await waitFor(() => expect(alerts()).toEqual(['Saturación · 16-12-2026 11:00:01']))
+    await waitFor(() => expect(alerts()).toEqual(['Saturación · 11:00:01']))
     await goTo(user, 'Cola')
-    expect(column('Cola de espera', 'Prioridad')).toEqual(['C3 (original C4, escalada)', 'C3', 'C3', 'C3', 'C3'])
+    expect(column('Cola de espera', 'Prioridad')).toEqual(['C3 desde C4', 'C3', 'C3', 'C3', 'C3'])
   })
 })

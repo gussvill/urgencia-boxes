@@ -8,9 +8,9 @@ import { createHash } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
 import { address, createProduct, launchBrowser } from './product.mjs'
 import {
-  advanceUntil, alerts, button, chooseFile, confirm, covered, draft, evidenceOf, eventually, factOf, factsOf, goTo, importFile,
-  keyboard, lastResult, openShift, read, record, routeFirst, rows, runCase, seen, sidewaysScroll, startShift, tabTo, text, touch, visit,
-  watch,
+  advanceUntil, alerts, boxes, button, chooseCategory, chooseFile, confirm, covered, draft, evidenceOf, eventually, factOf, factsOf,
+  goTo, importFile, keyboard, lastResult, openShift, openTool, parts, read, record, routeFirst, rows, runCase, seen, sidewaysScroll,
+  startShift, tabTo, text, tools, touch, visit, watch,
 } from './screen.mjs'
 
 const uncertain = 'No sabemos si el servicio aplicó esta acción.'
@@ -74,16 +74,15 @@ describe('Console over the running product', () => {
     return (await read(context, 'queue')).runId
   }
 
-  const raised = 'C3 (original C4, escalada)'
-  const overdue = ['PAC-104 · 16-12-2026 09:00:01', 'PAC-103 · 16-12-2026 10:30:01', 'PAC-101 · 16-12-2026 11:00:01']
+  const overdue = ['PAC-104 · 09:00:01', 'PAC-103 · 10:30:01', 'PAC-101 · 11:00:01']
   /** The isolated example at 11:05, as the criteria of the challenge give it. */
   const elevenOhFive = {
     time: '11:05:00',
     screen: [
-      ['1', 'PAC-103', 'C2', '45 min', '10 min', '+35 min', 'Sin box', 'Siguiente elegible'],
-      ['2', 'PAC-104', raised, '245 min', '120 min', '+125 min', 'Sin box', ''],
-      ['3', 'PAC-101', 'C3', '65 min', '60 min', '+5 min', 'Sin box', ''],
-      ['4', 'PAC-102', 'C4', '60 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+      ['1', 'PAC-103', 'C2', 'Sigue', 'Sin box', '45 min', '+35 min'],
+      ['2', 'PAC-104', 'C3 desde C4', '', 'Sin box', '4 h 5 min', '+2 h 5 min'],
+      ['3', 'PAC-101', 'C3', '', 'Sin box', '1 h 5 min', '+5 min'],
+      ['4', 'PAC-102', 'C4', '', 'Sin box', '1 h', 'quedan 1 h'],
     ],
     service: [['PAC-103', 2, 2700, 2100], ['PAC-104', 3, 14700, 7500], ['PAC-101', 3, 3900, 300], ['PAC-102', 4, 3600, 0]],
     alerts: overdue,
@@ -91,7 +90,7 @@ describe('Console over the running product', () => {
 
   /** The screen, the queue and the alerts of the service at one cut, all against the values the test writes down. */
   async function compareCut(context, page, cut, go = goTo) {
-    await go(page, 'Reloj y alertas')
+    await go(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await alerts(page), cut.alerts.map((alert) => `Exceso del objetivo · ${alert}`)))
     const { items } = await read(context, 'alerts')
     assert.equal(items.length, cut.alerts.length)
@@ -125,10 +124,10 @@ describe('Console over the running product', () => {
       {
         time: '11:00:00',
         screen: [
-          ['1', 'PAC-103', 'C2', '40 min', '10 min', '+30 min', 'Sin box', 'Siguiente elegible'],
-          ['2', 'PAC-101', 'C3', '60 min', '60 min', 'Dentro del objetivo', 'Sin box', ''],
-          ['3', 'PAC-104', 'C4', '240 min', '120 min', '+120 min', 'Sin box', ''],
-          ['4', 'PAC-102', 'C4', '55 min', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+          ['1', 'PAC-103', 'C2', 'Sigue', 'Sin box', '40 min', '+30 min'],
+          ['2', 'PAC-101', 'C3', '', 'Sin box', '1 h', 'vence ahora'],
+          ['3', 'PAC-104', 'C4', '', 'Sin box', '4 h', '+2 h'],
+          ['4', 'PAC-102', 'C4', '', 'Sin box', '55 min', 'quedan 1 h 5 min'],
         ],
         service: [['PAC-103', 2, 2400, 1800], ['PAC-101', 3, 3600, 0], ['PAC-104', 4, 14400, 7200], ['PAC-102', 4, 3300, 0]],
         alerts: overdue.slice(0, 2),
@@ -136,10 +135,10 @@ describe('Console over the running product', () => {
       {
         time: '11:00:01',
         screen: [
-          ['1', 'PAC-103', 'C2', '40 min 1 s', '10 min', '+30 min 1 s', 'Sin box', 'Siguiente elegible'],
-          ['2', 'PAC-104', raised, '240 min 1 s', '120 min', '+120 min 1 s', 'Sin box', ''],
-          ['3', 'PAC-101', 'C3', '60 min 1 s', '60 min', '+0 min 1 s', 'Sin box', ''],
-          ['4', 'PAC-102', 'C4', '55 min 1 s', '120 min', 'Dentro del objetivo', 'Sin box', ''],
+          ['1', 'PAC-103', 'C2', 'Sigue', 'Sin box', '40 min 1 s', '+30 min 1 s'],
+          ['2', 'PAC-104', 'C3 desde C4', '', 'Sin box', '4 h 1 s', '+2 h 1 s'],
+          ['3', 'PAC-101', 'C3', '', 'Sin box', '1 h 1 s', '+1 s'],
+          ['4', 'PAC-102', 'C4', '', 'Sin box', '55 min 1 s', 'quedan 1 h 4 min 59 s'],
         ],
         service: [['PAC-103', 2, 2401, 1801], ['PAC-104', 3, 14401, 7201], ['PAC-101', 3, 3601, 1], ['PAC-102', 4, 3301, 0]],
         alerts: overdue,
@@ -205,26 +204,23 @@ describe('Console over the running product', () => {
       await record(page, { type: 'Llegada', patient, time: '08:00:00' })
       await goTo(page, 'Cola')
       await button(page, `Preparar triage de ${patient}`).click()
-      await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'C2' })
+      await chooseCategory(page, 'C2')
       await confirm(page)
       await seen(text(lastResult(page), `Aceptado: triage de ${patient}.`))
       await record(page, { type: 'Inicio de atención', patient, box })
     }
     await goTo(page, 'Cola')
     await seen(text(page, 'La cola está vacía.'))
-    assert.deepEqual((await rows(page, 'En atención')).map((row) => [row[0], row[1], row[4]]), [
-      ['PAC-911', 'C2', 'BOX-1'], ['PAC-912', 'C2', 'BOX-2'],
-    ])
+    await goTo(page, 'En uso')
+    await eventually(async () => assert.deepEqual(await boxes(page, 'En atención'), [['BOX-1', 'PAC-911 C2'], ['BOX-2', 'PAC-912 C2']]))
 
     await button(page, 'Preparar alta de PAC-911').click()
     await confirm(page)
     await seen(text(lastResult(page), 'Aceptado: alta de PAC-911.'))
-    await goTo(page, 'Cola')
     await button(page, 'Preparar hospitalización de PAC-912').click()
     await confirm(page)
     await seen(text(lastResult(page), 'Aceptado: hospitalización de PAC-912.'))
 
-    await goTo(page, 'Cola')
     await seen(text(page, 'No hay atenciones en curso.'))
     await goTo(page, 'Actividad')
     await eventually(async () => assert.deepEqual((await rows(page, 'Transiciones')).slice(0, 2).map((row) => row[3]), [
@@ -241,13 +237,13 @@ describe('Console over the running product', () => {
       await record(page, { type: 'Llegada', ...visitor })
       await record(page, { type: 'Triage', ...visitor, category: 'C3' })
     }
-    const first = 'Saturación · 16-12-2026 10:55:00'
-    await goTo(page, 'Reloj y alertas')
+    const first = 'Saturación · 10:55'
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first]))
     await advanceUntil(page, '11:54:59')
     assert.deepEqual(await saturations(page), [first])
     await button(page, 'Avanzar 1 segundo').click()
-    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 16-12-2026 11:55:00']))
+    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 11:55']))
   })
 
   journey('SCN-007 shows the saturation that a raise to C3 completes', async (context) => {
@@ -258,10 +254,11 @@ describe('Console over the running product', () => {
       await record(page, { type: 'Llegada', patient, time: '10:50:00' })
       await record(page, { type: 'Triage', patient, time: '10:50:00', category: 'C3' })
     }
+    await goTo(page, 'Alertas')
     await advanceUntil(page, '11:00:00')
     assert.deepEqual(await saturations(page), [])
     await button(page, 'Avanzar 1 segundo').click()
-    await eventually(async () => assert.deepEqual(await saturations(page), ['Saturación · 16-12-2026 11:00:01']))
+    await eventually(async () => assert.deepEqual(await saturations(page), ['Saturación · 11:00:01']))
   })
 
   journey('SCN-001 SCN-002 starts the isolated example of 11:05 as the service loads it, and calls its first visit', async (context) => {
@@ -279,26 +276,28 @@ describe('Console over the running product', () => {
     await confirm(page)
     await seen(text(lastResult(page), 'Aceptado: inicio de atención de PAC-103.'))
     await goTo(page, 'Cola')
-    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[7]]), [
-      ['PAC-104', 'Siguiente elegible'], ['PAC-101', ''], ['PAC-102', ''],
+    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[3]]), [
+      ['PAC-104', 'Sigue'], ['PAC-101', ''], ['PAC-102', ''],
     ]))
-    assert.deepEqual((await rows(page, 'En atención')).map((row) => [row[0], row[4]]), [['PAC-103', 'BOX-3']])
+    await goTo(page, 'En uso')
+    assert.deepEqual(await boxes(page, 'En atención'), [['BOX-3', 'PAC-103 C2']])
   })
 
   journey('SCN-007 starts the saturation example with its alert of 10:55, and shows the next one an hour later', async (context) => {
     const page = await openShift(context)
     await startShift(page, 'Ejemplo de saturación')
     await seen(text(page, 'Ejemplo de saturación'))
-    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[2], row[3]]), [
+    await goTo(page, 'Cola')
+    await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => [row[1], row[2], row[5]]), [
       ['PAC-201', 'C3', '25 min'], ['PAC-202', 'C3', '20 min'], ['PAC-203', 'C3', '15 min'], ['PAC-204', 'C3', '10 min'], ['PAC-205', 'C3', '0 min'],
     ]))
-    const first = 'Saturación · 16-12-2026 10:55:00'
-    await goTo(page, 'Reloj y alertas')
+    const first = 'Saturación · 10:55'
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first]))
     await advanceUntil(page, '11:54:59')
     assert.deepEqual(await saturations(page), [first])
     await button(page, 'Avanzar 1 segundo').click()
-    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 16-12-2026 11:55:00']))
+    await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 11:55']))
     const { items } = await read(context, 'alerts')
     assert.deepEqual(items.filter((alert) => alert.type === 'saturation').map((alert) => alert.at), [
       '2026-12-16T10:55:00-03:00', '2026-12-16T11:55:00-03:00',
@@ -322,11 +321,12 @@ describe('Console over the running product', () => {
 
     await page.reload()
     await seen(text(page, 'Reproducción de un archivo, solo lectura'))
+    await goTo(page, 'Cola')
     assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row.slice(0, 3)), [['1', 'PAC-901', 'C3']])
     await goTo(page, 'Archivo')
     assert.deepEqual(await factsOf(page.getByRole('region', { name: 'Resultado de la reproducción' })), expected)
-    await goTo(page, 'Eventos')
-    await seen(text(page, 'La reproducción es de solo lectura. Inicia otro turno para operar.'))
+    await openTool(page, 'Registrar')
+    await seen(text(page.getByRole('region', { name: tools.Registrar, exact: true }), 'La reproducción es de solo lectura. Inicia otro turno para operar.'))
     assert.equal(await currentRun(context), queue.runId)
   })
 
@@ -374,7 +374,7 @@ describe('Console over the running product', () => {
     const page = await openShift(context)
     await record(page, { type: 'Llegada', patient: 'PAC-905', time: '09:00:00' })
     await goTo(page, 'Cola')
-    await seen(text(page, 'PAC-905'))
+    await seen(button(page, 'Preparar triage de PAC-905'))
 
     // The next reading leaves while this shift is the active one, and its answer reaches the page much later. The route
     // stays after it, because the page asks for the alerts and the history as soon as that answer arrives.
@@ -401,7 +401,7 @@ describe('Console over the running product', () => {
     // Another reading finds the new shift, and the page acts on none until the person decides to see it.
     await button(page, 'Actualizar').click()
     await seen(text(page, 'El turno activo cambió fuera de esta página.'))
-    await goTo(page, 'Eventos')
+    await openTool(page, 'Registrar')
     assert.equal(await button(page, 'Confirmar llegada').getAttribute('aria-disabled'), 'true')
     await button(page, 'Ver el turno activo').click()
     await goTo(page, 'Cola')
@@ -431,6 +431,7 @@ describe('Console over the running product', () => {
     await draft(page, { type: 'Llegada', patient: 'PAC-906', time: '09:00:00' })
     await confirm(page)
     await seen(text(page, uncertain))
+    await goTo(page, 'Otro turno')
     assert.equal(await button(page, 'Iniciar otro turno').getAttribute('aria-disabled'), 'true')
 
     const other = await visit(context)
@@ -520,7 +521,7 @@ describe('Console over the running product', () => {
   }
   const slow = 90_000
 
-  /** The three indicators of the recovery view, as the person reads them. */
+  /** The three indicators of the recovery, as the person reads them. */
   const indicators = async (page) => [
     await factOf(page, 'Caída simulada de Camas').textContent(),
     await factOf(page, 'Pausa de despachos').textContent(),
@@ -536,7 +537,7 @@ describe('Console over the running product', () => {
   /** The alerts that the service keeps for the active shift. */
   const alertsOf = async (context) => (await read(context, 'alerts')).items
 
-  /** The box requests of the shift, as the table of the boxes view shows them. */
+  /** The box requests of the shift, as their table shows them. */
   const requestsOf = (page) => rows(page, 'Solicitudes de box')
 
   journey('W7 runs the cases from the console, reads their evidence and keeps every execution apart', async (context) => {
@@ -555,7 +556,7 @@ describe('Console over the running product', () => {
         evidence.checks.map(({ expected, observed }) => [expected, observed, 'Sí']))
       if (id === 'CA1') {
         assert.deepEqual(await rows(page, 'Cola de la ejecución'), [
-          ['1', 'PAC-103', 'C2', 'Sin box'], ['2', 'PAC-104', raised, 'Sin box'], ['3', 'PAC-101', 'C3', 'Sin box'], ['4', 'PAC-102', 'C4', 'Sin box'],
+          ['1', 'PAC-103', 'C2', 'Sin box'], ['2', 'PAC-104', 'C3 (original C4, escalada)', 'Sin box'], ['3', 'PAC-101', 'C3', 'Sin box'], ['4', 'PAC-102', 'C4', 'Sin box'],
         ])
       }
     }
@@ -608,7 +609,7 @@ describe('Console over the running product', () => {
     assert.deepEqual((await rows(page, 'Esperado y observado')).map((cells) => cells.slice(1)),
       evidence.checks.map(({ expected, observed }) => [expected, observed, 'Sí']))
 
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     await eventually(async () => {
       const [only, ...others] = await requestsOf(page)
       assert.deepEqual([others.length, only?.slice(1, 4)], [0, ['PAC-103', '3', 'Reserva confirmada']])
@@ -632,7 +633,7 @@ describe('Console over the running product', () => {
     const evidence = await read(context, `runs/${run}/evidence`)
     assert.deepEqual([evidence.status, evidence.caseId], ['passed', 'CA6'])
 
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     await eventually(async () => {
       const [only, ...others] = await requestsOf(page)
       assert.deepEqual([others.length, only?.slice(1, 5)], [
@@ -647,7 +648,7 @@ describe('Console over the running product', () => {
     const { metrics } = await read(context, 'history')
     assert.deepEqual([metrics.attempts, metrics.retries], [3, 2])
     assert.equal((await alertsOf(context)).filter((alert) => alert.type === 'pending_box').length, 1)
-    await goTo(page, 'Reloj y alertas')
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.equal((await alerts(page)).filter((alert) => alert.startsWith('Pendiente de box')).length, 1))
   })
 
@@ -655,7 +656,7 @@ describe('Console over the running product', () => {
     const page = await openShift(context)
     await record(page, { type: 'Llegada', patient: 'PAC-103', time: '00:50:00' })
     await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     // The normal mode of the simulator draws its failures, so the number of attempts is fixed by choosing the mode of the success.
     await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
     await button(page, 'Aplicar el modo').click()
@@ -681,11 +682,13 @@ describe('Console over the running product', () => {
     const page = await openShift(context)
     await startShift(page, 'Ejemplo aislado de las 11:05')
     await seen(page.getByRole('region', { name: 'Llamar ahora PAC-103', exact: true }))
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
     await button(page, 'Aplicar el modo').click()
     await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Éxito'))
 
+    await goTo(page, 'Cola')
+    await goTo(page, 'Actividad')
     await page.keyboard.press('Control+K')
     await page.keyboard.type('pac-102')
     await eventually(async () => assert.deepEqual((await rows(page, 'Cola de espera')).map((row) => row.slice(0, 2)), [['4', 'PAC-102']]))
@@ -709,6 +712,40 @@ describe('Console over the running product', () => {
     assert.equal(sent.length, 1)
   })
 
+  journey('W4 W5 shows first the plan of the floor, with each person in a room, the next one and the box that is reserved', async (context) => {
+    const page = await openShift(context)
+    await startShift(page, 'Ejemplo aislado de las 11:05')
+    const plan = page.getByRole('group', { name: 'Plano de la urgencia', exact: true })
+    await seen(plan)
+    const people = (room) => plan.getByRole('region', { name: room }).getByRole('button')
+    const isIn = async (room, names) => {
+      for (const name of names) await seen(button(plan.getByRole('region', { name: room }), name))
+      assert.equal(await people(room).count(), names.length)
+    }
+    await isIn(/^C2 /, ['PAC-103, C2, +35 min, sigue'])
+    await isIn(/^C3 /, ['PAC-104, C3, +2 h 5 min', 'PAC-101, C3, +5 min'])
+    await isIn(/^C4 /, ['PAC-102, C4, quedan 1 h'])
+    await isIn(/^Boxes en uso /, [])
+    await button(plan, 'PAC-104, C3, +2 h 5 min').click()
+    await seen(page.getByRole('region', { name: 'Detalle de PAC-104', exact: true }))
+    await button(page, 'Cerrar el detalle').click()
+
+    await record(page, { type: 'Llegada', patient: 'PAC-900', time: '11:05:00' })
+    await button(plan, 'Preparar triage de PAC-900, espera hace 0 min').click()
+    await eventually(async () => assert.equal(await page.getByLabel('Tipo de evento', { exact: true }).locator('option:checked').textContent(), 'Triage'))
+
+    await goTo(page, 'Solicitudes')
+    await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
+    await button(page, 'Aplicar el modo').click()
+    await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Éxito'))
+    await goTo(page, 'Cola', 'Plano')
+    await button(page, 'Solicitar box para PAC-103').click()
+    // The person keeps the chair until the care starts, and the box shows for whom it is.
+    await seen(plan.getByRole('region', { name: 'Boxes en uso 1', exact: true }).getByRole('button', { name: /^BOX-\S+ reservado para PAC-103$/ }), slow)
+    await seen(people(/^C2 /).and(page.getByRole('button', { name: /^PAC-103, C2, \+35 min, BOX-\S+ reservado, aún en espera$/ })))
+    await seen(button(plan, 'PAC-104, C3, +2 h 5 min, sigue'))
+  })
+
   journey('W6 goes through the outage, the pause, two hours, the restore and the explicit resume', async (context) => {
     const page = await openShift(context)
     await record(page, { type: 'Llegada', patient: 'PAC-103', time: '01:00:00' })
@@ -728,10 +765,11 @@ describe('Console over the running product', () => {
     assert.deepEqual(await controls(context), ['offline', true, false])
 
     // Two hours later the alerts and the clock have moved, and the events still arrive.
-    await goTo(page, 'Reloj y alertas')
+    await goTo(page, 'Alertas')
+    await openTool(page, 'Reloj')
     await button(page, 'Avanzar 2 horas').click()
     await seen(text(page, 'El reloj del turno marca 16-12-2026 03:00:00.'))
-    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 01:10:01']))
     await record(page, { type: 'Llegada', patient: 'PAC-902', time: '03:00:00' })
 
     await goTo(page, 'Recuperación')
@@ -758,13 +796,13 @@ describe('Console over the running product', () => {
     await states(['No activa', 'No activa', 'Cerrada'])
     assert.deepEqual(await controls(context), ['normal', false, false])
     assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     await seen(text(page, 'El turno no tiene solicitudes de box.'))
   })
 
   journey('W6 does not announce a restoration while the simulator keeps Camas offline', async (context) => {
     const page = await openShift(context)
-    await goTo(page, 'Camas')
+    await goTo(page, 'Solicitudes')
     await page.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Sin conexión' })
     await button(page, 'Aplicar el modo').click()
     await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión'))
@@ -773,7 +811,7 @@ describe('Console over the running product', () => {
     await goTo(page, 'Recuperación')
     await eventually(async () => assert.deepEqual(await indicators(page), ['Activa', 'No activa', 'Cerrada']))
     await button(page, 'Restaurar el servicio').click()
-    await seen(text(page, 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'))
+    await seen(text(page, 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en Boxes, en «Solicitudes». La pausa no está activa.'))
     assert.equal(await page.getByText(/Servicio restablecido/).count(), 0)
     assert.deepEqual(await indicators(page), ['Activa', 'No activa', 'Cerrada'])
     assert.deepEqual(await controls(context), ['offline', false, false])
@@ -781,7 +819,7 @@ describe('Console over the running product', () => {
 
   journey('keeps the draft, the focus and the caret while the shift moves under the form', async (context) => {
     const page = await openShift(context)
-    await goTo(page, 'Eventos')
+    await openTool(page, 'Registrar')
     const patient = page.getByLabel('Paciente', { exact: true })
     await patient.click()
     await page.keyboard.type('PAC-99')
@@ -805,13 +843,17 @@ describe('Console over the running product', () => {
     await page.keyboard.press('Enter')
     await seen(page.getByRole('heading', { name: 'Cola', exact: true }))
 
+    await tabTo(page, 'button', 'Escenarios', 'Shift+Tab')
+    await page.keyboard.press('Enter')
+    await tabTo(page, 'button', 'Otro turno')
+    await page.keyboard.press('Enter')
     await tabTo(page, 'button', 'Iniciar otro turno')
     await page.keyboard.press('Enter')
     await seen(page.getByRole('group', { name: 'Confirmar otro turno' }))
     await page.keyboard.press('Escape')
     await tabTo(page, 'button', 'Iniciar otro turno')
 
-    await tabTo(page, 'button', 'Eventos')
+    await tabTo(page, 'button', 'Registrar', 'Shift+Tab')
     await page.keyboard.press('Enter')
     await tabTo(page, 'textbox', 'Paciente')
     await page.keyboard.type('PAC-920')
@@ -819,7 +861,10 @@ describe('Console over the running product', () => {
     await page.keyboard.press('Enter')
     await seen(text(lastResult(page), 'Aceptado: llegada de PAC-920.'))
 
-    await tabTo(page, 'button', 'Reloj y alertas', 'Shift+Tab')
+    // Escape closes the form and the focus goes back to the control that opened it, with the other tool next to it.
+    await page.keyboard.press('Escape')
+    await tabTo(page, 'button', 'Registrar')
+    await tabTo(page, 'button', 'Reloj')
     await page.keyboard.press('Enter')
     await tabTo(page, 'button', 'Avanzar 1 segundo')
     await page.keyboard.press('Enter')
@@ -852,7 +897,8 @@ describe('Console over the running product', () => {
     ]))
   }
 
-  const waitingLine = elevenOhFive.screen.map(([position, patient, category, , , , box]) => [position, patient, category, box])
+  const waitingLine = elevenOhFive.screen.map(([position, patient, category, , box]) =>
+    [position, patient, category.replace(/^C3 desde C4$/, 'C3 (original C4, escalada)'), box])
 
   /** What each case of the criteria must observe, as the criteria give it and not as the service reads it. */
   const criteria = {
@@ -917,7 +963,7 @@ describe('Console over the running product', () => {
     return run
   }
 
-  /** What each case leaves in the views that a person reads next, read with the same hands. */
+  /** What each case leaves in the parts that a person reads next, read with the same hands. */
   const afterCase = {
     async CA1(context, page, device) {
       await compareCut(context, page, elevenOhFive, (here, view) => device.goTo(here, view))
@@ -927,7 +973,7 @@ describe('Console over the running product', () => {
       assert.deepEqual([metrics.overdueVisits, metrics.excessSeconds], [3, 9_900])
       assert.deepEqual(
         [await factOf(page, 'Visitas que superaron su objetivo').textContent(), await factOf(page, 'Exceso acumulado').textContent()],
-        ['3', '165 min'],
+        ['3', '2 h 45 min'],
       )
     },
     async CA2(context, page, device) {
@@ -959,7 +1005,7 @@ describe('Console over the running product', () => {
       })
     },
     async CA5(context, page, device) {
-      await device.goTo(page, 'Camas')
+      await device.goTo(page, 'Solicitudes')
       await eventually(async () => {
         const [only, ...others] = await requestsOf(page)
         assert.deepEqual([others.length, only?.slice(1, 4)], [0, ['PAC-103', '3', 'Reserva confirmada']])
@@ -974,7 +1020,7 @@ describe('Console over the running product', () => {
       assert.deepEqual([await factOf(page, 'Intentos de reserva').textContent(), await factOf(page, 'Reintentos').textContent()], ['3', '2'])
     },
     async CA6(context, page, device) {
-      await device.goTo(page, 'Camas')
+      await device.goTo(page, 'Solicitudes')
       await eventually(async () => {
         const [only, ...others] = await requestsOf(page)
         assert.deepEqual([others.length, only?.slice(1, 5)], [
@@ -986,7 +1032,7 @@ describe('Console over the running product', () => {
       assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión')
       assert.equal(await page.getByRole('button', { name: /cierre|reautoriz|ausencia/i }).count(), 0)
       assert.equal((await alertsOf(context)).filter((alert) => alert.type === 'pending_box').length, 1)
-      await device.goTo(page, 'Reloj y alertas')
+      await device.goTo(page, 'Alertas')
       await eventually(async () => assert.equal((await alerts(page)).filter((alert) => alert.startsWith('Pendiente de box')).length, 1))
       await device.goTo(page, 'Recuperación')
       await agreeOnRecovery(context, page)
@@ -1010,7 +1056,7 @@ describe('Console over the running product', () => {
     assert.deepEqual(await controls(context), ['normal', false, false])
 
     // The arrival of a patient, and her triage a moment later, with the fields of the form written one by one.
-    await device.goTo(page, 'Eventos')
+    await device.openTool(page, 'Registrar')
     await device.write(page, 'Paciente', 'PAC-103')
     await device.write(page, 'Fecha y hora del turno', '2026-12-16 01:00:00')
     await device.press(page, 'button', 'Confirmar llegada')
@@ -1023,10 +1069,10 @@ describe('Console over the running product', () => {
     await agreeOnHead(context, page, 'Operación en vivo')
     assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], '16-12-2026 01:00:00')
 
-    await device.goTo(page, 'Eventos')
+    await device.openTool(page, 'Registrar')
     await device.choose(page, 'Tipo de evento', 'Triage')
     await device.write(page, 'Paciente', 'PAC-103')
-    await device.choose(page, 'Categoría', 'C2')
+    await device.pick(page, 'C2 Muy urgente')
     await device.write(page, 'Fecha y hora del turno', '2026-12-16 01:00:00')
     await device.press(page, 'button', 'Confirmar triage')
     await seen(text(lastResult(page), 'Aceptado: triage de PAC-103.'))
@@ -1039,12 +1085,12 @@ describe('Console over the running product', () => {
     assert.equal((await read(context, 'history')).transitions.length, 2)
     await device.goTo(page, 'Cola')
     await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), [
-      ['1', 'PAC-103', 'C2', '0 min', '10 min', 'Dentro del objetivo', 'Sin box', 'Siguiente elegible'],
+      ['1', 'PAC-103', 'C2', 'Sigue', 'Sin box', '0 min', 'quedan 10 min'],
     ]))
     assert.equal(triaged.nextEligibleVisitId, queued.visitId)
 
     // The clock moves by seconds, by a step and until an hour. A visit is over its target one second after it, not before.
-    await device.goTo(page, 'Reloj y alertas')
+    await device.openTool(page, 'Reloj')
     const clockIs = async (time) => {
       await seen(text(page, `El reloj del turno marca 16-12-2026 ${time}.`))
       assert.equal(wallOf((await read(context, 'queue')).simulatedAt), `16-12-2026 ${time}`)
@@ -1054,21 +1100,26 @@ describe('Console over the running product', () => {
     await clockIs('01:05:00')
     await device.press(page, 'button', 'Avanzar 5 minutos')
     await clockIs('01:10:00')
+    await device.goTo(page, 'Alertas')
     await seen(text(page, 'El turno no tiene alertas.'))
     assert.deepEqual(await alertsOf(context), [])
+    await device.openTool(page, 'Reloj')
     await device.press(page, 'button', 'Avanzar 1 segundo')
     await clockIs('01:10:01')
-    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await device.goTo(page, 'Alertas')
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 01:10:01']))
+    await device.openTool(page, 'Reloj')
     await device.write(page, 'Avanzar hasta', '2026-12-16 03:00:00')
     await device.press(page, 'button', 'Avanzar hasta esa hora')
     await clockIs('03:00:00')
-    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await device.goTo(page, 'Alertas')
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 01:10:01']))
     assert.deepEqual((await alertsOf(context)).map((alert) => [alert.type, alert.patientId, wallOf(alert.at)]), [
       ['overdue', 'PAC-103', '16-12-2026 01:10:01'],
     ])
     await device.goTo(page, 'Cola')
     await eventually(async () => assert.deepEqual(await rows(page, 'Cola de espera'), [
-      ['1', 'PAC-103', 'C2', '120 min', '10 min', '+110 min', 'Sin box', 'Siguiente elegible'],
+      ['1', 'PAC-103', 'C2', 'Sigue', 'Sin box', '2 h', '+1 h 50 min'],
     ]))
     assert.deepEqual((await read(context, 'queue')).items.map((item) => [item.waitSeconds, item.excessSeconds]), [[7200, 6600]])
     await agreeOnHead(context, page, 'Operación en vivo')
@@ -1103,18 +1154,18 @@ describe('Console over the running product', () => {
     assert.deepEqual((await read(context, 'queue')).pendingOperations, [])
 
     // The simulator of Camas is the other way to fail, and restoring the service does not end it.
-    await device.goTo(page, 'Camas')
+    await device.goTo(page, 'Solicitudes')
     await device.choose(page, 'Modo del simulador', 'Sin conexión')
     await device.press(page, 'button', 'Aplicar el modo')
     await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Sin conexión'))
     await device.goTo(page, 'Recuperación')
     await agreeOnRecovery(context, page, ['offline', false, false])
     await device.press(page, 'button', 'Restaurar el servicio')
-    const stays = 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'
+    const stays = 'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en Boxes, en «Solicitudes». La pausa no está activa.'
     await seen(text(page, stays))
     await agreeOnRecovery(context, page, ['offline', false, false])
-    assert.deepEqual(await page.locator('p.result:visible').allTextContents(), [stays])
-    await device.goTo(page, 'Camas')
+    assert.deepEqual(await page.locator('.places p.result:visible').allTextContents(), [stays])
+    await device.goTo(page, 'Solicitudes')
     await device.choose(page, 'Modo del simulador', 'Normal')
     await device.press(page, 'button', 'Aplicar el modo')
     await eventually(async () => assert.equal(await factOf(page, 'Modo actual').textContent(), 'Normal'))
@@ -1184,9 +1235,19 @@ describe('Console over the running product', () => {
       await goTo(page, 'Cola')
       await button(page, 'PAC-932').click()
       await seen(page.getByRole('region', { name: 'Detalle de PAC-932' }))
-      for (const view of ['Cola', 'Eventos', 'Archivo', 'Reloj y alertas', 'Camas', 'Recuperación', 'Actividad', 'Casos']) {
-        await goTo(page, view)
-        assert.deepEqual([await sidewaysScroll(page), await covered(page)], [0, []], view)
+      const isClear = async (what) => assert.deepEqual([await sidewaysScroll(page), await covered(page)], [0, []], what)
+      await isClear('the detail of a visit')
+      for (const layout of ['Plano', 'Lista', 'Horizonte']) {
+        await goTo(page, 'Cola', layout)
+        await isClear(layout)
+      }
+      for (const part of parts) {
+        await goTo(page, part)
+        await isClear(part)
+      }
+      for (const tool of Object.keys(tools)) {
+        await openTool(page, tool)
+        await isClear(tool)
       }
     }, options)
   }

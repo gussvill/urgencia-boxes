@@ -2,6 +2,11 @@ import type { ServiceFailure } from '../api/client'
 import type { Alert, EventResult, HistoryTransition, QueueItem } from '../api/contract'
 import { showDuration, showInstant } from './time'
 
+/** What each category asks for, as the triage names it. */
+export const urgencies = ['Inmediata', 'Muy urgente', 'Urgente', 'Menos urgente', 'No urgente']
+
+export const urgencyOf = (category: number) => urgencies[category - 1] ?? `Categoría ${category}`
+
 type Labels = Partial<Record<string, string>>
 
 export const eventTypes = {
@@ -19,6 +24,28 @@ export const typeInSentence = (type: EventType) => eventTypes[type].toLowerCase(
 /** The category in force, with the original one when the service raised it. */
 export function priority({ category, originalCategory, escalated }: Pick<QueueItem, 'category' | 'originalCategory' | 'escalated'>): string {
   return escalated ? `C${category} (original C${originalCategory}, escalada)` : `C${category}`
+}
+
+type Wait = Pick<QueueItem, 'waitSeconds' | 'targetSeconds' | 'excessSeconds'>
+
+/** How far a wait is from its target: positive once it is beyond it. */
+export const distance = ({ waitSeconds, targetSeconds, excessSeconds }: Wait) => (excessSeconds > 0 ? excessSeconds : waitSeconds - targetSeconds)
+
+export function margin(visit: Wait): string {
+  const away = distance(visit)
+  if (away > 0) return `+${showDuration(away)}`
+  return away === 0 ? 'vence ahora' : `quedan ${showDuration(-away)}`
+}
+
+/** Where a visit stands, with the data of the service. The order is the one of the service, so this does not explain another rule. */
+export function standing(visit: QueueItem): string {
+  const { category, originalCategory, escalated, waitSeconds, targetSeconds } = visit
+  const raise = escalated ? `Subió de C${originalCategory} a C${category}. ` : ''
+  const wait = `${raise}Lleva ${showDuration(waitSeconds)} en espera`
+  if (targetSeconds === 0) return `${wait}. Necesita atención inmediata.`
+  const away = distance(visit)
+  if (away > 0) return `${wait}: ${showDuration(away)} más que su objetivo de ${showDuration(targetSeconds)}.`
+  return `${wait}. Su objetivo de ${showDuration(targetSeconds)} vence ${away === 0 ? 'ahora' : `en ${showDuration(-away)}`}.`
 }
 
 export const excess = (seconds: number) => (seconds > 0 ? `+${showDuration(seconds)}` : 'Dentro del objetivo')
@@ -40,7 +67,7 @@ export function boxOf({ box, boxStatus, blockedReason }: Pick<QueueItem, 'box' |
   return blockedReason ? `${texts[boxStatus]}, ${holds[blockedReason] ?? blockedReason}` : texts[boxStatus]
 }
 
-const alertTypes: Record<Alert['type'], string> = {
+export const alertTypes: Record<Alert['type'], string> = {
   overdue: 'Exceso del objetivo',
   saturation: 'Saturación',
   pending_box: 'Pendiente de box',

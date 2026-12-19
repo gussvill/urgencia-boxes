@@ -8,9 +8,8 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
   it('shows the four visits in the order of the service with exact waits and excesses', async () => {
     await openConsole(documentedShift())
     expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101', 'PAC-102'])
-    expect(column('Cola de espera', 'Espera')).toEqual(['45 min', '245 min', '65 min', '60 min'])
-    expect(column('Cola de espera', 'Exceso')).toEqual(['+35 min', '+125 min', '+5 min', 'Dentro del objetivo'])
-    expect(column('Cola de espera', 'Objetivo')).toEqual(['10 min', '120 min', '60 min', '120 min'])
+    expect(column('Cola de espera', 'Espera')).toEqual(['45 min', '4 h 5 min', '1 h 5 min', '1 h'])
+    expect(column('Cola de espera', 'Margen')).toEqual(['+35 min', '+2 h 5 min', '+5 min', 'quedan 1 h'])
     expect(screen.getByText('Hora del turno').nextSibling?.textContent).toBe('16-12-2026 11:05:00')
   })
 
@@ -24,7 +23,7 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
   it('marks the next eligible visit that the service names, even when it is not the first one', async () => {
     const { queue, ...others } = example.atElevenOhFive
     await openConsole({ ...others, queue: { ...queue, nextEligibleVisitId: 'visit-104' } })
-    const marked = rows('Cola de espera').filter((cells) => cells.join(' ').includes('Siguiente elegible'))
+    const marked = rows('Cola de espera').filter((cells) => cells.join(' ').includes('Sigue'))
     expect(marked.map((cells) => cells[1])).toEqual(['PAC-104'])
   })
 
@@ -32,12 +31,12 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
     const { user } = await openConsole(example.atElevenOhFive)
     const filters = within(screen.getByRole('group', { name: 'Mostrar' }))
     expect(filters.getAllByRole('button').map((filter) => filter.textContent)).toEqual([
-      'Todas 4', 'Con exceso 3', 'Dentro del objetivo 1', 'Escaladas 1',
+      'Todas 4', 'Atrasadas 3', 'A tiempo 1', 'Subieron 1',
     ])
-    await user.click(filters.getByRole('button', { name: 'Con exceso 3' }))
-    expect(filters.getByRole('button', { name: 'Con exceso 3' }).getAttribute('aria-pressed')).toBe('true')
+    await user.click(filters.getByRole('button', { name: 'Atrasadas 3' }))
+    expect(filters.getByRole('button', { name: 'Atrasadas 3' }).getAttribute('aria-pressed')).toBe('true')
     expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101'])
-    await user.click(filters.getByRole('button', { name: 'Dentro del objetivo 1' }))
+    await user.click(filters.getByRole('button', { name: 'A tiempo 1' }))
     expect(rows('Cola de espera').map((cells) => cells.slice(0, 2))).toEqual([['4', 'PAC-102']])
     expect(filters.getByRole('button', { name: 'Todas 4' })).toBeTruthy()
   })
@@ -52,7 +51,7 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     await waitFor(() => expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101', 'PAC-102']))
     expect(document.activeElement).toBe(row)
-    expect(within(screen.getByRole('region', { name: 'Detalle de PAC-104' })).getByText('240 min 1 s')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Detalle de PAC-104' })).getByText('4 h 1 s')).toBeTruthy()
   })
 
   it('announces a new head of the queue once', async () => {

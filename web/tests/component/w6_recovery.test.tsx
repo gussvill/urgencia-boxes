@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Alert, Queue } from '../../src/api/contract'
 import { boxShift, withQueue } from '../support/boxes'
-import { alerts, announced, explanationOf, fill, goTo, lastResult, openConsole, rows } from '../support/console'
+import { alerts, announced, explanationOf, fill, goTo, lastResult, openConsole, openTool, rows } from '../support/console'
 import { answer, LostAnswer, type Shift } from '../support/service'
 import { at, shift } from '../support/shift'
 
@@ -63,11 +63,11 @@ describe('W6 · the outage, the pause and the recovery are three different thing
       publish()
       return answer(200, { now: at('03:05:00'), revision: course.revision })
     })
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(press('Avanzar 2 horas'))
     await screen.findByText('El reloj del turno marca 16-12-2026 03:05:00.')
     expect(service.requests('advanceClock')[0]?.body).toEqual({ seconds: 7200 })
-    expect(alerts()).toEqual(['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01'])
+    expect(alerts()).toEqual(['Exceso del objetivo · PAC-103 · 01:10:01'])
     expect(announced().filter((text) => text === 'Alerta: Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01.')).toHaveLength(1)
 
     // The events keep arriving while the outage lasts.
@@ -76,12 +76,12 @@ describe('W6 · the outage, the pause and the recovery are three different thing
       publish()
       return answer(200, { outcome: 'accepted', reason: null })
     })
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-902')
     await user.click(press('Confirmar llegada'))
     expect(await lastResult().findByText('Aceptado: llegada de PAC-902.')).toBeTruthy()
     await goTo(user, 'Cola')
-    expect(screen.getByText('Llegada 16-12-2026 03:05:00')).toBeTruthy()
+    expect(screen.getByText('Llegada 03:05')).toBeTruthy()
 
     // The protection opens by itself. Restoring the service does not close it, and closing it does not lift the pause.
     await goTo(user, 'Recuperación')
@@ -228,16 +228,16 @@ describe('W6 · the outage, the pause and the recovery are three different thing
     expect(service.requests('controlDispatch')[0]?.body).toEqual({ action: 'reconcile' })
   })
 
-  it('does not tell a restoration when the simulator keeps Camas offline, and sends the person to Camas', async () => {
+  it('does not tell a restoration when the simulator keeps Camas offline, and sends the person to the requests', async () => {
     // The outage comes from the mode of the simulator, as in CA6: the service has nothing to restore and changes nothing.
     const { service, user } = await openConsole(moved(5, { simulationMode: 'offline' }))
     service.on('controlDispatch', () => answer(200, { paused: false }))
     await goTo(user, 'Recuperación')
-    expect(screen.getByText('Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en «Camas». No cierra la protección ni reanuda.')).toBeTruthy()
+    expect(screen.getByText('Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en Boxes, en «Solicitudes». No cierra la protección ni reanuda.')).toBeTruthy()
 
     await user.click(press('Restaurar el servicio'))
     const told =
-      'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». La pausa no está activa.'
+      'Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en Boxes, en «Solicitudes». La pausa no está activa.'
     await screen.findByText(told)
 
     expect(service.requests('controlDispatch')[0]?.body).toEqual({ action: 'restore' })
@@ -301,13 +301,13 @@ describe('A1 to A3 · the recovery works with the keyboard and keeps the draft',
 
   it('keeps the draft of another form while the shift moves under the recovery', async () => {
     const { service, user } = await openConsole(moved(5, {}))
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-902')
     await goTo(user, 'Recuperación')
     service.shift = moved(6, { paused: true })
     await user.click(press('Actualizar'))
     await screen.findByText('La protección está cerrada. La pausa sigue activa: reanuda de forma explícita.')
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     expect((screen.getByRole('textbox', { name: 'Paciente' }) as HTMLInputElement).value).toBe('PAC-902')
   })
 })

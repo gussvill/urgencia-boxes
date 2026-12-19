@@ -1,13 +1,12 @@
 import { useId, useState } from 'react'
 import type { Queue, QueueItem } from '../api/contract'
 import { operationsOf } from '../lib/dispatch'
-import { priority } from '../lib/labels'
-import { showDuration } from '../lib/time'
+import { priority, standing } from '../lib/labels'
 import { useOpenShift, useShift } from '../state/context'
 import { blockOf, reachesAnotherRun } from '../state/shift'
 import { useCommand, type Command } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
-import { Facts, WaitBar } from './parts'
+import { Facts, Ring } from './parts'
 
 /** What this page saw when it asked, so that it can look for the effect of a request without an answer. */
 interface Seen {
@@ -83,7 +82,7 @@ function useNextBox(): NextBoxRequest {
   return { next, block, command, requested, request }
 }
 
-/** The request next to the table of requests, in the view of beds. */
+/** The request next to the table of requests, in the view of boxes. */
 export function NextBox() {
   const id = useId()
   const { next, block, command, requested, request } = useNextBox()
@@ -102,7 +101,7 @@ export function NextBox() {
 }
 
 /** Who goes first and why, above the queue. It answers the question of the shift with a single action. */
-export function CallNow() {
+export function CallNow({ go }: { go: (view: 'recovery') => void }) {
   const id = useId()
   const { run: { queue } } = useOpenShift()
   const { next, block, command, requested, request } = useNextBox()
@@ -110,29 +109,22 @@ export function CallNow() {
   if (queue.items.length === 0 && command.step.name === 'idle') return null
   return (
     <section className={next ? 'call' : 'call idle'} aria-labelledby={`${id}-title`}>
-      <div className="who">
+      {next && <Ring visit={next} large />}
+      <div>
         <h3 id={`${id}-title`}>{next ? <><span>Llamar ahora</span> <strong>{next.patientId}</strong></> : 'Nadie por llamar ahora'}</h3>
-        {next && <p>{whyFirst(next)}</p>}
+        {next && <p>{standing(next)}</p>}
+        {block && <p id={id}>{block}</p>}
       </div>
-      <div className="act">
-        {next && <WaitBar visit={next} />}
-        {block && <p id={id} className="block">{block}</p>}
-        {next && (
-          <button type="button" aria-disabled={Boolean(block) || command.busy} aria-describedby={block ? id : undefined} onClick={request}>
-            {`Solicitar box para ${next.patientId}`}
-          </button>
-        )}
+      {next && (
+        <button type="button" aria-disabled={Boolean(block) || command.busy} aria-describedby={block ? id : undefined} onClick={request}>
+          Solicitar box{' '}<span className="visually-hidden">{`para ${next.patientId}`}</span>
+        </button>
+      )}
+      {(queue.paused || queue.circuitOpen) && <button type="button" className="secondary" onClick={() => go('recovery')}>Ir a Recuperación</button>}
+      <div className="told">
         <CommandStatus command={command} blockId={block && id} />
-        {requested && <p className="result">{`${requested} Su respuesta aparece en Camas.`}</p>}
+        {requested && <p className="result">{`${requested} Su respuesta aparece en Boxes.`}</p>}
       </div>
     </section>
   )
-}
-
-/** The data of the service in one sentence. The order is the one of the service, so this does not explain another rule. */
-function whyFirst(visit: QueueItem): string {
-  const { waitSeconds, targetSeconds, excessSeconds } = visit
-  const target = targetSeconds === 0 ? 'Necesita atención inmediata' : `Su objetivo es ${showDuration(targetSeconds)}`
-  const late = excessSeconds > 0 && targetSeconds > 0 ? ` y lo superó por ${showDuration(excessSeconds)}` : ''
-  return `${priority(visit)}. Lleva ${showDuration(waitSeconds)} en espera. ${target}${late}.`
 }

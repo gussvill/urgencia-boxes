@@ -30,7 +30,7 @@ const buttons: { action: Exclude<Control, 'reauthorize'>; label: string; about: 
   {
     action: 'restore',
     label: 'Restaurar el servicio',
-    about: 'Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en «Camas». No cierra la protección ni reanuda.',
+    about: 'Termina la caída que activó «Activar la caída». No cambia el modo «Sin conexión» del simulador, que se elige en Boxes, en «Solicitudes». No cierra la protección ni reanuda.',
   },
   { action: 'reconcile', label: 'Conciliar', about: 'Consulta las dudas o hace la sonda de la protección. No envía nada ni reanuda.' },
   { action: 'resume', label: 'Reanudar despachos', about: 'Levanta la pausa. Pide confirmación y no desbloquea las dudas.' },
@@ -51,7 +51,7 @@ function resultOf(action: Control, answer: Answer | undefined, before: Seen, now
       return `El servicio respondió, pero la consola no pudo leer el estado de Camas después de restaurar. Revisa la caída simulada cuando vuelva la conexión. ${pause}`
     }
     if (now.offline) {
-      return `Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en la vista «Camas». ${pause}`
+      return `Camas sigue sin conexión. Esa caída viene del modo del simulador y restaurar el servicio no la termina: cambia el modo en Boxes, en «Solicitudes». ${pause}`
     }
     if (!before.offline) return `No había una caída simulada que terminar. Camas no cambió. ${pause}`
     return `Servicio restablecido. La protección no se cierra por restaurar. ${pause}`

@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { chooseFile, column, facts, fill, goTo, importChosen, jsonl, lastResult, openConsole, rows } from '../support/console'
+import { chooseFile, column, facts, fill, goTo, importChosen, jsonl, lastResult, openConsole, openTool, pickCategory, rows } from '../support/console'
 import { answer, LostAnswer } from '../support/service'
 import { at, imported, shift, transition, waiting } from '../support/shift'
 
@@ -16,11 +16,11 @@ describe('SCN-003 · E2 · the same event twice', () => {
   async function repeatTriage(category: string) {
     const opened = await openConsole(shift(2, cut))
     const { user } = opened
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Triage')
     await fill(user, 'Identificador del evento', 'ev-2')
     await fill(user, 'Paciente', 'PAC-901')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), category)
+    await pickCategory(user, category)
     await fill(user, 'Fecha y hora del turno', '2026-12-16 10:20:00')
     return opened
   }
@@ -76,11 +76,11 @@ describe('SCN-003 · W8 · the answer of an event is lost', () => {
   async function loseTheAnswer(applied: boolean) {
     const opened = await openConsole(shift(1, arrival))
     const { service, user } = opened
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Triage')
     await fill(user, 'Identificador del evento', 'ev-2')
     await fill(user, 'Paciente', 'PAC-901')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), 'C2')
+    await pickCategory(user, 'C2')
     const after = shift(2, {
       time: '10:00:00',
       items: [waiting('PAC-901', 2, '10:00:00', 0, 0, { visitId: 'ev-1' })],

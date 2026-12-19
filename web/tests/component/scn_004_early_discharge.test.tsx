@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { announced, fill, goTo, lastResult, openConsole, rows } from '../support/console'
+import { announced, fill, goTo, lastResult, openConsole, openTool, rows } from '../support/console'
 import { answer } from '../support/service'
 import { at, shift, transition } from '../support/shift'
 
@@ -20,7 +20,7 @@ describe('SCN-004 · a discharge before the triage', () => {
       })
       return answer(200, { outcome: 'rejected', reason: 'invalid_transition' })
     })
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Alta')
     await fill(user, 'Identificador del evento', 'ev-9')
     await fill(user, 'Paciente', 'PAC-901')
@@ -44,7 +44,7 @@ describe('SCN-004 · a discharge before the triage', () => {
   it('shows the code of the service for a cause that the console does not know', async () => {
     const { service, user } = await openConsole(shift(1, cut))
     service.on('recordEvent', () => answer(200, { outcome: 'rejected', reason: 'another_cause' }))
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo de evento' }), 'Hospitalización')
     await fill(user, 'Paciente', 'PAC-901')
     await user.click(screen.getByRole('button', { name: 'Confirmar hospitalización' }))

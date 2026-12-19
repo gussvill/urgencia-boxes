@@ -13,7 +13,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { address, launchBrowser } from './product.mjs'
 import { compose, contextOn, desktop, dev, exchange, healthy, phone, stacks, started } from './isolated.mjs'
 import {
-  alerts, button, evidenceOf, eventually, factOf, factsOf, goTo, importFile, openShift, record, rows, seen, text,
+  alerts, button, evidenceOf, eventually, factOf, factsOf, goTo, importFile, openShift, openTool, record, rows, seen, text,
 } from './screen.mjs'
 
 const slow = 90_000
@@ -183,7 +183,7 @@ describe('Distributed faults over an isolated stack', () => {
       await record(page, { type: 'Llegada', patient: 'PAC-103', time: '00:50:00' })
       await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
     }
-    await goTo(pageA, 'Camas')
+    await goTo(pageA, 'Solicitudes')
     await pageA.getByLabel('Modo del simulador', { exact: true }).selectOption({ label: 'Éxito' })
     await button(pageA, 'Aplicar el modo').click()
     await eventually(async () => assert.equal(await factOf(pageA, 'Modo actual').textContent(), 'Éxito'))
@@ -230,10 +230,11 @@ describe('Distributed faults over an isolated stack', () => {
     const tap = (scope, name) => button(scope, name).tap()
     await record(page, { type: 'Llegada', patient: 'PAC-103', time: '01:00:00' })
     await record(page, { type: 'Triage', patient: 'PAC-103', time: '01:00:00', category: 'C2' })
-    await goTo(page, 'Reloj y alertas')
+    await openTool(page, 'Reloj')
     await tap(page, 'Avanzar 2 horas')
     await seen(text(page, 'El reloj del turno marca 16-12-2026 03:00:00.'))
-    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 16-12-2026 01:10:01']))
+    await goTo(page, 'Alertas')
+    await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 01:10:01']))
     const queue = await client.read('queue')
     assert.deepEqual([queue.simulatedAt, queue.items.map((item) => [item.patientId, item.waitSeconds, item.excessSeconds])],
       ['2026-12-16T03:00:00-03:00', [['PAC-103', 7200, 6600]]])

@@ -10,7 +10,7 @@ describe('W4 · the queue says who goes first', () => {
   it('names the visit that the service announced, with its data, and asks for its box only once', async () => {
     const { service, user } = await openConsole(documentedShift())
     const first = call('Llamar ahora PAC-103')
-    expect(first.getByText('C2. Lleva 45 min en espera. Su objetivo es 10 min y lo superó por 35 min.')).toBeTruthy()
+    expect(first.getByText('Lleva 45 min en espera: 35 min más que su objetivo de 10 min.')).toBeTruthy()
     service.on('startDispatch', () => answer(202, { operationId: 'op-9' }))
     const release = service.hold('startDispatch')
     const ask = first.getByRole('button', { name: 'Solicitar box para PAC-103' })
@@ -18,13 +18,13 @@ describe('W4 · the queue says who goes first', () => {
     const { runId, revision } = documentedShift().queue
     expect(service.requests('startDispatch').map(({ body }) => body)).toEqual([{ expectedRunId: runId, expectedRevision: revision }])
     release()
-    expect(await first.findByText('La solicitud op-9 salió para PAC-103. Su respuesta aparece en Camas.')).toBeTruthy()
+    expect(await first.findByText('La solicitud op-9 salió para PAC-103. Su respuesta aparece en Boxes.')).toBeTruthy()
   })
 
   it('follows the service and not the first row', async () => {
     const { queue, ...others } = example.atElevenOhFive
     await openConsole({ ...others, queue: { ...queue, nextEligibleVisitId: 'visit-104' } })
-    expect(call('Llamar ahora PAC-104').getByText(/^C3 \(original C4, escalada\)\. Lleva 245 min en espera\./)).toBeTruthy()
+    expect(call('Llamar ahora PAC-104').getByText('Subió de C4 a C3. Lleva 4 h 5 min en espera: 2 h 5 min más que su objetivo de 2 h.')).toBeTruthy()
   })
 
   it('says that nobody can be called when no visit is eligible', async () => {
@@ -74,9 +74,12 @@ describe('W4 · the queue says who goes first', () => {
     service.shift = shift(revision + 1, { runId })
     await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
     await screen.findByText('La cola está vacía.')
+    await goTo(user, 'Otro turno')
     expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).toBe('true')
+    await goTo(user, 'Cola')
     await user.click(screen.getByRole('button', { name: 'Dar por terminada' }))
     expect(screen.queryByRole('region', { name: 'Nadie por llamar ahora' })).toBeNull()
+    await goTo(user, 'Otro turno')
     expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).not.toBe('true')
   })
 
@@ -84,14 +87,14 @@ describe('W4 · the queue says who goes first', () => {
     const items = [waiting('PAC-1', 1, '10:00:00', 0, 0)]
     const { queue, ...others } = shift(1, { items })
     await openConsole({ ...others, queue: { ...queue, nextEligibleVisitId: items[0]?.visitId ?? null } })
-    expect(call('Llamar ahora PAC-1').getByText('C1. Lleva 0 min en espera. Necesita atención inmediata.')).toBeTruthy()
+    expect(call('Llamar ahora PAC-1').getByText('Lleva 0 min en espera. Necesita atención inmediata.')).toBeTruthy()
   })
 })
 
 describe('W4 · the queue is found and walked with the keyboard', () => {
   it('goes to the search from any view and keeps the position of what it finds', async () => {
     const { user } = await openConsole(documentedShift())
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.keyboard('{Control>}k{/Control}')
     const search = screen.getByRole('searchbox', { name: 'Buscar en la cola' })
     expect(document.activeElement).toBe(search)
@@ -103,7 +106,7 @@ describe('W4 · the queue is found and walked with the keyboard', () => {
 
   it('goes to the queue when there is nothing to search', async () => {
     const { user } = await openConsole(shift(0))
-    await goTo(user, 'Camas')
+    await goTo(user, 'Solicitudes')
     await user.keyboard('{Control>}k{/Control}')
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Cola' }))
   })
@@ -122,12 +125,14 @@ describe('W4 · the queue is found and walked with the keyboard', () => {
 })
 
 describe('W4 · the detail of a visit that a filter hides', () => {
-  it.each(['Volver a la fila', 'Cerrar el detalle'])('%s takes the keyboard to the queue', async (name) => {
+  it.each(['the button', 'Escape'])('%s closes it and takes the keyboard to the queue', async (way) => {
     const { user } = await openConsole(documentedShift())
     await user.click(screen.getByRole('button', { name: 'PAC-102' }))
-    await user.click(screen.getByRole('button', { name: /^Con exceso/ }))
+    await user.click(screen.getByRole('button', { name: /^Atrasadas/ }))
     expect(screen.queryByRole('button', { name: 'PAC-102' })).toBeNull()
-    await user.click(screen.getByRole('button', { name }))
+    const button = screen.getByRole('button', { name: 'Cerrar el detalle' })
+    button.focus()
+    await (way === 'Escape' ? user.keyboard('{Escape}') : user.click(button))
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Cola' }))
   })
 })
@@ -136,10 +141,11 @@ describe('W4 · a shift without visits says what can be done', () => {
   it('opens the form of events and the one of files', async () => {
     const { user } = await openConsole(shift(0))
     await user.click(screen.getByRole('button', { name: 'Registrar una llegada' }))
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Eventos' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Registrar un evento' }))
     await goTo(user, 'Cola')
     await user.click(screen.getByRole('button', { name: 'Importar un archivo' }))
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Archivo' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Escenarios' }))
+    expect(screen.getByRole('button', { name: 'Archivo' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('proposes the example and starts it only when the person confirms', async () => {

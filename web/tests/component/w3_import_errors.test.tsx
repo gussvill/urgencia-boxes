@@ -102,7 +102,7 @@ describe('W3 · files that cannot be imported', () => {
     acceptImport(service)
     await importChosen(user)
     await screen.findByRole('region', { name: 'Resultado de la reproducción' })
-    expect(document.activeElement?.textContent).toBe('Archivo')
+    expect(document.activeElement?.textContent).toBe('Escenarios')
   })
 
   it('forgets the refusal of a file when the visible shift is another one', async () => {

@@ -1,19 +1,90 @@
 import { useEffect, useId, useState } from 'react'
-import type { Dispatch, SimulationMode } from '../api/contract'
+import type { Dispatch, InCare, SimulationMode } from '../api/contract'
+import { typeInSentence } from '../lib/labels'
+import { showDuration, showTime } from '../lib/time'
 import { operationsOf, rowOf, selectableModes, simulationModes } from '../lib/dispatch'
 import { useOpenShift, useShift } from '../state/context'
 import { blockOf, reachesAnotherRun } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
 import { NextBox } from './NextBox'
-import { Facts, Field, Table } from './parts'
+import { Category, Facts, Field, Table } from './parts'
+import type { Prepare } from './QueueView'
 
-/** The simulator of beds, the request of the next box and what became of each request. */
-export function BoxesView({ active }: { active: boolean }) {
+/** The boxes that the shift knows: the ones with a person in care and the ones that wait for theirs. */
+export function InUse({ prepare }: { prepare: Prepare }) {
+  const { run: { queue: { items, inCare, simulatedAt, mode } } } = useOpenShift()
+  const reserved = items.filter((visit) => visit.boxStatus === 'reserved')
+  const isLive = mode === 'live'
   return (
     <>
-      <Simulator />
-      <NextBox />
+      {inCare.length === 0 ? <p className="nobody">No hay atenciones en curso.</p> : (
+        <ul className="slots" aria-label="En atención">
+          {inCare.map((visit) => <Occupied key={visit.visitId} visit={visit} now={simulatedAt} prepare={isLive ? prepare : undefined} />)}
+        </ul>
+      )}
+      {reserved.length > 0 && (
+        <ul className="slots" aria-label="Reservados">
+          {reserved.map(({ visitId, patientId, category, box }) => (
+            <li key={visitId}>
+              <header><strong>{box ?? 'Box'}</strong> <span className="pill">Reservado</span></header>
+              <p className="who">{patientId} <Category value={category} /></p>
+              <p>Aún en espera</p>
+              {isLive && (
+                <button type="button" aria-label={`Preparar inicio de atención de ${patientId}`} onClick={() => prepare('inicio_atencion', { paciente: patientId, box: box ?? '' })}>
+                  Preparar inicio de atención
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+const closings = ['alta', 'hospitalizacion'] as const
+
+function Occupied({ visit, now, prepare }: { visit: InCare; now: string; prepare: Prepare | undefined }) {
+  const { patientId, category, originalCategory, escalated, box, conflict, startedAt, waitSeconds, excessSeconds } = visit
+  return (
+    <li>
+      <header><strong>{box}</strong> {conflict && <span className="pill bad">En conflicto</span>}</header>
+      <p className="who">{patientId} <Category value={category} /> {escalated && <span>{`desde C${originalCategory}`}</span>}</p>
+      <Facts
+        entries={[
+          ['Inicio', showTime(startedAt, now)],
+          ['Esperó', showDuration(waitSeconds)],
+          ['Exceso', excessSeconds > 0 ? `+${showDuration(excessSeconds)}` : 'Ninguno'],
+        ]}
+      />
+      {prepare && (
+        <div className="actions">
+          {closings.map((closing) => (
+            <button
+              key={closing}
+              type="button"
+              className="secondary"
+              aria-label={`Preparar ${typeInSentence(closing)} de ${patientId}`}
+              onClick={() => prepare(closing, { paciente: patientId })}
+            >
+              Preparar {typeInSentence(closing)}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** The request of the next box, the simulator that answers it and what became of each request. */
+export function RequestsView({ active }: { active: boolean }) {
+  return (
+    <>
+      <div className="columns">
+        <NextBox />
+        <Simulator />
+      </div>
       <Requests active={active} />
     </>
   )

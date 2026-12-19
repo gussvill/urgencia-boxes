@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Refusal } from './components/CommandStatus'
+import { Icon } from './components/Icon'
 import { Workspace } from './components/Workspace'
 import { ShiftContext, useShift, useSnapshot } from './state/context'
 import { createShift, type State } from './state/shift'
@@ -34,7 +35,7 @@ function Console() {
 
   const heading = (
     <>
-      <h1 ref={title} tabIndex={-1}>Consola de urgencia</h1>
+      <h1 ref={title} tabIndex={-1}><span><Icon name="mark" /></span>Consola de urgencia</h1>
       <p>Usa solo datos ficticios.</p>
     </>
   )

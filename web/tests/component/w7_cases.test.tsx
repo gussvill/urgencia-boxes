@@ -373,7 +373,7 @@ describe('W7 · the cases are run from the console, each one in a shift of its o
 
     cleanup()
     render(<App />)
-    await screen.findByRole('table', { name: 'Cola de espera' })
+    await screen.findByRole('group', { name: 'Plano de la urgencia' })
     await goTo(user, 'Casos')
     expect(rows('Ejecuciones de esta pestaña')).toHaveLength(2)
     const latest = await regionOf('CA1', 2)

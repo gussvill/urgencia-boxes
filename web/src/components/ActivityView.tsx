@@ -24,7 +24,7 @@ export function ActivityView() {
             {transitions.page.map((entry) => (
               <tr key={`${entry.sequence}-${entry.correlationId}`}>
                 <td>{entry.sequence}</td>
-                <td>{showInstant(entry.at)}</td>
+                <td className="when">{showInstant(entry.at)}</td>
                 <td>{entry.subject === 'operation' ? `Solicitud ${entry.operationId ?? ''} de ${entry.visitId}` : entry.visitId}</td>
                 <td>{step(entry)}</td>
                 <td>{entry.reason}</td>
@@ -40,7 +40,7 @@ export function ActivityView() {
           <Table name="Otras anotaciones" headings={['Hora', 'Tipo', 'Paciente', 'Evento', 'Causa']}>
             {notes.page.map((note, index) => (
               <tr key={`${note.at}-${note.kind}-${note.eventId}-${index}`}>
-                <td>{showInstant(note.at)}</td>
+                <td className="when">{showInstant(note.at)}</td>
                 <td>{kindOf(note.kind)}</td>
                 <td>{note.patientId}</td>
                 <td>{note.eventId ?? note.operationId}</td>

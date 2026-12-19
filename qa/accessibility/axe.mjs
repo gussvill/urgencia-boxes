@@ -26,13 +26,13 @@ const target = resolve(process.env.QA_AXE_OUTPUT)
 /** The five states, in the order one session goes through them. Each leaves the page showing what it names. */
 const states = [
   ['empty queue', async (page) => {
-    await goTo(page, 'Cola')
+    await goTo(page, 'Cola', 'Plano')
   }],
   ['active queue', async (page) => {
     await startShift(page, 'Ejemplo aislado de las 11:05')
     await seen(text(page, 'Ejemplo aislado de las 11:05'))
-    await goTo(page, 'Cola')
-    await seen(page.getByRole('button', { name: 'PAC-104', exact: true }))
+    await goTo(page, 'Cola', 'Plano')
+    await seen(page.getByRole('group', { name: 'Plano de la urgencia' }).getByRole('button', { name: /^PAC-104, / }))
   }],
   ['error', async (page) => {
     await chooseFile(page, '{"event_id":"ev-1","paciente_id":"PAC-904","tipo":"llegada","fecha_hora":"2026-12-16T10:00"}\n{"event_id":\n')
@@ -41,7 +41,7 @@ const states = [
   ['alerts', async (page) => {
     await startShift(page, 'Ejemplo de saturación')
     await seen(text(page, 'Ejemplo de saturación'))
-    await goTo(page, 'Reloj y alertas')
+    await goTo(page, 'Alertas')
     await seen(page.getByRole('list', { name: 'Alertas del turno' }).getByRole('listitem').first())
   }],
   ['recovery', async (page) => {

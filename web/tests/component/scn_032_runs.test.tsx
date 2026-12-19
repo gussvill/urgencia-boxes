@@ -2,9 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/App'
-import {
-  alerts, announced, changeElsewhere, column, explanationOf, fill, goTo, importButton, kindOfShift, openConsole, startShift,
-} from '../support/console'
+import { alerts, announced, changeElsewhere, column, explanationOf, fill, goTo, importButton, kindOfShift, openConsole, openTool, startShift } from '../support/console'
 import { answer, LostAnswer, refusal, Service } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
@@ -35,7 +33,7 @@ describe('SCN-032 · only the active run changes the view', () => {
     await later()
     expect(screen.getByText('La cola está vacía.')).toBeTruthy()
     expect(screen.queryByText('PAC-104')).toBeNull()
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     expect(screen.getByText('El turno no tiene alertas.')).toBeTruthy()
   })
 
@@ -47,7 +45,7 @@ describe('SCN-032 · only the active run changes the view', () => {
       service.shift = example.oneSecondLater
       return answer(200, { now: example.oneSecondLater.queue.simulatedAt, revision: 10 })
     })
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
     release()
     await waitFor(() => expect(alerts()).toHaveLength(3))
@@ -62,7 +60,7 @@ describe('SCN-032 · only the active run changes the view', () => {
     await user.click(screen.getByRole('button', { name: 'Actualizar' }))
     await screen.findByText('El turno activo cambió fuera de esta página.')
     expect(column('Cola de espera', 'Paciente')).toHaveLength(4)
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await user.click(screen.getByRole('button', { name: 'Avanzar 1 segundo' }))
     expect(service.requests('advanceClock')).toHaveLength(0)
 
@@ -75,6 +73,7 @@ describe('SCN-032 · only the active run changes the view', () => {
   it('starts another run only after a confirmation, and Escape returns to the control', async () => {
     const { service, user } = await openConsole(example.atTheLimit)
     openEmptyRun(service)
+    await goTo(user, 'Otro turno')
     const trigger = screen.getByRole('button', { name: 'Iniciar otro turno' })
     await user.click(trigger)
     const question = screen.getByRole('group', { name: 'Confirmar otro turno' })
@@ -93,7 +92,7 @@ describe('SCN-032 · only the active run changes the view', () => {
     const { service, user } = await openConsole(example.atTheLimit)
     openEmptyRun(service)
     await user.click(screen.getByRole('button', { name: 'PAC-104' }))
-    await goTo(user, 'Eventos')
+    await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-104')
     await startShift(user, 'Turno vacío')
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe(''))
@@ -192,7 +191,7 @@ describe('SCN-032 · only the active run changes the view', () => {
     const release = service.hold('startScenario')
     await startShift(user, 'Turno vacío')
     await waitFor(() => expect(service.requests('startScenario')).toHaveLength(1))
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     const advance = screen.getByRole('button', { name: 'Avanzar 1 segundo' })
     expect(advance.getAttribute('aria-disabled')).toBe('true')
     expect(explanationOf(advance)).toBe('Se está abriendo otro turno.')
@@ -204,7 +203,7 @@ describe('SCN-032 · only the active run changes the view', () => {
 
     release()
     await screen.findByText('La cola está vacía.')
-    await goTo(user, 'Reloj y alertas')
+    await openTool(user, 'Reloj')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Avanzar 1 segundo' }).getAttribute('aria-disabled')).toBe('false'))
   })
 
@@ -220,7 +219,7 @@ describe('SCN-032 · only the active run changes the view', () => {
 
     cleanup()
     render(<App />)
-    await screen.findByRole('table', { name: 'Cola de espera' })
+    await screen.findByRole('group', { name: 'Plano de la urgencia' })
     expect(kindOfShift()).toBe('Ejemplo aislado de las 11:05')
     expect(service.requests('createSession')).toHaveLength(0)
   })
@@ -236,14 +235,14 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
   const actions = {
     recordEvent: {
       prepare: async ({ user }: Opened) => {
-        await goTo(user, 'Eventos')
+        await openTool(user, 'Registrar')
         await fill(user, 'Paciente', 'PAC-901')
       },
       button: 'Confirmar llegada',
       accepted: { outcome: 'accepted', reason: null },
     },
     advanceClock: {
-      prepare: ({ user }: Opened) => goTo(user, 'Reloj y alertas'),
+      prepare: ({ user }: Opened) => openTool(user, 'Reloj'),
       button: 'Avanzar 1 segundo',
       accepted: { now: example.oneSecondLater.queue.simulatedAt, revision: 10 },
     },
@@ -258,6 +257,7 @@ describe('SCN-032 · an action belongs to the run where it started', () => {
     const release = service.hold(name)
     await prepare(opened)
     await user.click(screen.getByRole('button', { name: button }))
+    await goTo(user, 'Otro turno')
     const start = screen.getByRole('button', { name: 'Iniciar otro turno' })
     await waitFor(() => expect(start.getAttribute('aria-disabled')).toBe('true'))
     expect(explanationOf(start)).toBe(unresolved)
@@ -421,7 +421,7 @@ describe('SCN-032 · the session decides what is visible', () => {
     const open = await screen.findByRole('button', { name: 'Abrir turno' })
     service.shift = example.atElevenOhFive
     await user.click(open)
-    expect(within(await screen.findByRole('table', { name: 'Cola de espera' })).getByText('PAC-103')).toBeTruthy()
+    expect(within(await screen.findByRole('group', { name: 'Plano de la urgencia' })).getByRole('button', { name: /^PAC-103, / })).toBeTruthy()
     expect(service.requests('createSession')).toHaveLength(0)
   })
 })

@@ -3,7 +3,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } fro
 import { useForm } from 'react-hook-form'
 import type { Event, EventResult } from '../api/contract'
 import { categories, eventDraft, mentionsOf, newDraft, resultIn, toEvent, type EventDraft } from '../lib/eventDraft'
-import { boxOf, eventTypes, excess, resultText, step, typeInSentence, type EventType } from '../lib/labels'
+import { boxOf, eventTypes, excess, resultText, step, typeInSentence, urgencyOf, type EventType } from '../lib/labels'
 import { showDuration, wallText } from '../lib/time'
 import { useOpenShift, useShift } from '../state/context'
 import { blockOf, reachesAnotherRun, type Run } from '../state/shift'
@@ -96,9 +96,8 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
   )
 
   return (
-    <div className="columns">
+    <>
       <form
-        className="panel"
         noValidate
         onSubmit={(submission) => {
           submission.preventDefault()
@@ -126,14 +125,25 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
           {(field) => <input {...field} {...register('paciente')} autoComplete="off" spellCheck={false} />}
         </Field>
         {tipo === 'triage' && (
-          <Field label="Categoría" error={errors.categoria?.message}>
-            {(field) => (
-              <select {...field} {...register('categoria')}>
-                <option value="">Elige una</option>
-                {categories.map((category) => <option key={category} value={category}>{`C${category}`}</option>)}
-              </select>
-            )}
-          </Field>
+          <fieldset className="pick" aria-describedby={errors.categoria && `${blockId}-category`}>
+            <legend>Categoría</legend>
+            <div>
+              {categories.map((category) => (
+                <label key={category} className={`c${category}`}>
+                  <input
+                    type="radio"
+                    value={category}
+                    aria-label={`C${category} ${urgencyOf(category)}`}
+                    aria-invalid={Boolean(errors.categoria)}
+                    {...register('categoria')}
+                  />
+                  <strong>{`C${category}`}</strong>
+                  <span>{urgencyOf(category)}</span>
+                </label>
+              ))}
+            </div>
+            {errors.categoria && <p id={`${blockId}-category`} className="field-error">{errors.categoria.message}</p>}
+          </fieldset>
         )}
         {tipo === 'inicio_atencion' && (
           <Field label="Box" hint="Registra el box observado. No pide una reserva." error={errors.box?.message}>
@@ -153,7 +163,7 @@ export function EventsView({ ref }: { ref: Ref<EventFormHandle> }) {
         <CommandStatus command={command} blockId={block && blockId} />
       </form>
       <LastResult outcome={outcome} run={run} repeat={(draft) => load(draft, false)} />
-    </div>
+    </>
   )
 }
 

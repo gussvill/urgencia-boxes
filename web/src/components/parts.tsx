@@ -4,36 +4,66 @@ import type { QueueItem } from '../api/contract'
 interface TableProps {
   name: string
   headings: string[]
-  /** On a narrow screen each row becomes a card. The roles are written because that display may drop them. */
-  stacks?: boolean
   children: ReactNode
 }
 
 /** A table that scrolls inside its own box, so the page never does it sideways. */
-export function Table({ name, headings, stacks = false, children }: TableProps) {
+export function Table({ name, headings, children }: TableProps) {
   return (
-    <div className={stacks ? 'scroll stacks' : 'scroll'} role="group" aria-label={`${name}, desplazable`} tabIndex={0}>
-      <table role="table">
+    <div className="scroll" role="group" aria-label={`${name}, desplazable`} tabIndex={0}>
+      <table>
         <caption>{name}</caption>
-        <thead role="rowgroup">
-          <tr role="row">{headings.map((heading) => <th key={heading} role="columnheader" scope="col">{heading}</th>)}</tr>
+        <thead>
+          <tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr>
         </thead>
-        <tbody role="rowgroup">{children}</tbody>
+        <tbody>{children}</tbody>
       </table>
     </div>
   )
 }
 
-/** Where the target sits in the bar of a wait, so a wait beyond it still has room to grow. */
-const targetShare = 40
+/** The category in force as a mark. Its color never goes alone. */
+export const Category = ({ value }: { value: number }) => <span className={`category c${value}`}>{`C${value}`}</span>
 
-/** How much of its target a visit has waited. The text next to it says the same, so a reader does not need the bar. */
-export function WaitBar({ visit: { waitSeconds, targetSeconds } }: { visit: Pick<QueueItem, 'waitSeconds' | 'targetSeconds'> }) {
-  const share = targetSeconds === 0 ? 100 : Math.min(100, (waitSeconds / targetSeconds) * targetShare)
+interface RingProps {
+  visit: Pick<QueueItem, 'category' | 'waitSeconds' | 'targetSeconds' | 'excessSeconds'>
+  /** A large ring also says the category. */
+  large?: boolean
+}
+
+/** It fills up until the target, and stays full and red beyond it. The text next to it says the same. */
+export function Ring({ visit: { category, waitSeconds, targetSeconds, excessSeconds }, large = false }: RingProps) {
+  const share = targetSeconds === 0 || excessSeconds > 0 ? 100 : Math.min(100, (waitSeconds / targetSeconds) * 100)
+  const [size, width] = large ? [46, 4.5] : [20, 3]
+  const circle = { cx: size / 2, cy: size / 2, r: (size - width) / 2, strokeWidth: width, pathLength: 100 }
   return (
-    <span className={waitSeconds > targetSeconds ? 'bar late' : 'bar'} aria-hidden="true">
-      <span style={{ width: `${share}%` }} />
+    <span className={`ring c${category}${excessSeconds > 0 ? ' over' : ''}`}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle {...circle} />
+        <circle {...circle} className="gone" strokeDasharray={`${share} 100`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </svg>
+      {large && <span>{`C${category}`}</span>}
     </span>
+  )
+}
+
+interface ChoicesProps<Name extends string> {
+  label: string
+  options: readonly (readonly [Name, string, number?])[]
+  chosen: Name
+  choose: (name: Name) => void
+}
+
+/** A few options of which one is always on, such as the parts of a view or the filters of the queue. */
+export function Choices<Name extends string>({ label, options, chosen, choose }: ChoicesProps<Name>) {
+  return (
+    <div role="group" aria-label={label} className="choices">
+      {options.map(([name, text, count]) => (
+        <button key={name} type="button" aria-pressed={name === chosen} onClick={() => choose(name)}>
+          {text}{count !== undefined && <>{' '}<span>{count}</span></>}
+        </button>
+      ))}
+    </div>
   )
 }
 

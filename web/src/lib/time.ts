@@ -27,10 +27,26 @@ export function showInstant(instant: string): string {
   return `${date.toReversed().join('-')} ${time}`
 }
 
-/** Minutes and seconds without rounding, because a single second can change the category. */
+/** The time of an instant, with its date only when it is not the day of the reference and its seconds only when it has them. */
+export function showTime(instant: string, reference: string): string {
+  const { date, time } = partsOf(Date.parse(instant))
+  return date.join() === partsOf(Date.parse(reference)).date.join() ? time.replace(/:00$/, '') : showInstant(instant)
+}
+
+/** The instant that comes some seconds after another one. */
+export const after = (instant: string, seconds: number): string => new Date(Date.parse(instant) + seconds * 1000).toISOString()
+
+/** Hours, minutes and seconds without rounding, because a single second can change the category. */
 export function showDuration(seconds: number): string {
-  const rest = seconds % 60
-  return `${Math.floor(seconds / 60)} min${rest === 0 ? '' : ` ${rest} s`}`
+  const parts = [[Math.floor(seconds / 3600), 'h'], [Math.floor(seconds / 60) % 60, 'min'], [seconds % 60, 's']] as const
+  return parts.filter(([amount]) => amount > 0).map(([amount, unit]) => `${amount} ${unit}`).join(' ') || '0 min'
+}
+
+/** A duration for a place where only a few letters fit. It never rounds up, and the whole one always goes with it. */
+export function showBriefly(seconds: number): string {
+  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60]
+  if (hours > 0) return minutes > 0 ? `${hours} h ${minutes}` : `${hours} h`
+  return minutes > 0 ? `${minutes} min` : `${seconds} s`
 }
 
 /** The instant as the forms write it, such as 2026-12-16 11:00:01. */

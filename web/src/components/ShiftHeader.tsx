@@ -6,6 +6,7 @@ import { originTexts } from '../state/origin'
 import { blockOf, checkRun } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
+import { Icon } from './Icon'
 import { Confirmation, Facts } from './parts'
 
 export interface SwitcherHandle {
@@ -13,27 +14,24 @@ export interface SwitcherHandle {
   ask: (scenario: Scenario) => void
 }
 
-/** Which shift is on the screen, how recent it is and what can replace it. */
-export function ShiftHeader({ switcher }: { switcher: Ref<SwitcherHandle> }) {
+/** Which shift is on the screen and how recent it is. */
+export function ShiftFacts({ inert }: { inert: boolean }) {
   const shift = useShift()
-  const { run: { runId, origin, queue } } = useOpenShift()
+  const { run: { origin, queue } } = useOpenShift()
   return (
-    <>
-      <div className="shift">
-        <Facts
-          entries={[
-            ['Hora del turno', showInstant(queue.simulatedAt)],
-            ['Tipo de turno', originTexts[origin]],
-            ['Revisión', queue.revision],
-          ]}
-        />
-        <button type="button" className="secondary" onClick={() => void shift.refresh()}>Actualizar</button>
-        <RunSwitcher key={runId} ref={switcher} />
-      </div>
+    <div className="shift" inert={inert}>
+      <Facts
+        entries={[
+          ['Hora del turno', showInstant(queue.simulatedAt)],
+          ['Tipo de turno', originTexts[origin]],
+          ['Revisión', queue.revision],
+        ]}
+      />
+      <button type="button" className="quiet" onClick={() => void shift.refresh()}><Icon name="refresh" />Actualizar</button>
       {origin === 'unknown' && (
         <p className="hint">Esta pestaña no inició el turno y el servicio no informa si viene de un ejemplo.</p>
       )}
-    </>
+    </div>
   )
 }
 
@@ -92,7 +90,14 @@ const scenarios = [
 
 export type Scenario = (typeof scenarios)[number]['name']
 
-function RunSwitcher({ ref }: { ref: Ref<SwitcherHandle> }) {
+interface RunSwitcherProps {
+  ref: Ref<SwitcherHandle>
+  /** The service opened the shift that was asked for. */
+  started: () => void
+}
+
+/** Opens another shift in the place of the visible one. */
+export function RunSwitcher({ ref, started }: RunSwitcherProps) {
   const shift = useShift()
   const open = useOpenShift()
   const id = useId()
@@ -100,7 +105,10 @@ function RunSwitcher({ ref }: { ref: Ref<SwitcherHandle> }) {
   const [asking, setAsking] = useState(false)
   const [scenario, setScenario] = useState<Scenario>('empty')
   const command = useCommand<Scenario, void>({
-    send: (name, key) => shift.startScenario(name, key),
+    async send(name, key) {
+      await shift.startScenario(name, key)
+      started()
+    },
     check: () => checkRun(shift),
   })
   const block = blockOf(open, 'open', command.busy)
@@ -120,11 +128,12 @@ function RunSwitcher({ ref }: { ref: Ref<SwitcherHandle> }) {
   }
 
   return (
-    <div className="switcher">
+    <div className="panel">
+      <h3>Empezar otro turno</h3>
+      <p>Un turno vacío para operar, o un ejemplo con visitas para mirar cómo se ordena la cola.</p>
       <button
         ref={trigger}
         type="button"
-        className="secondary"
         aria-expanded={asking}
         aria-disabled={stopped}
         aria-describedby={block ? `${id}-block` : undefined}
