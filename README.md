@@ -211,7 +211,7 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 - Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
 - El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó el cierre de las tareas que lo exigían, entre ellas las de seguridad, asignaciones, consola, publicación y calidad (SEC-001, URG-005, WEB-001, OPS-002 y QA-001).
-- El autor leyó las instrucciones del desafío y los resúmenes con los que se le pidió cada decisión. No revisó el código línea por línea.
+- El autor leyó las instrucciones del desafío y los resúmenes con los que se le pidió cada decisión. No revisó el código línea por línea. Rechazó el primer diseño de la consola y eligió el actual entre varios prototipos.
 - Las suites las ejecutaron los asistentes en un entorno aislado; el autor siguió el avance y los resultados en un monitor de solo lectura. La consola la operan pruebas automatizadas en un navegador real (`e2eTest` y `accessibilityTest`), y las colecciones de Postman se ejecutan con Newman (`newmanTest`).
 
 ## Correcciones propias
