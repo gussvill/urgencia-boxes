@@ -104,7 +104,10 @@ export function NextBox() {
 /** Who goes first and why, above the queue. It answers the question of the shift with a single action. */
 export function CallNow() {
   const id = useId()
+  const { run: { queue } } = useOpenShift()
   const { next, block, command, requested, request } = useNextBox()
+  // It stays mounted in an empty queue, because a request without a known result has to outlive the visit that asked for it.
+  if (queue.items.length === 0 && command.step.name === 'idle') return null
   return (
     <section className={next ? 'call' : 'call idle'} aria-labelledby={`${id}-title`}>
       <div className="who">

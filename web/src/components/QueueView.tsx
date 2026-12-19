@@ -76,8 +76,8 @@ export function QueueView({ prepare, goToHeading, go, ask }: QueueViewProps) {
   return (
     <div className="view" onFocus={() => { focused.current ??= {} }} onBlur={() => { focused.current = undefined }}>
       {gone && <p className="notice">{`${gone} ya no está en la cola.`}</p>}
+      <CallNow />
       {isEmpty && <EmptyShift live={mode === 'live'} go={go} ask={ask} />}
-      {items.length > 0 && <CallNow />}
       {!isEmpty && (
         <div className="queue">
           <div className="waiting">

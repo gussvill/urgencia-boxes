@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { changeElsewhere, column, explanationOf, goTo, kindOfShift, openConsole } from '../support/console'
-import { answer, documentedShift } from '../support/service'
+import { answer, documentedShift, LostAnswer } from '../support/service'
 import { example, shift, waiting } from '../support/shift'
 
 const call = (name: string) => within(screen.getByRole('region', { name }))
@@ -64,6 +64,20 @@ describe('W4 · the queue says who goes first', () => {
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     expect(await screen.findByRole('region', { name: 'Nadie por llamar ahora' })).toBeTruthy()
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Cola' }))
+  })
+
+  it('keeps a request without an answer when the queue is left without visits', async () => {
+    const { service, user } = await openConsole(documentedShift())
+    service.on('startDispatch', () => { throw new LostAnswer() })
+    await user.click(screen.getByRole('button', { name: 'Solicitar box para PAC-103' }))
+    const { runId, revision } = documentedShift().queue
+    service.shift = shift(revision + 1, { runId })
+    await user.click(await screen.findByRole('button', { name: 'Consultar antes de reenviar' }))
+    await screen.findByText('La cola está vacía.')
+    expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).toBe('true')
+    await user.click(screen.getByRole('button', { name: 'Dar por terminada' }))
+    expect(screen.queryByRole('region', { name: 'Nadie por llamar ahora' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Iniciar otro turno' }).getAttribute('aria-disabled')).not.toBe('true')
   })
 
   it('says that a C1 needs immediate care', async () => {
