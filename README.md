@@ -206,14 +206,13 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 
 ## Uso de IA
 
-Borrador para que el autor lo confirme antes de enviarlo.
-
 - El código, las pruebas, los contratos OpenAPI, la infraestructura y esta documentación los escribieron asistentes de programación con IA generativa (modelos Claude), organizados por tareas, cada una con un alcance y unos criterios de aceptación escritos antes de empezar.
 - Desde la segunda tarea, a cada una la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`. La primera tarea (URG-001) no tiene una revisión registrada.
 - Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
-- El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó las tareas de seguridad, asignaciones, consola y publicación (SEC-001, URG-005, WEB-001 y OPS-002).
-- Por confirmar por el autor: qué partes leyó en detalle, qué ejecutó a mano y qué probó en la consola.
+- El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó el cierre de las tareas que lo exigían, entre ellas las de seguridad, asignaciones, consola, publicación y calidad (SEC-001, URG-005, WEB-001, OPS-002 y QA-001).
+- El autor leyó las instrucciones del desafío y los resúmenes con los que se le pidió cada decisión. No revisó el código línea por línea.
+- Las suites las ejecutaron los asistentes en un entorno aislado; el autor siguió el avance y los resultados en un monitor de solo lectura. La consola la operan pruebas automatizadas en un navegador real (`e2eTest` y `accessibilityTest`), y las colecciones de Postman se ejecutan con Newman (`newmanTest`).
 
 ## Correcciones propias
 
@@ -249,9 +248,9 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 
 ## Tiempo real
 
-El historial de git es el registro del tiempo. El primer commit es del 16-12-2026 a las 15:30 (hora de Chile); `git log --reverse --format=%ad | head -n 1` y `git log -1 --format=%ad` dan el primero y el último.
+El historial de git registra el intervalo del trabajo. El primer commit es del 16-12-2026 a las 15:30 (hora de Chile); `git log --reverse --format=%ad | head -n 1` y `git log -1 --format=%ad` dan el primero y el último.
 
-Por confirmar por el autor: horas efectivas dedicadas.
+El autor dedicó unas 8 horas y media hasta el 19-12-2026. Es una estimación hecha con la hora de sus respuestas y decisiones desde el 16-12-2026 a las 15:21: las separadas por 30 minutos o menos cuentan como trabajo continuo y cada bloque suma 10 minutos. No incluye el análisis previo. Los asistentes trabajaron además sin el autor presente, así que el intervalo entre commits no mide su dedicación.
 
 ## Reversión
 
