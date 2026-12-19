@@ -26,7 +26,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 ./dev down    # detiene los contenedores y conserva los datos
 ```
 
-La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión, «Iniciar otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y la vista «Casos» ejecuta cada criterio con su evidencia.
+La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión, «Iniciar otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y la vista «Casos» ejecuta cada criterio con su evidencia. El caso «jornada» queda bloqueado en este arranque, porque necesita el archivo oficial del día (ver «Limitaciones reales»).
 
 ## Verificación local
 
@@ -46,22 +46,29 @@ Todas las suites de esta revisión, con Docker:
 ./gradlew clean check assemble webCheck moduleEvidence --task-id=URG-006
 ```
 
-`./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo y suma las fallas distribuidas, que corren en segundo plano sobre sus propias pilas (ver `docs/consola.md`). Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre, las dos primeras piezas de la tabla, que no son dependencias del proyecto, y los dos archivos del paquete oficial de la jornada, porque reproduce ese día en la consola. Si falta alguna, la suite falla y no se omite.
+`./gradlew e2eTest` opera la consola en un navegador real sobre el producto completo y suma las fallas distribuidas, que corren en segundo plano sobre sus propias pilas (ver `docs/consola.md`). Necesita lo mismo que `startupTest` (Docker con Compose y las imágenes base en la caché, según `docs/setup.md`), el puerto 8080 libre, `playwright-core` y el navegador de la tabla, y los dos archivos del paquete oficial de la jornada, porque reproduce ese día en la consola. Si falta alguna pieza, la suite falla y no se omite.
+
+Las piezas de la tabla no son dependencias del proyecto y se instalan aparte. El comando de todas las suites las necesita todas:
 
 | Pieza | Variable | Valor por defecto |
 | --- | --- | --- |
-| Carpeta `node_modules` que contiene `playwright-core` 1.60.0 y, para `accessibilityTest`, `@axe-core/playwright` | `URGENCY_E2E_MODULES` | `/opt/qa/node_modules` |
-| Ejecutable de Chrome Headless Shell | `URGENCY_E2E_BROWSER` | `/opt/chrome-headless-shell-linux64/chrome-headless-shell` |
-| JSONL de eventos del paquete oficial | `URGENCY_OFFICIAL_EVENTS` | Ninguno |
-| Ejemplos de aceptación del paquete oficial | `URGENCY_OFFICIAL_EXAMPLES` | Ninguno |
+| Carpeta `node_modules` con `playwright-core` 1.60.0 (`e2eTest` y `accessibilityTest`) y `@axe-core/playwright` 4.14.1 (`accessibilityTest`) | `URGENCY_E2E_MODULES` | `/opt/qa/node_modules` |
+| Carpeta `node_modules` con `newman` 6.2.3 (`newmanTest`) y `ajv` 6.15.0 y `yaml` 2.9.1 (`contractTest`) | `QA_NODE_MODULES` | `/opt/qa/node_modules` |
+| Ejecutable de Chrome Headless Shell (`e2eTest` y `accessibilityTest`) | `URGENCY_E2E_BROWSER` | `/opt/chrome-headless-shell-linux64/chrome-headless-shell` |
+| JSONL de eventos del paquete oficial (`e2eTest` y `newmanTest`) | `URGENCY_OFFICIAL_EVENTS` | Ninguno |
+| Ejemplos de aceptación del paquete oficial (`e2eTest` y `newmanTest`) | `URGENCY_OFFICIAL_EXAMPLES` | Ninguno |
+| `k6` 2.4.0 (`loadTest` y `stressTest`) | `PATH` | Ninguno |
 
-Los valores por defecto son las rutas de la imagen de pruebas. Los archivos del paquete oficial no tienen valor por defecto, porque ninguno entra al repositorio: las pruebas de Kotlin que los leen se omiten si faltan, y `e2eTest` falla. En otro equipo, instala las dos primeras piezas en una carpeta fuera del repositorio y define las variables con rutas absolutas. El segundo comando informa dónde deja el navegador.
+Los valores por defecto son las rutas de la imagen de pruebas. Los archivos del paquete oficial no tienen valor por defecto, porque ninguno entra al repositorio: las pruebas de Kotlin que los leen se omiten si faltan, y `e2eTest` y `newmanTest` fallan. En otro equipo, instala los módulos y el navegador en una carpeta fuera del repositorio y define las variables con rutas absolutas. Las dos variables de módulos pueden apuntar a la misma carpeta. El segundo comando informa dónde deja el navegador.
 
 ```sh
-npm install --prefix "$HOME/urgencia-e2e" playwright-core@1.60.0
+npm install --prefix "$HOME/urgencia-e2e" playwright-core@1.60.0 @axe-core/playwright@4.14.1 newman@6.2.3 ajv@6.15.0 yaml@2.9.1
 "$HOME/urgencia-e2e/node_modules/.bin/playwright-core" install chromium-headless-shell
 export URGENCY_E2E_MODULES="$HOME/urgencia-e2e/node_modules"
+export QA_NODE_MODULES="$HOME/urgencia-e2e/node_modules"
 export URGENCY_E2E_BROWSER="<ruta del ejecutable instalado>"
+export URGENCY_OFFICIAL_EVENTS="<ruta del archivo de eventos>"
+export URGENCY_OFFICIAL_EXAMPLES="<ruta del archivo de ejemplos de aceptación>"
 ./gradlew e2eTest
 ```
 
@@ -72,8 +79,10 @@ El contraste con el día oficial del desafío necesita sus dos archivos, que no 
 ```sh
 export URGENCY_OFFICIAL_EVENTS=<ruta del archivo de eventos>
 export URGENCY_OFFICIAL_EXAMPLES=<ruta del archivo de ejemplos de aceptación>
-./gradlew :app:test --tests dev.urgencia.app.OfficialPackageContrastTest replayTest
+./gradlew :app:test --tests dev.urgencia.app.OfficialPackageContrastTest replayTest postgresTest
 ```
+
+`postgresTest` importa el mismo día sobre PostgreSQL y necesita Docker; las otras dos no.
 
 QA-002 añade `accessibilityTest`, `loadTest` y `stressTest`, y suma a `e2eTest` las fallas distribuidas. Todas necesitan Docker. Sus pilas son proyectos Compose propios en un puerto local que elige Docker, así que no ocupan el 8080; los recorridos de consola de `e2eTest` sí lo usan:
 
@@ -107,7 +116,7 @@ La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 
 La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya la máquina con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
 
-La demo pública corre en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos vuelven al estado inicial, y la máquina se elimina sola en la fecha de retiro.
+Cuando se publique, la demo correrá en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos volverán al estado inicial, y la máquina se eliminará sola un cuarto de hora antes de la fecha de retiro.
 
 ## Modelo de estados
 
@@ -178,7 +187,7 @@ Las cifras del cierre de la jornada se obtuvieron primero con un recuento auxili
 La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml`. `POST /asignar` recibe `paciente_id` y `clave`. El simulador responde en 0 a 6 segundos y falla una de cada cinco llamadas con 503. El conector espera 3 segundos por envío y admite hasta dos reintentos con la misma clave. `GET /estado` lista las asignaciones. La implementación con estado persistente está descrita en `docs/asignaciones.md`.
 
 * **D1**: caída de exactamente 7200 segundos, de las 01:00 a las 03:00, con reinicio a las 01:30 y otra llegada a las 02:00. Un salto de 10800 segundos no cumple la prueba. La cola y las alertas continúan, se pausa la integración y se concilia antes de reanudar de forma explícita, sin un cuarto envío. La conciliación tiene tres resultados: confirmada, ausencia solo con una garantía definitiva ajena a la API oficial, o incertidumbre que se mantiene. `scn011_twoHoursOfOutageMoveTheClockAndKeepTheDoubtAndItsAlert` recorre esa línea de tiempo (`fixtures/d1-timeline.csv`) en memoria y sobre PostgreSQL.
-* **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta. Las recorre `scn026_theEightTriplesLeaveOnePendingAndOneAlertEach` (`fixtures/b7-triples.csv`).
+* **B7**: las ocho ternas de fallo recuperable (F) y vencimiento (T): FFF, FFT, FTF, FTT, TFF, TFT, TTF y TTT. Cada una usa la misma clave, a lo sumo tres envíos, una marca de pendiente y una alerta. `scn026_b7_theEightSequencesOfThreeFailuresExhaustTheBudget`, de `AssignmentScenariosTest`, provoca cada terna y comprueba los envíos, la clave y el resultado pendiente. `scn026_theEightTriplesLeaveOnePendingAndOneAlertEach` (`fixtures/b7-triples.csv`) comprueba en Urgencia la visita pendiente y la alerta que muestra cada una.
 * **D2**: quedarse sin capacidad tras un vencimiento no resuelve la incertidumbre. Que `GET /estado` no muestre al paciente no prueba una cancelación. Lo comprueba `scn028_d2_noCapacityAfterAnExpiredSendKeepsTheDoubt`.
 
 ## Decisiones
@@ -198,7 +207,7 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 Borrador para que el autor lo confirme antes de enviarlo.
 
 - El código, las pruebas, los contratos OpenAPI, la infraestructura y esta documentación los escribieron asistentes de programación con IA generativa (modelos Claude), organizados por tareas, cada una con un alcance y unos criterios de aceptación escritos antes de empezar.
-- Cada tarea la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`.
+- Desde la segunda tarea, a cada una la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`. La primera tarea (URG-001) no tiene una revisión registrada.
 - Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
 - El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó las tareas de seguridad, asignaciones, consola y publicación (SEC-001, URG-005, WEB-001 y OPS-002).

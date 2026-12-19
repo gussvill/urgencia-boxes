@@ -83,7 +83,7 @@ La referencia es el caso del enunciado o de las pruebas ampliadas: CA1 a CA6 y R
 
 ## Evidencia de cierre por tarea
 
-En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002, QA-001 y QA-002 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002, QA-001 y QA-002 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite.
+En todos los cierres cada suite requerida terminó aprobada, con cero fallos, cero errores y cero casos omitidos, y sobre el mismo commit. Ningún resultado quedó bloqueado. Los cierres de URG-002, URG-003, URG-005, MSG-001, WEB-001, WEB-002, OPS-002, QA-001 y QA-002 ejecutaron `OfficialPackageContrastTest` con los dos archivos oficiales del desafío, que se entregan fuera del repositorio, y los de URG-003, URG-005, MSG-001, WEB-001, WEB-002, QA-001 y QA-002 también `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample`. Ninguno quedó omitido. Las cifras son los casos aprobados de cada suite. La de `newmanTest` es la de esa corrida y puede variar en otra: sus colecciones repiten una lectura hasta que el servicio termina, y cada repetición cuenta sus comprobaciones.
 
 | Tarea | Commit integrado | Suites aprobadas (casos) |
 | --- | --- | --- |
