@@ -62,10 +62,27 @@ export async function visit(context) {
   return page
 }
 
+/** What the service answered to the page and what the page shows, for a failure that the locator alone does not explain. */
+async function account(page, answers) {
+  const bodies = await Promise.all(answers.map(async (answer) =>
+    `${answer.request().method()} ${new URL(answer.url()).pathname} ${answer.status()}${answer.ok() ? '' : ` ${await answer.text().catch(() => 'no body')}`}`))
+  const shown = await page.locator('body').innerText({ timeout: 1_000 }).catch(() => 'no text')
+  return `The service answered: ${bodies.join(' | ') || 'nothing'}. The page shows: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`
+}
+
 export async function openShift(context) {
   const page = await visit(context)
+  const answers = []
+  const keep = (answer) => { if (new URL(answer.url()).pathname.startsWith('/api/')) answers.push(answer) }
+  page.on('response', keep)
   await button(page, 'Abrir turno').click()
-  await seen(page.getByRole('heading', { name: 'Cola', exact: true }))
+  try {
+    await seen(page.getByRole('heading', { name: 'Cola', exact: true }))
+  } catch (reason) {
+    throw new Error(`The shift did not open. ${await account(page, answers)}`, { cause: reason })
+  } finally {
+    page.off('response', keep)
+  }
   return page
 }
 

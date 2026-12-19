@@ -43,9 +43,18 @@ function comparable(answer) {
   }
 }
 
-/** Why an answer is wrong: its status, or the fields of the body that differ from the snapshot. */
+/** The code that the service gives to an error, or why k6 got no answer: a status alone does not tell who refused. */
+function refusal(answer) {
+  try {
+    return parsed(answer).code || 'without code'
+  } catch (_) {
+    return answer.error_code ? `error ${answer.error_code}` : 'not json'
+  }
+}
+
+/** Why an answer is wrong: its status and its code, or the fields of the body that differ from the snapshot. */
 function reason(answer, index) {
-  if (answer.status !== 200) return `status ${answer.status}`
+  if (answer.status !== 200) return `status ${answer.status} ${refusal(answer)}`
   try {
     const body = parsed(answer)
     const snapshot = input.shifts[index].snapshot
