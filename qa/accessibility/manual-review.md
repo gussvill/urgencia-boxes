@@ -12,19 +12,19 @@ El recorrido de cada revisión va desde abrir el turno hasta la conciliación: a
 un triage, corregir un error de un formulario, avanzar el reloj, activar la caída, pausar, restaurar, conciliar y
 ejecutar un caso. Para una cola extensa sirve la reproducción del día oficial en su corte del mediodía.
 
-1. `keyboard` (A1 del plan de pruebas): el recorrido sin ratón. Recorrer los controles con Tab y con Mayús+Tab: el
+1. `keyboard`: el recorrido sin ratón. Recorrer los controles con Tab y con Mayús+Tab: el
    orden es lógico y el foco siempre se ve. Abrir y cerrar cada diálogo, con Escape y con su botón: el foco vuelve al
    control que lo abrió. Mientras la cola se actualiza, por ejemplo al avanzar el reloj o al registrar un evento desde
    otra pestaña del mismo turno, el foco se queda en su control.
-2. `screen_reader` (A2): el recorrido con un lector de pantalla, por ejemplo NVDA, VoiceOver u Orca. Anotar el lector
+2. `screen_reader`: el recorrido con un lector de pantalla, por ejemplo NVDA, VoiceOver u Orca. Anotar el lector
    y su versión. Se reconocen los nombres de los campos, los encabezados, las filas, las categorías y la vista; cada
    error se anuncia asociado a su campo, y los cambios de estado se dicen en texto. Cada aviso se anuncia una sola
    vez, y el reloj no interrumpe la lectura cada segundo. Revisar también la cola, las alertas y la recuperación sin
    distinguir colores, por ejemplo con el filtro de escala de grises del sistema: la categoría, el atraso y el estado
    se entienden por su texto.
-3. `zoom` (A3): el recorrido con el navegador al 200 % y al 400 % en un ancho de 1280 px. Nada queda tapado y la página
+3. `zoom`: el recorrido con el navegador al 200 % y al 400 % en un ancho de 1280 px. Nada queda tapado y la página
    completa no se desplaza hacia los lados. En la cola extensa se ven la prioridad, el atraso y el siguiente paso.
-4. `physical_mobile` (A3): el recorrido en un teléfono real, no emulado, con el tacto. Anotar el modelo, el sistema y
+4. `physical_mobile`: el recorrido en un teléfono real, no emulado, con el tacto. Anotar el modelo, el sistema y
    el navegador. Girar el teléfono entre vertical y horizontal con un borrador a medio escribir, y abrir el teclado
    virtual durante la edición: las acciones no se solapan y el borrador no se pierde. En la cola extensa se ven la
    prioridad, el atraso y el siguiente paso sin desplazar la página hacia los lados.

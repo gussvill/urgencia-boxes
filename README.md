@@ -28,7 +28,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 ./dev down    # detiene los contenedores y conserva los datos
 ```
 
-La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión. En «Escenarios», «Otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y «Casos» ejecuta cada criterio con su evidencia. El caso «jornada» queda bloqueado en este arranque, porque necesita el archivo oficial del día (ver «Limitaciones reales»).
+La consola queda en `http://127.0.0.1:8080`. «Abrir turno» crea la sesión. En «Escenarios», «Otro turno» con «Ejemplo aislado de las 11:05» carga la cola de CA1 y «Casos» ejecuta cada criterio con su evidencia. El caso «Jornada completa» queda bloqueado en este arranque, porque necesita el archivo oficial del día (ver «Limitaciones reales»).
 
 ## Verificación local
 
@@ -178,7 +178,7 @@ Las asignaciones históricas son observaciones. En la reproducción nunca se res
 
 Las cifras de referencia se comparan con el motor Kotlin que usa el servicio, no con un cálculo aparte:
 
-- **Las 11:05.** El escenario `queue` y el caso CA1 cargan las cuatro visitas. Las pruebas `scn001_` y `scn002_` de `QueueScenariosTest`, `CaseRunAcceptanceTest` y la consola en `e2eTest` comprueban el orden PAC-103, PAC-104, PAC-101, PAC-102 y el ascenso de PAC-104 tras 14 700 segundos, con el motivo `escalada de C4 a C3: espera 245 min > 2 x 120 min`. Los valores esperados están escritos como literales en las pruebas.
+- **Las 11:05.** El escenario `queue` y el caso CA1 cargan las cuatro visitas. Las pruebas `scn001_` y `scn002_` de `QueueScenariosTest`, `ca1_` y `ca2_` de `CaseRunAcceptanceTest` y la consola en `e2eTest` comprueban el orden PAC-103, PAC-104, PAC-101, PAC-102 y el ascenso de PAC-104 tras 14 700 segundos, con el motivo `escalada de C4 a C3: espera 245 min > 2 x 120 min`. Los valores esperados están escritos como literales en las pruebas.
 - **Las 12:00 y la jornada completa.** `OfficialPackageContrastTest` pasa cada línea del archivo oficial por el adaptador y el procesador, una petición por línea. `scn014_theOfficialDayHasTheCutsAndTheAlertsOfItsExample` importa el día entero por la ruta de importación, en memoria (`replayTest`) y sobre PostgreSQL (`postgresTest`). Comparan los 161 registros, 152 aceptados, 5 duplicados y 4 rechazados del mediodía, los identificadores rechazados, la cola de 25 posiciones con su paciente, su categoría efectiva y su marca de ascenso, las 11 alertas de saturación con su hora y, al cierre, los 311 registros, 298 aceptados, 9 duplicados, 4 rechazados y 46 personas en espera.
 - **Resultado.** En las verificaciones hechas con el paquete disponible, el motor coincidió en todos esos valores y ninguna de esas pruebas quedó omitida (`docs/trazabilidad.md`, «Evidencia de cierre por tarea»).
 
@@ -210,7 +210,7 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 - Desde la segunda tarea, a cada una la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`. La primera tarea (URG-001) no tiene una revisión registrada.
 - Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
-- El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó el cierre de las tareas que lo exigían, entre ellas las de seguridad, asignaciones, consola, publicación y calidad (SEC-001, URG-005, WEB-001, OPS-002 y QA-001).
+- El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó el cierre de las tareas que lo exigían, entre ellas las de seguridad, asignaciones, consola, publicación y calidad (SEC-001, URG-005, WEB-001, OPS-002, QA-001 y QA-002).
 - El autor leyó las instrucciones del desafío y los resúmenes con los que se le pidió cada decisión. No revisó el código línea por línea. Rechazó el primer diseño de la consola y eligió el actual entre varios prototipos.
 - Las suites las ejecutaron los asistentes en un entorno aislado; el autor siguió el avance y los resultados en un monitor de solo lectura. La consola la operan pruebas automatizadas en un navegador real (`e2eTest` y `accessibilityTest`), y las colecciones de Postman se ejecutan con Newman (`newmanTest`).
 
@@ -230,12 +230,12 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 ## Limitaciones reales
 
 - La rama positiva de D1 (cierre `sealed_absent`, `reauthorize` y autorización de un solo uso) no está implementada: Urgencia responde `409 closure_unavailable` y `409 closure_not_proven`.
-- El archivo oficial del día no está en el repositorio ni en la imagen. El caso «jornada» de la consola reproduce el día solo cuando el despliegue entrega ese archivo (`URGENCY_JORNADA_FILE`, `docs/operacion.md`); sin él queda bloqueado, con su motivo. El contraste del día completo se hace en las pruebas con el paquete.
+- El archivo oficial del día no está en el repositorio ni en la imagen. El caso «Jornada completa» de la consola reproduce el día solo cuando el despliegue entrega ese archivo (`URGENCY_JORNADA_FILE`, `docs/operacion.md`); sin él queda bloqueado, con su motivo. El contraste del día completo se hace en las pruebas con el paquete.
 - El contrato no permite indicar el turno al que van los eventos, el modo del simulador y los controles: actúan sobre el turno activo de la sesión. La consola detecta un cambio de turno en la lectura siguiente, pero no lo evita.
 - Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
 - Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
 - La publicación en AWS está preparada y revisada, pero no desplegada.
-- `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. Ninguna persona probó la consola con un lector de pantalla ni en un teléfono físico. El teclado, el tacto, el ancho de 320 píxeles y el zoom de 200 % los recorren pruebas automatizadas en un navegador de escritorio (`e2eTest`). `qa/accessibility/manual-review.md` dice cómo hacer esas revisiones.
+- `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. La regla de contraste de color (`color-contrast`) le queda sin decidir en algunos elementos. Ninguna persona probó la consola con un lector de pantalla ni en un teléfono físico. El teclado, el tacto, el ancho de 320 píxeles y el zoom de 200 % los recorren pruebas automatizadas en un navegador de escritorio (`e2eTest`). `qa/accessibility/manual-review.md` dice cómo hacer esas revisiones.
 - Los tiempos de `loadTest` y `stressTest` valen para una sola máquina con Compose. No miden la publicación en AWS.
 
 ## Diferencias con el contrato
