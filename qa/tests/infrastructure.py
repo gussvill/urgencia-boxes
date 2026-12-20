@@ -637,6 +637,20 @@ class Repository:
 
 
 class IdentityTest(InfrastructureCase):
+    def test_only_verified_asset_matches_are_neutral(self):
+        link = "https://" + "company.example"
+        namespace = 'xmlns="http://' + 'www.w3.org/2000/svg"'
+        scan = self.validator.identity_problems
+        self.assertEqual(scan({"image.svg": f"<svg {namespace}/>"}), [])
+        self.assertEqual(scan({"image.svg": f'<svg {namespace}><image href="{link}"/></svg>'}), ["image.svg:1: external domain"])
+        for path, kind in self.validator.REVIEWED_ASSETS:
+            asset = (ROOT / path).read_text(errors="replace")
+            self.assertEqual(scan({path: asset}), [])
+            changed = scan({path: asset + "\n" + link})
+            self.assertTrue(any(item.endswith(": " + kind) for item in changed))
+            self.assertTrue(any(item.endswith(": external domain") for item in changed))
+            self.assertTrue(scan({path: asset}, [asset[:10]]))
+
     def test_scn_015_published_texts_carry_no_identity(self):
         # Fragments are joined here so that this file does not contain what it forbids.
         account, host = "1234" * 3, "company.example"

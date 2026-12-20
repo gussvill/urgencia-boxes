@@ -1,0 +1,23 @@
+.session-exit .exit-trigger {
+  justify-content: flex-start;
+  width: 100%;
+  padding-inline: .625rem;
+  color: #ac2033;
+  background: transparent;
+  box-shadow: none;
+}
+.session-exit .exit-trigger:hover { background: #fcecee; }
+.session-exit dialog { width: min(27rem, 94vw); padding: 1.5rem; border: 0; border-radius: 1rem; color: var(--ink); box-shadow: 0 24px 100px #10172c30; }
+.session-exit dialog::backdrop { background: #09132b88; backdrop-filter: blur(3px); }
+.session-exit dialog p { margin: .85rem 0; line-height: 1.55; color: var(--muted); }
+.session-exit dialog button { width: 100%; min-height: 2.75rem; }
+.session-exit dialog hr { margin: 1.25rem 0; border: 0; border-top: 1px solid var(--edge); }
+.session-exit dialog .exit-confirm { background: #b31f37; color: white; }
+.session-exit dialog .exit-confirm:hover { background: #92152c; }
+.session-exit dialog button:disabled { opacity: .55; cursor: default; }
+.session-exit dialog [role="alert"] { color: var(--late-ink); }
+.session-exit dialog .quiet { margin-top: .5rem; }
+@media (max-width: 75rem) {
+  .session-exit { display: flex; justify-content: flex-end; padding-inline: 1rem; }
+  .session-exit .exit-trigger { width: auto; min-height: 2.75rem; }
+}

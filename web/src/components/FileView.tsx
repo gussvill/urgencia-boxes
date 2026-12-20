@@ -115,6 +115,7 @@ function ImportForm() {
 function Replay({ evidence }: { evidence: Evidence | undefined }) {
   if (!evidence) return <p className="notice">El servicio todavía no entrega la evidencia de este turno.</p>
   if (evidence.status === 'processing') return <p className="notice">El servicio está procesando el archivo.</p>
+  const final = evidence.snapshots?.final
   return (
     <section className="panel" aria-label="Resultado de la reproducción">
       <h3>Resultado de la reproducción</h3>
@@ -126,13 +127,15 @@ function Replay({ evidence }: { evidence: Evidence | undefined }) {
       )}
       <Facts
         entries={[
-          ['Líneas', evidence.lines?.length],
-          ['Aceptadas', evidence.accepted],
-          ['Duplicadas', evidence.duplicates],
-          ['Rechazadas', evidence.rejected],
+          ['Líneas', evidence.lines?.length ?? final?.rows],
+          ['Aceptadas', evidence.accepted ?? final?.accepted],
+          ['Duplicadas', evidence.duplicates ?? final?.duplicates],
+          ['Rechazadas', evidence.rejected ?? final?.rejected],
         ]}
       />
-      <Lines lines={evidence.lines ?? []} />
+      {evidence.lines ? <Lines lines={evidence.lines} /> : (
+        <p>Este resultado no incluye el detalle por línea. Importa el archivo para consultarlo.</p>
+      )}
       {evidence.snapshots && <Cuts noon={evidence.snapshots.noon} final={evidence.snapshots.final} />}
       {evidence.checks && (
         <details>

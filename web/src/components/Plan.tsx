@@ -48,7 +48,7 @@ function Room({ category, everybody, visits, selected, nextId, select }: { categ
         {everybody.map((visit) => {
           const isNext = visit.visitId === nextId
           if (!visits.some((placed) => placed.visit === visit)) {
-            return <li key={visit.visitId} className="person faded" aria-hidden="true"><b><Short id={visit.patientId} /></b><Seated /><small>{closeness(visit)}</small></li>
+            return <li key={visit.visitId} className="person faded" aria-hidden="true"><b><Short id={visit.patientId} /></b><Icon name="seated" className="figure" /><small>{closeness(visit)}</small></li>
           }
           return (
             <li key={visit.visitId}>
@@ -60,7 +60,7 @@ function Room({ category, everybody, visits, selected, nextId, select }: { categ
               >
                 <Name>{[visit.patientId, `C${category}`, margin(visit), isNext && 'sigue', visit.boxStatus !== 'unassigned' && boxOf(visit)].filter(Boolean).join(', ')}</Name>
                 <b aria-hidden="true"><Short id={visit.patientId} /><Mark visit={visit} isNext={isNext} /></b>
-                <Seated />
+                <Icon name="seated" className="figure" />
                 <small aria-hidden="true">{closeness(visit)}</small>
               </VisitButton>
             </li>
@@ -101,7 +101,7 @@ function Triage({ visits, now, prepare }: Pick<PlanProps, 'now' | 'prepare'> & {
             <>
               <Name>{`${prepare ? 'Preparar triage de ' : ''}${patientId}, espera hace ${showDuration(wait)}`}</Name>
               <b aria-hidden="true"><Short id={patientId} /></b>
-              <Standing />
+              <Icon name="clipboard" className="figure" />
               <small aria-hidden="true">{showBriefly(wait)}</small>
             </>
           )
@@ -127,7 +127,7 @@ function Boxes({ inCare, reserved, select, goToBoxes }: { inCare: InCare[]; rese
       drawn: (
         <BoxButton name={`${visit.patientId}, en atención en ${visit.box}`} box={visit.box} className={`box c${visit.category}`} open={goToBoxes}>
           <b aria-hidden="true"><Short id={visit.patientId} /></b>
-          <Lying />
+          <Icon name="occupied" className="figure" />
         </BoxButton>
       ),
     })),
@@ -153,33 +153,4 @@ function Boxes({ inCare, reserved, select, goToBoxes }: { inCare: InCare[]; rese
 
 const BoxButton = ({ name, box, className, open, children }: { name: string; box: string; className: string; open: () => void; children: ReactNode }) => (
   <button type="button" className={className} onClick={open}><Name>{name}</Name>{children}<span className="name" aria-hidden="true">{box}</span></button>
-)
-
-const Seated = () => (
-  <svg className="figure" viewBox="0 0 40 43" aria-hidden="true">
-    <path className="legs" d="M9 37h3v6H9zM28 37h3v6h-3z" />
-    <rect className="chair" x="6" y="13" width="28" height="26" rx="7" />
-    <circle cx="20" cy="10" r="7" />
-    <path d="M7 37c0-11 5-18 13-18s13 7 13 18z" />
-    <rect className="legs" x="2" y="25" width="6" height="14" rx="3" />
-    <rect className="legs" x="32" y="25" width="6" height="14" rx="3" />
-  </svg>
-)
-
-const Standing = () => (
-  <svg className="figure" viewBox="0 0 40 43" aria-hidden="true">
-    <circle cx="20" cy="10" r="7" />
-    <path d="M8 43c0-15 4-24 12-24s12 12 12 24z" />
-  </svg>
-)
-
-const Lying = () => (
-  <svg className="figure" viewBox="0 0 58 42" aria-hidden="true">
-    <path className="legs" d="M3 12h4v28H3zM51 26h4v14h-4z" />
-    <rect className="mattress" x="6" y="27" width="46" height="8" rx="3" />
-    <rect className="mattress" x="8" y="18" width="13" height="10" rx="4" />
-    <circle cx="18" cy="15" r="6.5" />
-    <path d="M22 29c0-7 4-10 10-10 4 0 6 3 7 10z" />
-    <path className="sheet" d="M27 18h17c4 0 7 3 7 7v5H27z" />
-  </svg>
 )

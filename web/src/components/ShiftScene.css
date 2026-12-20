@@ -1,0 +1,159 @@
+.gate {
+  --night: #071630;
+  --gate-highlight: #ff7179;
+  --gate-action: #c92840;
+  --gate-hover: #ae1a32;
+  --gate-label: white;
+  --gutter: clamp(1.5rem, 7vw, 9rem);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100svh;
+  padding: clamp(1.5rem, 5vh, 4rem) var(--gutter);
+  background: var(--night);
+  color: white;
+}
+.gate header, .gate-note { display: flex; align-items: center; gap: 0.65rem; }
+.gate header { font-size: 1.125rem; font-weight: 650; letter-spacing: -0.03em; }
+.gate header .icon { width: 2.1rem; height: 2.1rem; color: var(--gate-highlight); stroke-width: 2.3; }
+.gate-footer { display: grid; gap: 0.9rem; justify-self: start; color: #c3d5ec; font-size: 0.875rem; }
+.gate .gate-note { margin: 0; }
+.gate-version {
+  padding-left: 0.75rem;
+  border-left: 1px solid #445570;
+  font-variant-numeric: tabular-nums;
+}
+.gate-tech, .gate-tech ul { display: flex; align-items: center; flex-wrap: wrap; gap: 0.875rem; }
+.gate-tech { color: #b2c6df; font-size: 0.8125rem; row-gap: 0.6rem; }
+.gate-tech ul { list-style: none; margin: 0; padding: 0; }
+.gate-tech img { display: block; }
+.gate-tech img[src*="apachekafka"] { filter: brightness(0) invert(1); }
+.gate-tech img[src*="amazonwebservices"] { width: 1.9rem; height: 1.9rem; }
+.gate-copy { align-self: center; max-width: min(29vw, 28rem); padding: 2.5rem 0; }
+.gate h1 { font-size: clamp(3rem, 5.65vw, 6rem); line-height: 1.01; letter-spacing: -0.057em; font-weight: 680; }
+.gate-copy .notice.error { color: var(--late-ink); background: var(--late-soft); }
+.gate h1 em { display: block; color: var(--gate-highlight); font-style: normal; }
+.gate-copy > p:not(.notice) { color: #d9e5f8; margin: 1.5rem 0 1.9rem; font-size: clamp(1rem, 1.3vw, 1.25rem); line-height: 1.55; }
+.gate-copy button {
+  padding: 0.9rem 1.6rem;
+  gap: 1.5rem;
+  color: var(--gate-label);
+  background: var(--gate-action);
+  border-radius: 0.8rem;
+  font-size: 1.0625rem;
+  font-weight: 660;
+}
+.gate-copy button .icon { width: 1.3rem; height: 1.3rem; stroke-width: 2; }
+.gate-copy button:hover { background: var(--gate-hover); }
+.gate-copy small { display: block; margin-top: 1rem; max-width: min(22rem, 22vw); font-size: 0.82rem; line-height: 1.5; color: #b2c6df; }
+.gate button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+
+.shift-scene { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+.shift-art {
+  position: absolute;
+  top: 50%;
+  right: -3vw;
+  transform: translateY(-50%);
+  width: 79vw;
+  container-type: inline-size;
+  mask-image: linear-gradient(0deg, transparent, black 15%, black 91%, transparent);
+  aspect-ratio: 3 / 2;
+}
+.shift-art img, .shift-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.art-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--night), transparent 12%),
+    radial-gradient(ellipse 46% 46% at -15% 49%, var(--night) 50%, #071630eb 62%, transparent 77%),
+    linear-gradient(0deg, #07163091, transparent 23%);
+}
+.shift-scene button {
+  position: absolute;
+  z-index: 1;
+  right: 3vw;
+  bottom: 4vh;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  border: 1px solid #ffffff70;
+  padding: 0;
+  color: white;
+  background: #071630a6;
+}
+.shift-scene button:hover { background: var(--night); }
+
+@media (max-width: 52rem), (max-aspect-ratio: 6/5) {
+  .gate { --gutter: 7vw; padding-block: 1.25rem; grid-template-rows: auto auto 1fr auto; }
+  .gate header { font-size: 1rem; }
+  .gate header .icon { width: 1.65rem; height: 1.65rem; }
+  .shift-scene { position: relative; grid-row: 2; margin: 1rem calc(-1 * var(--gutter)) 0; height: min(66.66vw, 46svh); }
+  .shift-art { width: 100%; right: 0; mask-image: none; }
+  .art-shade { background: linear-gradient(0deg, var(--night), transparent 20%); }
+  .shift-scene button { right: 5vw; bottom: 1rem; }
+  .gate-copy { padding: 0 0 1.6rem; max-width: 32rem; }
+  .gate h1 { font-size: clamp(2.4rem, 10vw, 3.75rem); line-height: 1.04; }
+  .gate h1 em { display: inline; }
+  .gate-copy > p:not(.notice) { margin: 1rem 0 1.25rem; }
+  .gate-copy button { width: 100%; }
+  .gate-copy small { margin-top: 0.8rem; max-width: none; }
+}
+/* Project the captured screens onto the four inside corners of the illustrated frame. */
+.monitor {
+  position: absolute;
+  left: 19.2%;
+  top: 28.3%;
+  width: 48.7%;
+  height: 37.2%;
+  transform-origin: top left;
+  transform: perspective(114cqw) rotateY(19deg) rotate(1.87deg) skewX(3deg);
+  overflow: hidden;
+  border-radius: 1.4%;
+  background: #102245;
+  filter: brightness(.91);
+}
+.monitor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 1.6cqw #112c6266;
+  background: linear-gradient(125deg, #81c2ff28, #4662b00b 55%, #8cdaff24);
+}
+.monitor img:not(:first-child) { opacity: 0; }
+.beacon-halo, .beacon-rotor { opacity: .45; }
+@media (prefers-reduced-motion: no-preference) {
+  .beacon-halo { animation: beacon-halo 2.45s ease-in-out infinite; }
+  .beacon-rotor {
+    animation: beacon-rotor 2.45s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  /* Keep the summary underneath. Each view gets four seconds with a half-second crossfade. */
+  .monitor img:not(:first-child) { animation: monitor-view 32s infinite; }
+  .monitor img:nth-child(2) { animation-delay: 3.5s; }
+  .monitor img:nth-child(3) { animation-delay: 7.5s; }
+  .monitor img:nth-child(4) { animation-delay: 11.5s; }
+  .monitor img:nth-child(5) { animation-delay: 15.5s; }
+  .monitor img:nth-child(6) { animation-delay: 19.5s; }
+  .monitor img:nth-child(7) { animation-delay: 23.5s; }
+  .monitor img:nth-child(8) { animation-delay: 27.5s; }
+  .shift-scene[data-paused="true"] .shift-art * { animation-play-state: paused; }
+}
+@keyframes beacon-halo { 0%, 90%, 100% { opacity: .13; } 48% { opacity: .98; } }
+@keyframes beacon-rotor {
+  0%, 100% { opacity: .1; transform: translateX(-7px) scaleX(.4); }
+  48% { opacity: 1; transform: translateX(0) scaleX(1); }
+  78% { opacity: .12; transform: translateX(7px) scaleX(.4); }
+}
+@keyframes monitor-view {
+  0%, 15.625%, 100% { opacity: 0; }
+  1.5625%, 14.0625% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .shift-scene button { display: none; }
+}
+@media (forced-colors: active) {
+  .shift-scene { display: none; }
+  .gate { grid-template-rows: auto 1fr auto; }
+}

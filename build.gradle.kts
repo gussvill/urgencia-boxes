@@ -97,7 +97,7 @@ subprojects {
     apply(plugin = "info.solidsoft.pitest")
 
     group = "dev.urgencia"
-    version = "0.1.0"
+    version = "1.0.0"
     extensions.configure<KotlinJvmProjectExtension> {
         jvmToolchain(21)
         // Architecture rules shared by the three services; each module checks them in its architectureTest.

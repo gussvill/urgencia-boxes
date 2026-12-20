@@ -119,7 +119,7 @@ export function Confirmation({ title, accept, onAccept, onLeave, statement = rep
   const group = useRef<HTMLFieldSetElement>(null)
   useLayoutEffect(() => group.current?.querySelector<HTMLElement>('input:checked, input:not([type="radio"]), button')?.focus(), [])
   return (
-    <fieldset ref={group} className="panel" onKeyDown={(event) => { if (event.key === 'Escape') onLeave() }}>
+    <fieldset ref={group} className="panel" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onLeave() } }}>
       <legend>{title}</legend>
       <p>{statement}</p>
       {children}
