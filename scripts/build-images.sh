@@ -22,18 +22,6 @@ assets=(web/dist/assets/*.js)
 (( ${#assets[@]} > 0 )) || fail "missing JavaScript assets"
 [[ -z $(find web/dist -type l -print -quit) ]] || fail "unexpected link in Vite build"
 
-# BuildKit resolves a tag even for a digest when using a preloaded offline cache.
-# Only add a missing alias for the pinned image. Never replace an existing tag.
-read -r _ nginx_ref _ < web/Dockerfile
-if [[ "$nginx_ref" =~ ^nginx:[0-9]+[.][0-9]+[.][0-9]+-alpine@sha256:[0-9a-f]{64}$ ]]; then
-    nginx_tag=${nginx_ref%@*}
-    nginx_digest="nginx@${nginx_ref#*@}"
-    if ! docker image inspect "$nginx_tag" >/dev/null 2>&1 &&
-        docker image inspect "$nginx_digest" >/dev/null 2>&1; then
-        docker image tag "$nginx_digest" "$nginx_tag"
-    fi
-fi
-
 # Compose runs the :local tags. Move them only once every image has been built.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 # Images for publication set URGENCY_IMAGE_PLATFORM. A local start keeps the platform of the machine.

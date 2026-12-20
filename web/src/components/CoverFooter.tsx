@@ -9,16 +9,17 @@ import docker from '../assets/technologies/docker.svg?no-inline'
 import aws from '../assets/technologies/amazonwebservices.svg?no-inline'
 import { Icon } from './Icon'
 
-// Devicon 2.18.0, distributed with /assets/devicon-license.txt.
+// React, PostgreSQL and Kafka use Devicon 2.18.0 (/assets/devicon-license.txt).
+// The remaining marks come from the projects’ official sites and brand kits.
 const technologies = [
-  ['React', react],
-  ['TypeScript', typescript],
-  ['Kotlin', kotlin],
-  ['Spring Boot', spring],
-  ['PostgreSQL', postgres],
-  ['Apache Kafka (opcional)', kafka],
-  ['Docker', docker],
-  ['AWS', aws],
+  ['React', react, 'https://react.dev/'],
+  ['TypeScript', typescript, 'https://www.typescriptlang.org/'],
+  ['Kotlin', kotlin, 'https://kotlinlang.org/'],
+  ['Spring Boot', spring, 'https://spring.io/projects/spring-boot/'],
+  ['PostgreSQL', postgres, 'https://www.postgresql.org/'],
+  ['Apache Kafka (opcional)', kafka, 'https://kafka.apache.org/'],
+  ['Docker', docker, 'https://www.docker.com/'],
+  ['AWS', aws, 'https://aws.amazon.com/'],
 ] as const
 
 export function CoverFooter() {
@@ -31,8 +32,13 @@ export function CoverFooter() {
       <div className="gate-tech">
         Tecnologías
         <ul aria-label="Tecnologías">
-          {technologies.map(([name, src]) => (
-            <li key={name}><img src={src} alt={name} title={name} width="20" height="20" /></li>
+          {technologies.map(([name, src, href]) => (
+            <li key={name}>
+              <a href={href} target="_blank" rel="noopener noreferrer" title={`${name} · Sitio oficial (nueva pestaña)`}>
+                <img src={src} alt={name} width="20" height="20" />
+                <span className="visually-hidden"> (abre en otra pestaña)</span>
+              </a>
+            </li>
           ))}
         </ul>
       </div>

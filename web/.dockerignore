@@ -7,3 +7,4 @@
 !dist/assets/*.svg
 !dist/assets/*.png
 !dist/assets/*.webp
+!dist/assets/*-license.txt

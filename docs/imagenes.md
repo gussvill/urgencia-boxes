@@ -8,6 +8,10 @@ Estas son todas las imágenes que nombran los archivos del repositorio para cons
 ./gradlew imageInventoryTest
 ```
 
+## Entorno de ejecución
+
+Los tres servicios usan Temurin 21 sobre UBI 10 Minimal. La web usa Nginx 1.26 con los parches de Red Hat para UBI 10. Las cuatro imágenes se fijan por digest y se revisan con Trivy después de incluir los artefactos de la aplicación. El resultado corresponde al contenido de cada imagen y a la base de avisos disponible al ejecutar el análisis.
+
 ## Clases
 
 - `propia`: imagen del producto que construye `scripts/build-images.sh` desde su Dockerfile.
@@ -20,14 +24,14 @@ Estas son todas las imágenes que nombran los archivos del repositorio para cons
 
 | Imagen | Clase | Origen | Base | Uso |
 | --- | --- | --- | --- | --- |
-| `urgency-web:local` | propia | `web/Dockerfile` | `nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90` | Consola y proxy público: servicio `web` de `compose.yaml` y observador de `qa/newman/compose.qa.yaml` |
-| `urgency-app:local` | propia | `app/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Urgencia: servicio `app` |
-| `urgency-assignments:local` | propia | `assignments/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Asignaciones: servicio `assignments` |
-| `urgency-beds:local` | propia | `beds/Dockerfile` | `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | Camas: servicios `beds` y `beds-official` (perfil `official-qa`) |
+| `urgency-web:local` | propia | `web/Dockerfile` | `registry.access.redhat.com/ubi10/nginx-126:10.3@sha256:8ee0d86bc3400b99bacdf4643609e045010019ec5b8ae07cf1f41232bcbd102d` | Consola y proxy público: servicio `web` de `compose.yaml` y observador de `qa/newman/compose.qa.yaml` |
+| `urgency-app:local` | propia | `app/Dockerfile` | `eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81` | Urgencia: servicio `app` |
+| `urgency-assignments:local` | propia | `assignments/Dockerfile` | `eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81` | Asignaciones: servicio `assignments` |
+| `urgency-beds:local` | propia | `beds/Dockerfile` | `eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81` | Camas: servicios `beds` y `beds-official` (perfil `official-qa`) |
 | `postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1` | tercero | Docker Hub | — | Base de datos: servicio `db` |
 | `apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69` | tercero | Docker Hub | — | Broker de eventos: servicio `kafka` (perfil `kafka`) |
-| `nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90` | base | Docker Hub | — | Base de `urgency-web:local` |
-| `eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e` | base | Docker Hub | — | Base de las tres imágenes Kotlin |
+| `registry.access.redhat.com/ubi10/nginx-126:10.3@sha256:8ee0d86bc3400b99bacdf4643609e045010019ec5b8ae07cf1f41232bcbd102d` | base | registry.access.redhat.com | — | Base de `urgency-web:local` |
+| `eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81` | base | Docker Hub | — | Base de las tres imágenes Kotlin |
 | `urgency-deploy:local` | publicación | `infra/Dockerfile` | `scratch` | Archivos que la máquina publicada copia; no ejecuta nada |
 | `urgency-postgres:local` | publicación | copia de `postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1` | — | Servicio `db` de `infra/compose.cloud.yaml`: la máquina no llega al registro y carga esta copia |
 | `ghcr.io/aquasecurity/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222` | herramienta | GitHub Container Registry | — | Revisión de vulnerabilidades de las imágenes antes de publicarlas (`infra/plan.json`) |

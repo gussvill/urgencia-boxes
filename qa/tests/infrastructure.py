@@ -637,6 +637,15 @@ class Repository:
 
 
 class IdentityTest(InfrastructureCase):
+    def test_footer_links_are_exact_and_scoped(self):
+        footer = "web/src/components/CoverFooter.tsx"
+        scan = self.validator.identity_problems
+        link = "https://" + "www.docker.com/"
+        self.assertEqual(scan({footer: repr(link)}), [])
+        self.assertTrue(scan({"other.tsx": repr(link)}))
+        self.assertTrue(scan({footer: repr(link + "other")}))
+        self.assertTrue(scan({footer: repr(link)}, ["docker"]))
+
     def test_only_verified_asset_matches_are_neutral(self):
         link = "https://" + "company.example"
         namespace = 'xmlns="http://' + 'www.w3.org/2000/svg"'

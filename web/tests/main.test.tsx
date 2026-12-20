@@ -18,6 +18,18 @@ it('mounts the console in the page root', async () => {
   expect(Array.from(technologies.querySelectorAll('img'), image => image.alt)).toEqual([
     'React', 'TypeScript', 'Kotlin', 'Spring Boot', 'PostgreSQL', 'Apache Kafka (opcional)', 'Docker', 'AWS',
   ])
+  const links = Array.from(technologies.querySelectorAll('a'))
+  expect(links.map(link => link.host + link.pathname)).toEqual([
+    'react.dev/', 'www.typescriptlang.org/', 'kotlinlang.org/', 'spring.io/projects/spring-boot/',
+    'www.postgresql.org/', 'kafka.apache.org/', 'www.docker.com/', 'aws.amazon.com/',
+  ])
+  for (const link of links) {
+    expect(link.protocol).toBe('https:')
+    expect(link.target).toBe('_blank')
+    expect(link.relList.contains('noopener')).toBe(true)
+    expect(link.relList.contains('noreferrer')).toBe(true)
+    expect(link.querySelector('img')?.alt).toBeTruthy()
+  }
   const art = container.querySelector('.shift-art')
   expect(art?.querySelector('svg text')?.textContent).toBe('URGENCIA')
   expect(art?.querySelector('.beacon-rotor')).toBeTruthy()

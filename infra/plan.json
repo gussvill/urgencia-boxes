@@ -181,25 +181,25 @@
       "context": "web",
       "port": 8080,
       "digest": null,
-      "base": ["nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90"]
+      "base": ["registry.access.redhat.com/ubi10/nginx-126:10.3@sha256:8ee0d86bc3400b99bacdf4643609e045010019ec5b8ae07cf1f41232bcbd102d"]
     },
     "app": {
       "context": "app",
       "port": 8080,
       "digest": null,
-      "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
+      "base": ["eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81"]
     },
     "assignments": {
       "context": "assignments",
       "port": 8082,
       "digest": null,
-      "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
+      "base": ["eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81"]
     },
     "beds": {
       "context": "beds",
       "port": 8081,
       "digest": null,
-      "base": ["eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e"]
+      "base": ["eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81"]
     },
     "postgres": {
       "context": null,

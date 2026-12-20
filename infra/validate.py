@@ -497,7 +497,7 @@ def image_problems(bundle):
     if any(typed(bundle[name], kind) for name in TEMPLATES for kind in ("ECR::Repository", "SSM::Parameter")):
         yield "foundation: the images travel as files of the store, never through a registry"
     for name, item in images.items():
-        if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
+        if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"(?:[a-z-]+|registry\.access\.redhat\.com/ubi10/nginx-126):[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
             yield f"plan: {name} needs a base image with version and digest"
         if item["digest"] is not None:
             yield f"plan: {name} declares a published digest. Keep it in the release record"
@@ -782,6 +782,13 @@ REVIEWED_ASSETS = {
 }
 
 
+# Only exact public homepages are used in the footer. Reject alternate hosts, paths and query strings.
+TECHNOLOGY_LINKS = (
+    "react.dev/", "www.typescriptlang.org/", "kotlinlang.org/", "spring.io/projects/spring-boot/",
+    "www.postgresql.org/", "kafka.apache.org/", "www.docker.com/", "aws.amazon.com/",
+)
+
+
 def identity_problems(texts, terms=()):
     """Report where identity appears, never the text itself."""
     patterns = {**IDENTITY, **{f"private term {number}": "(?i)" + re.escape(term) for number, term in enumerate(terms, 1)}}
@@ -799,6 +806,9 @@ def identity_problems(texts, terms=()):
             source = text
             if kind == "external domain" and path.endswith(".svg"):
                 source = text.replace('xmlns="http://' + 'www.w3.org/2000/svg"', '')
+            if kind == "external domain" and path == "web/src/components/CoverFooter.tsx":
+                for destination in TECHNOLOGY_LINKS:
+                    source = source.replace("'https://" + destination + "'", "")
             for match in re.finditer(pattern, source):
                 host = match[1].lower() if kind in NEUTRAL else ""
                 if kind in NEUTRAL and (host in NEUTRAL[kind] or kind == "external domain" and host.endswith(".urgency.internal")):
