@@ -78,7 +78,7 @@ data class Order(
 
     /** The document of the order in the public API. */
     fun document(): Map<String, Any?> = linkedMapOf<String, Any?>(
-        "operationId" to operationId, "status" to if (status == OrderStatus.RESERVED && conflict) "conflict" else status.wire,
+        "operationId" to operationId, "status" to if (holds && conflict) "conflict" else status.wire,
         "attempts" to attempts, "box" to box,
         "reservations" to if (status == OrderStatus.RESERVED) 1 else 0, "resultVersion" to version, "resolution" to resolution.wire,
     ).also { document ->

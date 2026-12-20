@@ -53,8 +53,14 @@ interface SessionStore {
 
     fun removeSession(digest: String)
 
-    /** Moves the runs and their idempotency records to the replacement session under the opening lock. */
-    fun transfer(previous: String, replacement: String)
+    /**
+     * Moves the runs and their idempotency records to the replacement session under the opening lock. Until [repeatUntil]
+     * the previous session, and every one that led to it, still names the session that has its work.
+     */
+    fun transfer(previous: String, replacement: String, repeatUntil: Instant)
+
+    /** Locks the session that took the work of [previous], while the previous one may still ask for it. */
+    fun lockReplacement(previous: String, now: Instant): StoredSession?
 
     /** Expired sessions with work remain inaccessible but recoverable until their retention window ends. */
     fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant = now)

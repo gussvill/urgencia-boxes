@@ -63,6 +63,8 @@ class CaseRecorder(private val store: CaseStore?) {
             case, QueueView.queue(state, receipts, records, RunMode.LIVE),
             QueueView.alerts(state, records, RunMode.LIVE), QueueView.history(state, receipts, records),
         ) ?: return
+        // A late confirmation still ends the doubt of CA5, so a doubt is not its outcome.
+        if (case == CaseId.CA5 && records.orders.orders.any { it.uncertain }) return
         store?.freeze(id, json.writeValueAsString(proof))
     }
 

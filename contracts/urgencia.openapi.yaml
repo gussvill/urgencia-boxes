@@ -119,7 +119,8 @@ paths:
       summary: Crear la sesión anónima y el turno inicial
       description: Requiere el token de bootstrap. Siempre rota la sesión. Tras vencer, ambas cookies originales permiten
         recuperar los turnos con actividad durante las 12 horas siguientes a la última petición aceptada.
-        Abrir desde una sesión vigente reinicia el turno.
+        Repetirlo dentro de 5 minutos con las mismas cookies recupera el mismo trabajo. Una sesión sin turnos disponibles
+        empieza una limpia. Abrir desde una sesión vigente reinicia el turno.
       security: []
       parameters:
       - $ref: '#/components/parameters/Csrf'

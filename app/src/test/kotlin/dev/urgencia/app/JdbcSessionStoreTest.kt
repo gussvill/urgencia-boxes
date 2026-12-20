@@ -167,10 +167,47 @@ class JdbcSessionStoreTest {
         assertNull(store.ownedRun(SessionTokens.digest(outsider.cookie), run.runId))
         assertEquals(action, store.recordedAction(newOwner, "original-event"))
         assertEquals(200, jdbc.sql("SELECT status FROM event_reply WHERE session_digest = ?").param(newOwner).query(Int::class.java).single())
+        clock.now = clock.now.plusSeconds(301)
         assertFalse(open(original.cookie, original.recovery).access.run == run)
+        assertEquals(run, sessions.bootstrap(resumed.cookie).run)
         clock.now = clock.now.plusSeconds(12 * 3600)
         assertFalse(open(resumed.cookie, resumed.recovery).access.run == run)
         assertNull(store.findSession(newOwner))
+    }
+
+    @Test
+    fun aBrowserThatLostTheAnswerOfItsRecoveryAsksAgainWithTheSameCookies() {
+        val clock = EventScenariosTest.Ticking(now)
+        val sessions = Sessions(store, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2)))
+        fun open(previous: OpenedSession? = null, proof: String? = previous?.recovery) =
+            sessions.open(previous?.cookie, sessions.bootstrap(previous?.cookie).csrfToken, proof)
+        val original = open()
+        val run = Run("run-" + UUID.randomUUID(), 2, 2)
+        store.transaction { store.addRun(SessionTokens.digest(original.cookie), run) }
+        clock.now = now.plusSeconds(7200)
+
+        val lost = open(original)
+        val second = open(original)
+        assertEquals(listOf(run, run), listOf(lost.access.run, second.access.run))
+        assertNull(sessions.bootstrap(lost.cookie).run, "only the last answer opens the shift")
+        assertFalse(open(original, null).access.run == run, "without the recovery cookie nothing comes back")
+        val third = open(lost)
+        assertEquals(run, third.access.run, "the cookies of an answer that arrived late lead to the same shift")
+
+        val clean = sessions.open(third.cookie, third.access.csrfToken, third.recovery)
+        assertFalse(clean.access.run == run)
+        assertFalse(open(original).access.run == run, "a shift that its person replaced does not come back")
+    }
+
+    @Test
+    fun aSessionWithoutRunsLeftToStartOpensACleanOne() {
+        val clock = EventScenariosTest.Ticking(now)
+        val sessions = Sessions(store, clock, SessionLimits(60, 60, 2, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2)))
+        val original = sessions.open(null, sessions.bootstrap(null).csrfToken)
+        store.transaction { store.addRun(SessionTokens.digest(original.cookie), Run("run-" + UUID.randomUUID(), 2, 2)) }
+        clock.now = now.plusSeconds(7200)
+        val next = sessions.open(original.cookie, sessions.bootstrap(original.cookie).csrfToken, original.recovery)
+        assertEquals(listOf(1, 0), requireNotNull(next.access.run).let { listOf(it.ordinal, it.revision) })
     }
 
     @Test

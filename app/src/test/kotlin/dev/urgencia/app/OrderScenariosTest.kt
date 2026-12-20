@@ -670,6 +670,21 @@ abstract class OrderScenariosTest {
     }
 
     @Test
+    fun aBoxInConflictThatIsGivenBackIsNoLongerAConflict() {
+        waiting("PAC-103", "01:00", 2)
+        waiting("PAC-104", "01:10", 4)
+        begin("PAC-104", "01:20", "BOX-01")
+        val operation = ordered()
+        accepted(operation, state("reserved", "confirmed", 1, 3, "BOX-01"))
+        assertEquals("conflict", shown(operation)["status"])
+        begin("PAC-103", "01:30", "BOX-02")
+        assertEquals("reserved", shown(operation)["status"])
+        assertTrue(orders.tell(run, operation))
+        assertEquals(listOf("BOX-01"), assignments.releases.map { it.box })
+        assertEquals("reserved", shown(operation)["status"])
+    }
+
+    @Test
     fun aCareStartInTheReservedBoxKeepsItUntilTheVisitCloses() {
         waiting("PAC-103", "01:00", 2)
         val operation = ordered()

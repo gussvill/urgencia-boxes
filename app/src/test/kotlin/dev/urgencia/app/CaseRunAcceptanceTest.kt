@@ -402,6 +402,20 @@ class CaseRunAcceptanceTest {
     }
 
     @Test
+    fun aLateConfirmationEndsTheDoubtOfCa5AndItsEvidenceIsTheConfirmedOne() {
+        val runId = runOf(start("CA5"))
+        val operation = operationOf(runId)
+        answer(runId, operation, OrderScenariosTest.state("pending", "uncertain", 3, 5))
+        assertEquals("failed", evidence(runId)["status"])
+        answer(runId, operation, OrderScenariosTest.state("reserved", "confirmed", 3, 6, "BOX-01"))
+        val proof = evidence(runId)
+        assertEquals("passed", proof["status"])
+        val arrival = IncomingEvent("next", "PAC-999", EventKind.ARRIVAL, at("01:11"), null, null)
+        assertEquals(200, processor.record(session, "next", arrival).status)
+        assertEquals(proof, evidence(runId))
+    }
+
+    @Test
     fun aRunThatIsNotACaseKeepsNoCaseEvidence() {
         assertNull(service.of("run-first"))
     }

@@ -65,10 +65,19 @@ class JdbcSessionStore(
 
     override fun removeSession(digest: String) = change("DELETE FROM web_session WHERE digest = ?", digest)
 
-    override fun transfer(previous: String, replacement: String) {
+    override fun transfer(previous: String, replacement: String, repeatUntil: Instant) {
         change("UPDATE run SET session_digest = ? WHERE session_digest = ?", replacement, previous)
+        change("UPDATE session_recovery SET replacement_digest = ? WHERE replacement_digest = ?", replacement, previous)
+        change(
+            "INSERT INTO session_recovery (previous_digest, replacement_digest, expires_at) VALUES (?, ?, ?)",
+            previous, replacement, repeatUntil,
+        )
         removeSession(previous)
     }
+
+    override fun lockReplacement(previous: String, now: Instant): StoredSession? =
+        sql("SELECT replacement_digest FROM session_recovery WHERE previous_digest = ? AND expires_at > ?", previous, now)
+            .query(String::class.java).optional().getOrNull()?.let(::lockSession)
 
     override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant) {
         change(
@@ -79,6 +88,7 @@ class JdbcSessionStore(
             lastSeen, opened, retainSince,
         )
         change("DELETE FROM consumed_opening WHERE expires_at <= ?", now)
+        change("DELETE FROM session_recovery WHERE expires_at <= ?", now)
     }
 
     // Always a statement after the one that locked the session, so it sees what the previous holder committed.

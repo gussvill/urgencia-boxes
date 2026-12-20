@@ -505,6 +505,7 @@ class MemorySessionStore : SessionStore {
         val sessions: Map<String, StoredSession> = emptyMap(),
         val runs: Map<String, List<Run>> = emptyMap(),
         val actions: Map<Pair<String, String>, RecordedAction> = emptyMap(),
+        val replacements: Map<String, Pair<String, Instant>> = emptyMap(),
     )
 
     private val key = ByteArray(32) { it.toByte() }
@@ -568,16 +569,22 @@ class MemorySessionStore : SessionStore {
             sessions = state.sessions - digest,
             runs = state.runs - digest,
             actions = state.actions.filterKeys { it.first != digest },
+            replacements = state.replacements.filterValues { it.first != digest },
         )
     }
 
-    override fun transfer(previous: String, replacement: String) {
+    override fun transfer(previous: String, replacement: String, repeatUntil: Instant) {
         state = state.copy(
+            replacements = state.replacements.mapValues { (_, it) -> if (it.first == previous) it.copy(first = replacement) else it } +
+                (previous to (replacement to repeatUntil)),
             runs = state.runs + (replacement to state.runs.getValue(previous)),
             actions = state.actions.mapKeys { (key, _) -> if (key.first == previous) replacement to key.second else key },
         )
         removeSession(previous)
     }
+
+    override fun lockReplacement(previous: String, now: Instant): StoredSession? =
+        state.replacements[previous]?.takeIf { it.second > now }?.let { lockSession(it.first) }
 
     override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant) {
         state.sessions.values.filter {
@@ -585,7 +592,9 @@ class MemorySessionStore : SessionStore {
                 (it.lastSeenAt <= retainSince || state.runs[it.digest].orEmpty().none { run -> run.revision > 0 })
         }
             .forEach { removeSession(it.digest) }
-        state = state.copy(consumed = state.consumed.filterValues { it > now })
+        state = state.copy(
+            consumed = state.consumed.filterValues { it > now }, replacements = state.replacements.filterValues { it.second > now },
+        )
     }
 
     override fun activeRun(digest: String): Run = state.runs.getValue(digest).maxBy { it.ordinal }

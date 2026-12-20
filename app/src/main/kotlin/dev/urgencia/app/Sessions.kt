@@ -87,12 +87,10 @@ class Sessions(
             val identifier = SessionTokens.newSession()
             val digest = SessionTokens.digest(identifier)
             store.addSession(StoredSession(digest, now, now, Budget(now, 0)))
-            // A fresh opening proof and both old browser cookies are needed. Rotation of a live session still resets it.
-            val recover = previous == null && stored != null && stored.lastSeenAt > now - RETENTION &&
-                SessionTokens.matches(SessionTokens.recovery(signingKey, cookie.orEmpty()), recovery) &&
-                store.findSession(stored.digest) != null
-            val run = if (recover) {
-                store.transfer(stored.digest, digest)
+            val proven = previous == null && SessionTokens.matches(SessionTokens.recovery(signingKey, cookie.orEmpty()), recovery)
+            val source = if (proven) recoverable(requireNotNull(replaced), now) else null
+            val run = if (source != null) {
+                store.transfer(source.digest, digest, now + REPEAT)
                 store.activeRun(digest)
             } else {
                 addRun(digest, 1)
@@ -100,6 +98,15 @@ class Sessions(
             OpenedSession(identifier, Access(tokenOf(identifier), run), SessionTokens.recovery(signingKey, identifier))
         }
     }
+
+    /**
+     * The session whose work a browser gets back with a fresh opening proof and both cookies of [digest]. It is that
+     * session while it is retained, or the one that took its work a moment ago, when the answer that carried the new
+     * cookies was lost. A session without runs left to start gives nothing back: only a clean one lets its person go on.
+     */
+    private fun recoverable(digest: String, now: Instant): StoredSession? =
+        (store.lockSession(digest) ?: store.lockReplacement(digest, now))
+            ?.takeIf { it.lastSeenAt > now - RETENTION && store.activeRun(it.digest).ordinal < limits.runsPerSession }
 
     /** Every accepted request counts as activity. Writes also need the token of this session and some budget. */
     fun authenticate(cookie: String?, csrf: String?, write: Boolean): StoredSession {
@@ -171,6 +178,7 @@ class Sessions(
     companion object {
         private val OPENING_LIFETIME: Duration = Duration.ofMinutes(5)
         private val RETENTION: Duration = Duration.ofHours(12)
+        private val REPEAT: Duration = Duration.ofMinutes(5)
         private val IDLE_LIFETIME: Duration = Duration.ofMinutes(60)
         private val SESSION_LIFETIME: Duration = Duration.ofHours(4)
 

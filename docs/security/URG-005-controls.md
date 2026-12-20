@@ -31,7 +31,7 @@ las rutas de órdenes.
 
 | ID | Qué | Dónde | Cómo se prueba |
 |---|---|---|---|
-| D1 | Una duda termina solo con un titular inequívoco de esa clave o con el inicio manual de la atención. Antes de otro envío de una duda, Asignaciones lee camas; una lectura que falla no cuenta y no se envía nada hasta que una responda | `Assignments.holder`, `Assignments.verify`, `OrderResult.follows` | lista vacía, lista ambigua, 404 de la extensión y falta de capacidad conservan la duda; lecturas fallidas antes de un envío: ningún envío hasta leer, sin cuarto envío ni otro titular |
+| D1 | Una duda termina solo con un titular inequívoco de esa clave o con el inicio manual de la atención. Antes de otro envío de una duda, Asignaciones lee camas; una lectura que falla impide el envío, y la tercera seguida deja la orden pendiente con su aviso | `Assignments.holder`, `Assignments.verify`, `OrderResult.follows` | lista vacía, lista ambigua, 404 de la extensión y falta de capacidad conservan la duda; lecturas fallidas antes de un envío: ningún envío hasta leer, sin cuarto envío ni otro titular |
 | D2 | Nadie puede cerrar una clave para siempre: `sealed_absent` da 409 en Urgencia y en Asignaciones sin llamar a camas, `reauthorize` da 409 `closure_not_proven` y un resultado con esa resolución da 409 | `OrderService`, `AssignmentsApi`, `OrdersApi` | `scn027_*` en las dos suites; no hay configuración que lo active |
 | D3 | Una confirmación tardía se reconoce una sola vez, también dos horas después | `Assignments`, `OrderService.apply` | `scn027_d1_*`, resultado repetido seis veces en PostgreSQL |
 
