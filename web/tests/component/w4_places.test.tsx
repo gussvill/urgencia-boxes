@@ -27,6 +27,16 @@ describe('W4 · the plan of the floor', () => {
     }],
   })
 
+  it('keeps triage and occupied boxes next to the ordered list', async () => {
+    const { user } = await openConsole(busy, 'Lista')
+    const care = within(screen.getByRole('region', { name: 'Atenciones por box' }))
+    expect(care.getByText('PAC-050')).toBeTruthy()
+    expect(care.getByText('BOX-2')).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Esperando triage' })).toBeTruthy()
+    await user.click(care.getByRole('button', { name: 'Ver boxes' }))
+    expect(screen.getByRole('heading', { name: 'Boxes' })).toBeTruthy()
+  })
+
   it('is what the queue shows first, with each person in the room of the category and in the order of the service', async () => {
     await openConsole(busy, 'Plano')
     expect(plan().getAllByRole('heading').map((title) => title.textContent)).toEqual([
@@ -49,6 +59,7 @@ describe('W4 · the plan of the floor', () => {
 
     await user.click(room('Triage 1').getByRole('button', { name: 'Preparar triage de PAC-200, espera hace 1 h 5 min' }))
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe('PAC-200')
+    await user.click(screen.getByRole('button', { name: 'Cerrar registrar un evento' }))
     await user.click(room('Boxes en uso 2').getByRole('button', { name: 'PAC-050, en atención en BOX-2' }))
     expect(document.activeElement).toBe(heading('Boxes'))
     expect(screen.getByRole('list', { name: 'En atención' })).toBeTruthy()
@@ -101,7 +112,7 @@ describe('A1 · the focus when another page moves the shift', () => {
     const { service } = await openConsole(example.atTheLimit, layout)
     document.getElementById('visit-visit-104')?.focus()
     changeTo(service, example.atElevenOhFive)
-    await waitFor(() => expect(screen.getByText('Hora del turno').nextElementSibling?.textContent).toBe('16-12-2026 11:05:00'))
+    await waitFor(() => expect(screen.getByText('Hora simulada del turno').nextElementSibling?.textContent).toBe('16-12-2026 11:05:00'))
     expect(document.activeElement?.id).toBe('visit-visit-104')
   })
 
@@ -199,21 +210,27 @@ describe('W4 · the search of the side', () => {
     vi.stubGlobal('matchMedia', widthOf('narrow'))
     const { user } = await openConsole(example.atElevenOhFive)
     await openTool(user, 'Reloj')
-    expect(heading('Cola').closest('[inert]')).not.toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Cola' })).toBeNull()
     await user.keyboard('{Control>}k{/Control}')
     expect(heading('Cola').closest('[inert]')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Buscar en la cola' }))
   })
 })
 
-describe('A1 and A2 · the tools of the side', () => {
-  it.each(['Escape', 'the button', 'the control that opened it'])('returns the focus to the control after %s', async (way) => {
+describe('A1 and A2 · the tools in the main workspace', () => {
+  it.each(['Escape', 'the button', 'reselecting and then closing'])('returns the focus to the control after %s', async (way) => {
     const { user } = await openConsole(example.atElevenOhFive)
     const opener = screen.getByRole('button', { name: 'Registrar' })
     await user.click(opener)
     expect([document.activeElement, opener.getAttribute('aria-expanded')]).toEqual([heading('Registrar un evento'), 'true'])
     if (way === 'Escape') await user.keyboard('{Escape}')
-    else await user.click(way === 'the button' ? screen.getByRole('button', { name: 'Cerrar registrar un evento' }) : opener)
+    else {
+      if (way === 'reselecting and then closing') {
+        await user.click(opener)
+        expect(document.activeElement).toBe(heading('Registrar un evento'))
+      }
+      await user.click(screen.getByRole('button', { name: 'Cerrar registrar un evento' }))
+    }
     expect([document.activeElement, opener.getAttribute('aria-expanded')]).toEqual([opener, 'false'])
   })
 

@@ -6,16 +6,22 @@ Las pruebas de componente simulan el servicio en la frontera HTTP. Las de extrem
 
 ## Recorrido
 
-La consola tiene cuatro lugares y dos herramientas. Los lugares están en la navegación «Vistas», que en una pantalla angosta queda al pie; cada lugar recuerda la última parte que se vio.
+«Abrir turno» muestra el resumen del turno. El enlace «Urgencia Boxes» de la esquina superior izquierda vuelve a ese resumen en la misma pestaña sin cambiar la sesión ni los datos. Allí se ven los indicadores y los tiempos objetivo. Si hay actividad, la vista resume hasta cinco visitas en el orden de la cola. En una reproducción, el resumen conserva el modo de solo lectura.
+
+La barra superior muestra la **hora real de Santiago**, independiente de la zona horaria del navegador. La tarjeta **Estado del turno** muestra la **hora simulada del turno** que entrega el servicio, el tipo de turno y la acción «Actualizar». En «Detalles técnicos» se consulta la revisión. Actualizar vuelve a leer los datos sin adelantar la simulación.
+
+La fecha de la jornada importada corresponde al archivo. Para reproducirla se selecciona `eventos.jsonl`, con un objeto JSON por línea. La reproducción es de solo lectura y mantiene la fecha de la jornada aunque hoy sea otro día.
+
+«Cola» abre la vista operativa incluso cuando está vacía. Al recargar una sesión ya abierta con actividad se muestra la cola. Solo se marca la opción activa. Las cuatro vistas de operación se encuentran en la navegación «Vistas», que en una pantalla angosta queda al pie. Cada una recuerda la última parte que se vio.
 
 | Lugar | Partes |
 | --- | --- |
 | Cola | Plano, Lista y Horizonte: tres dibujos de la misma cola |
 | Boxes | En uso, Solicitudes y Recuperación |
 | Avisos | Alertas y Actividad |
-| Escenarios | Casos, Archivo y Otro turno |
+| Escenarios | Casos y Otro turno |
 
-Las herramientas «Registrar» (los eventos) y «Reloj» se abren desde cualquier lugar, en un panel al costado que en una pantalla angosta cubre el lugar. Escape o su botón cierran el panel y devuelven el foco al control que lo abrió. El borrador de un evento se conserva al cerrar el panel y al cambiar de lugar.
+«Registrar evento», «Reloj de turno» e «Importar archivo» ocupan el área principal de la misma pestaña. Escape o «Cerrar» devuelve a la vista de origen. El borrador de un evento se conserva al cambiar de vista dentro del mismo turno. «Cerrar sesión» vuelve a la portada de acceso.
 
 - **Plano.** Es lo primero que muestra la cola. Se lee como el recorrido de una persona: a la izquierda quien espera triage, al centro una sala por categoría y a la derecha los boxes en uso. En cada sala las personas van en el orden del servicio, con su número arriba y abajo el tiempo que les queda hasta su objetivo o, con un signo más, el que ya lo pasó. El color nunca va solo: el atraso lleva el signo, la siguiente visita elegible una flecha, la que subió de categoría una flecha hacia arriba y la que tiene una solicitud de box una cama. Pulsar a una persona abre su detalle, o prepara su triage si todavía lo espera. Quien tiene un box reservado sigue en su sala, porque aún espera, y el box dice para quién es. Los tiempos del plano omiten los segundos desde el primer minuto; el detalle, la Lista y los lectores de pantalla tienen el tiempo completo. Solo se dibujan los boxes con una persona o con una reserva, porque el servicio no informa cuáles están libres. En una pantalla ancha, la lista «En orden de llamado» acompaña al plano; en una angosta las salas van una debajo de otra, desde la más urgente, y las vacías no se muestran.
 - **Lista.** Una tabla con todos los datos de cada visita en texto, agrupada por categoría, y al costado las visitas que pasan su objetivo en la próxima hora.

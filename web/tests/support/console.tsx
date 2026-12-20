@@ -35,6 +35,11 @@ const places = {
 
 /** Goes to a part of the console as a person does: first its place, then the part. */
 export async function goTo(user: User, part: keyof typeof places) {
+  if (part === 'Archivo') {
+    const link = screen.getByRole('button', { name: 'Importar archivo' })
+    if (!link.hasAttribute('aria-current')) await user.click(link)
+    return
+  }
   const place = places[part]
   await user.click(within(screen.getByRole('navigation', { name: 'Vistas' })).getByRole('button', { name: place }))
   if (part === 'Cola') return

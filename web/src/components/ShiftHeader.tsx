@@ -18,19 +18,30 @@ export interface SwitcherHandle {
 export function ShiftFacts({ inert }: { inert: boolean }) {
   const shift = useShift()
   const { run: { origin, queue } } = useOpenShift()
+  const [day, time] = showInstant(queue.simulatedAt).split(' ')
   return (
-    <div className="shift" inert={inert}>
-      <Facts
-        entries={[
-          ['Hora del turno', showInstant(queue.simulatedAt)],
-          ['Tipo de turno', originTexts[origin]],
-          ['Revisión', queue.revision],
-        ]}
-      />
-      <button type="button" className="quiet" onClick={() => void shift.refresh()}><Icon name="refresh" />Actualizar</button>
-      {origin === 'unknown' && (
-        <p className="hint">Esta pestaña no inició el turno y el servicio no informa si viene de un ejemplo.</p>
-      )}
+    <div className="shift" role="group" aria-labelledby="shift-status" data-origin={origin} inert={inert}>
+      <div className="shift-heading">
+        <strong id="shift-status">Estado del turno</strong>
+        <button type="button" className="quiet" onClick={() => void shift.refresh()}><Icon name="refresh" />Actualizar</button>
+      </div>
+      <dl className="shift-data">
+        <div>
+          <dt>Hora simulada del turno</dt>
+          <dd><time dateTime={queue.simulatedAt}>{day}{' '}<b>{time}</b></time></dd>
+        </div>
+        <div>
+          <dt className="visually-hidden">Tipo de turno</dt>
+          <dd className="shift-mode">{originTexts[origin]}</dd>
+        </div>
+      </dl>
+      <details>
+        <summary>Detalles técnicos</summary>
+        <Facts entries={[['Revisión', queue.revision]]} />
+        {origin === 'unknown' && (
+          <p className="hint">Esta pestaña no inició el turno y el servicio no informa si viene de un ejemplo.</p>
+        )}
+      </details>
     </div>
   )
 }

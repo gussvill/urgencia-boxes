@@ -9,7 +9,7 @@ import { example, shift, waiting } from '../support/shift'
 const later = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
 const lostStart = 'El turno activo es otro y puede ser el que pidió esta acción. Si el envío original llegó, reenviarla con su clave '
   + 'devuelve ese mismo turno. Si no llegó, abre uno nuevo que reemplaza al activo.'
-const timeOfShift = () => screen.getByText('Hora del turno').nextElementSibling?.textContent
+const timeOfShift = () => screen.getByText('Hora simulada del turno').nextElementSibling?.textContent
 
 describe('SCN-032 · only the active run changes the view', () => {
   function openEmptyRun(service: Service) {
@@ -95,6 +95,8 @@ describe('SCN-032 · only the active run changes the view', () => {
     await openTool(user, 'Registrar')
     await fill(user, 'Paciente', 'PAC-104')
     await startShift(user, 'Turno vacío')
+    expect(screen.queryByRole('textbox', { name: 'Paciente' })).toBeNull()
+    await openTool(user, 'Registrar')
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Paciente' }).value).toBe(''))
     await goTo(user, 'Cola')
     expect(screen.queryByRole('region', { name: 'Detalle de PAC-104' })).toBeNull()
@@ -421,6 +423,11 @@ describe('SCN-032 · the session decides what is visible', () => {
     const open = await screen.findByRole('button', { name: 'Abrir turno' })
     service.shift = example.atElevenOhFive
     await user.click(open)
+    const home = await screen.findByRole('link', { name: 'Urgencia Boxes' })
+    expect(home.getAttribute('aria-current')).toBe('page')
+    expect(screen.getByLabelText('Objetivos por categoría')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: /^Cola de espera/ })).getByText('PAC-103')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Cola' }))
     expect(within(await screen.findByRole('group', { name: 'Plano de la urgencia' })).getByRole('button', { name: /^PAC-103, / })).toBeTruthy()
     expect(service.requests('createSession')).toHaveLength(0)
   })

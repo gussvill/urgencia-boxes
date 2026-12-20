@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import type { QueueItem, WaitingTriage } from '../api/contract'
+import type { InCare, QueueItem, WaitingTriage } from '../api/contract'
 import type { EventDraft } from '../lib/eventDraft'
 import { boxOf, distance, margin, urgencyOf, type EventType } from '../lib/labels'
 import { after, showDuration, showTime } from '../lib/time'
@@ -115,7 +115,7 @@ export function QueueView({ layout, search, selected, select, panel, prepare, go
       <div className="main">
         {gone && <Gone patient={gone} />}
         <CallNow go={go} />
-        <EmptyShift live={mode === 'live'} prepare={prepare} go={go} ask={ask} />
+        <EmptyShift live={mode === 'live'} go={go} ask={ask} />
       </div>
     )
   }
@@ -150,7 +150,12 @@ export function QueueView({ layout, search, selected, select, panel, prepare, go
         </div>
       </div>
       {visits.length > 0 && layout === 'plan' && <InOrder {...drawing} />}
-      {items.length > 0 && layout === 'list' && <Soon items={items} now={queue.simulatedAt} select={drawing.select} />}
+      {layout === 'list' && (items.length > 0 || inCare.length > 0) && (
+        <div className="list-side">
+          {items.length > 0 && <Soon items={items} now={queue.simulatedAt} select={drawing.select} />}
+          <CareByBox visits={inCare} open={() => go('use')} />
+        </div>
+      )}
       {detail && panel && createPortal(
         <div
           className="detail"
@@ -226,12 +231,14 @@ function List({ visits, selected, nextId, select }: Drawing) {
             {group.map(({ visit, position }) => (
               <tr key={visit.visitId} role="row" className={visit.visitId === selected ? 'chosen' : undefined}>
                 <td role="cell">{position}</td>
-                <td role="cell"><Ring visit={visit} /><VisitButton visit={visit} selected={selected} select={select} className="who">{visit.patientId}</VisitButton></td>
+                <td role="cell"><Ring visit={visit} /><Icon name="seated" className={`icon list-patient c${category}`} /><VisitButton visit={visit} selected={selected} select={select} className="who">{visit.patientId}</VisitButton></td>
                 <td role="cell"><span className="visually-hidden">{`C${visit.category}`}</span><Raise visit={visit} /></td>
                 <td role="cell">{visit.visitId === nextId ? <span className="pill">Sigue</span> : ''}</td>
                 <td role="cell"><BoxMark visit={visit} /></td>
                 <td role="cell">{showDuration(visit.waitSeconds)}</td>
-                <td role="cell" className={visit.excessSeconds > 0 ? 'late' : undefined}>{margin(visit)}</td>
+                <td role="cell" className={visit.excessSeconds > 0 ? 'late' : undefined}>
+                  {visit.excessSeconds > 0 && <Icon name="alarm" />}{margin(visit)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -345,17 +352,17 @@ function Soon({ items, now, select }: { items: QueueItem[]; now: string; select:
 }
 
 /** A shift without visits says what can be done with it. */
-function EmptyShift({ live, prepare, go, ask }: { live: boolean } & Pick<QueueViewProps, 'prepare' | 'go' | 'ask'>) {
+function EmptyShift({ live, go, ask }: { live: boolean } & Pick<QueueViewProps, 'go' | 'ask'>) {
   return (
     <div className="empty">
+      <span className="clinical-people"><Icon name="people" /></span>
       <p className="lead">La cola está vacía.</p>
       {live && (
         <>
-          <p>Registra la primera llegada, importa un archivo o mira un ejemplo con visitas en espera.</p>
+          <p>Explora la consola con un ejemplo o importa una jornada.</p>
           <div className="actions">
-            <button type="button" onClick={() => prepare('llegada', {})}>Registrar una llegada</button>
-            <button type="button" className="secondary" onClick={() => ask('queue')}>Ver un ejemplo</button>
-            <button type="button" className="secondary" onClick={() => go('file')}>Importar un archivo</button>
+            <button type="button" className="secondary" onClick={() => ask('queue')}><Icon name="play" />Ver un ejemplo</button>
+            <button type="button" className="secondary" onClick={() => go('file')}><Icon name="upload" />Importar un archivo</button>
           </div>
         </>
       )}
@@ -364,11 +371,38 @@ function EmptyShift({ live, prepare, go, ask }: { live: boolean } & Pick<QueueVi
   )
 }
 
+/** Replays may contain multiple visits with the same box identifier. Keep each one visible. */
+function CareByBox({ visits, open }: { visits: InCare[]; open: () => void }) {
+  const groups = new Map<string, InCare[]>()
+  for (const visit of visits) {
+    const group = groups.get(visit.box)
+    if (group) group.push(visit)
+    else groups.set(visit.box, [visit])
+  }
+  return (
+    <section className="care-by-box" aria-label="Atenciones por box">
+      <h3>Boxes en uso · {groups.size}</h3>
+      {Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'es', { numeric: true })).map(box => (
+        <div key={box}>
+          <strong>{box}</strong>
+          {groups.get(box)?.map(visit => (
+            <div key={visit.visitId} className={`care-line c${visit.category}`}>
+              <Icon name="occupied" /><span>{visit.patientId}</span><Category value={visit.category} />
+            </div>
+          ))}
+        </div>
+      ))}
+      {groups.size === 0 && <p className="hint">Sin atenciones en curso.</p>}
+      <button type="button" className="secondary" onClick={open}>Ver boxes</button>
+    </section>
+  )
+}
+
 function WaitingForTriage({ visits, now, prepare }: { visits: WaitingTriage[]; now: string; prepare: Prepare | undefined }) {
-  if (visits.length === 0) return <p className="hint">Nadie espera triage.</p>
+  if (visits.length === 0) return <div className="triage triage-clear"><Icon name="clipboard" /><strong>Pendientes de triaje · 0</strong></div>
   return (
     <section className="triage">
-      <h3 id="waiting-triage">Esperando triage</h3>
+      <h3 id="waiting-triage"><Icon name="clipboard" />Esperando triage</h3>
       <ul aria-labelledby="waiting-triage">
         {visits.map(({ visitId: id, patientId, arrivedAt }) => (
           <li key={id}>

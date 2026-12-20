@@ -7,6 +7,7 @@ import { useOpenShift, useShift } from '../state/context'
 import { blockOf, reachesAnotherRun } from '../state/shift'
 import { useCommand } from '../state/useCommand'
 import { CommandStatus } from './CommandStatus'
+import { Icon } from './Icon'
 import { NextBox } from './NextBox'
 import { Category, Facts, Field, Table } from './parts'
 import type { Prepare } from './QueueView'
@@ -49,7 +50,7 @@ function Occupied({ visit, now, prepare }: { visit: InCare; now: string; prepare
   const { patientId, category, originalCategory, escalated, box, conflict, startedAt, waitSeconds, excessSeconds } = visit
   return (
     <li>
-      <header><strong>{box}</strong> {conflict && <span className="pill bad">En conflicto</span>}</header>
+      <header><strong><Icon name="occupied" className={`icon occupied-bed c${category}`} />{box}</strong> {conflict && <span className="pill bad">En conflicto</span>}</header>
       <p className="who">{patientId} <Category value={category} /> {escalated && <span>{`desde C${originalCategory}`}</span>}</p>
       <Facts
         entries={[

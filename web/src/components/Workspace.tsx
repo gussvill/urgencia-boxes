@@ -3,6 +3,9 @@ import { flushSync } from 'react-dom'
 import type { QueueItem } from '../api/contract'
 import { useOpenShift } from '../state/context'
 import { isNarrow, useNarrow } from '../state/useNarrow'
+import { ClinicalMetrics, ClinicalTools, QueueSummary, ShiftBanner, ShiftGuide, ShiftTargets } from './ClinicalPanel'
+import { SectionBanner } from './SectionBanner'
+import { SessionExit } from './SessionExit'
 import { ActivityView } from './ActivityView'
 import { AlertsView } from './AlertsView'
 import { InUse, RequestsView } from './BoxesView'
@@ -21,7 +24,7 @@ const places = {
   queue: { label: 'Cola', icon: 'queue', parts: ['queue'] },
   boxes: { label: 'Boxes', icon: 'bed', parts: ['use', 'requests', 'recovery'] },
   news: { label: 'Avisos', icon: 'bell', parts: ['alerts', 'activity'] },
-  scenarios: { label: 'Escenarios', icon: 'flask', parts: ['cases', 'file', 'shift'] },
+  scenarios: { label: 'Escenarios', icon: 'flask', parts: ['cases', 'shift'] },
 } as const satisfies Record<string, { label: string; icon: IconName; parts: readonly string[] }>
 type Place = keyof typeof places
 type Part = (typeof places)[Place]['parts'][number]
@@ -35,13 +38,12 @@ const partLabels: Record<Part, string> = {
   alerts: 'Alertas',
   activity: 'Actividad',
   cases: 'Casos',
-  file: 'Archivo',
   shift: 'Otro turno',
 }
 const placeOf = (part: Part) => placeNames.find((name) => (places[name].parts as readonly Part[]).includes(part)) ?? 'queue'
 
-/** What can be done from any place without leaving it. */
-const tools = { event: 'Registrar un evento', clock: 'Reloj del turno' } as const
+/** Tools replace the main view and return to the last operational section. */
+const tools = { event: 'Registrar un evento', clock: 'Reloj del turno', file: 'Importar archivo' } as const
 type Tool = keyof typeof tools
 const toolNames = Object.keys(tools) as Tool[]
 
@@ -54,16 +56,18 @@ const headingOf = (place: Place) => `view-${place}`
 const titleOf = (tool: Tool) => `tool-${tool}`
 
 interface WorkspaceProps {
+  openedFromCover: boolean
   goToTitle: () => void
   /** The title of the page, which opens the column of the side. */
   children: ReactNode
 }
 
 /** The shift, its places and its tools. All of them stay mounted, so a draft survives a visit to another place. */
-export function Workspace({ goToTitle, children }: WorkspaceProps) {
+export function Workspace({ goToTitle, children, openedFromCover }: WorkspaceProps) {
   const { run: { runId, queue, alerts } } = useOpenShift()
   const narrow = useNarrow()
-  const [part, setPart] = useState<Part>('queue')
+  const empty = !queue.items.length && !queue.inCare.length && !queue.waitingTriage.length
+  const [part, setPart] = useState<Part | 'home'>(openedFromCover || (empty && queue.mode === 'live') ? 'home' : 'queue')
   const [seen, setSeen] = useState<Partial<Record<Place, Part>>>({})
   const [tool, setTool] = useState<Tool>()
   const [layout, setLayout] = useState<Layout>('plan')
@@ -74,13 +78,17 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
   const events = useRef<EventFormHandle>(null)
   const switcher = useRef<SwitcherHandle>(null)
   const opener = useRef<Element>(null)
+  const viewport = useRef<HTMLDivElement>(null)
 
-  const place = placeOf(part)
+  const home = part === 'home'
+  const place = home ? 'queue' : placeOf(part)
+  const active = tool ?? (home ? 'home' : place)
+  const pageHeading = home ? 'shift-home' : headingOf(place)
   const wanted = search.runId === runId ? search.text : ''
   const selected = chosen?.runId === runId ? chosen.visit : undefined
   const showsDetail = part === 'queue' && !tool && queue.items.some(({ visitId }) => visitId === selected?.visitId)
   // On a narrow screen the panel goes over the place, and what is below cannot be reached until it closes.
-  const isCovered = narrow && (showsDetail || tool !== undefined)
+  const isCovered = narrow && showsDetail
 
   const select = useCallback((visit: QueueItem | undefined) => {
     setChosen(visit && { runId, visit })
@@ -90,20 +98,39 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
   function show(next: Part) {
     setPart(next)
     setSeen((before) => ({ ...before, [placeOf(next)]: next }))
-    if (!isNarrow()) return
     setTool(undefined)
-    setChosen(undefined)
+    if (isNarrow()) setChosen(undefined)
   }
 
-  function go(next: Part) {
+  // Only an explicit navigation resets scroll. Live updates must preserve the reading position.
+  function startAtTop(id: string) {
+    document.getElementById(id)?.focus({ preventScroll: true })
+    if (viewport.current) viewport.current.scrollTop = 0
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0
+  }
+
+  function goHome() {
+    flushSync(() => {
+      setChosen(undefined)
+      setTool(undefined)
+      setPart('home')
+    })
+    startAtTop('shift-home')
+  }
+
+  function go(next: Part | 'file') {
+    if (next === 'file') return open('file')
     flushSync(() => show(next))
-    focusOn(headingOf(placeOf(next)))
+    startAtTop(headingOf(placeOf(next)))
   }
 
   function open(next: Tool) {
-    opener.current = document.activeElement
-    flushSync(() => setTool(next))
-    focusOn(titleOf(next))
+    if (!tool) opener.current = document.activeElement
+    flushSync(() => {
+      setChosen(undefined)
+      setTool(next)
+    })
+    startAtTop(titleOf(next))
   }
 
   /** Closes the tool and gives the focus back to the control that opened it, if it is still there. */
@@ -116,8 +143,11 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
 
   /** Another shift starts in the queue, and the focus goes with it unless the person has it on something visible. */
   function showStarted() {
-    flushSync(() => setPart('queue'))
-    if (isFocusLost()) focusOn(headingOf('queue'))
+    flushSync(() => {
+      setTool(undefined)
+      setPart('queue')
+    })
+    startAtTop(headingOf('queue'))
   }
 
   const prepare: Prepare = (tipo, values) => {
@@ -143,9 +173,8 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
       event.preventDefault()
       flushSync(() => {
         setPart('queue')
-        if (!isNarrow()) return
         setTool(undefined)
-        setChosen(undefined)
+        if (isNarrow()) setChosen(undefined)
       })
       focusOn(canSearch ? searchId : headingOf('queue'))
     }
@@ -159,15 +188,15 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
   useEffect(() => {
     if (shownRun.current === runId) return
     shownRun.current = runId
-    if (document.activeElement === document.body) focusOn(tool ? titleOf(tool) : headingOf(place))
-  }, [runId, place, tool])
+    if (document.activeElement === document.body) focusOn(tool ? titleOf(tool) : pageHeading)
+  }, [runId, pageHeading, tool])
 
   // A control can leave with the visit it was about. Its focus goes to the place, unless the place gave it to something else.
   const held = useRef<Element>(undefined)
   useEffect(() => {
     if (!held.current || held.current.isConnected) return
     held.current = undefined
-    if (document.activeElement === document.body) focusOn(headingOf(place))
+    if (document.activeElement === document.body) focusOn(pageHeading)
   })
 
   // Drafts belong to a run and do not pass to another one.
@@ -187,18 +216,18 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
       />
     ),
     use: <InUse key={runId} prepare={prepare} />,
-    requests: <RequestsView key={runId} active={part === 'requests'} />,
+    requests: <RequestsView key={runId} active={!tool && part === 'requests'} />,
     recovery: <RecoveryView key={runId} />,
     alerts: <AlertsView key={runId} show={showInQueue} />,
     activity: <ActivityView key={runId} />,
     // The cases open runs, so this view belongs to the page and not to one run.
     cases: <CasesView />,
-    file: <FileView key={runId} />,
     shift: <RunSwitcher key={runId} ref={switcher} started={showStarted} />,
   }
   const toolContent: Record<Tool, ReactNode> = {
     event: <EventsView key={runId} ref={events} />,
     clock: <ClockView key={runId} />,
+    file: <FileView key={runId} />,
   }
   const counts: Record<Place, number> = {
     queue: queue.items.length,
@@ -215,107 +244,147 @@ export function Workspace({ goToTitle, children }: WorkspaceProps) {
 
   return (
     <>
-      <header data-place={place}>
+      <header data-place={active}>
         <div className="bar">
-          {children}
+          <div className="clinical-title">{children}</div>
+          <a className="clinical-brand" href="#shift-home" title="Ir al resumen del turno"
+            aria-current={active === 'home' ? 'page' : undefined}
+            onClick={event => { event.preventDefault(); goHome() }}>
+            <Icon name="mark" />Urgencia Boxes
+          </a>
+          <div className="clinical-label">Operación</div>
+          <nav aria-label="Vistas">
+            {placeNames.map((name) => (
+              <button key={name} type="button" aria-current={active === name ? 'page' : undefined} onClick={() => go(seen[name] ?? places[name].parts[0])}>
+                <Icon name={places[name].icon} />
+                <span>{places[name].label}</span>
+                {counts[name] > 0 && <em aria-hidden="true">{counts[name]}</em>}
+              </button>
+            ))}
+          </nav>
+          <div className="clinical-label">Herramientas</div>
           <div className="tools" inert={isCovered}>
-            <button
-              type="button"
-              id="open-event"
-              className="secondary"
-              aria-expanded={tool === 'event'}
-              onClick={() => (tool === 'event' ? close('event') : open('event'))}
-            >
-              <Icon name="plus" />Registrar
-            </button>
-            <button
-              type="button"
-              id="open-clock"
-              className="secondary"
-              aria-expanded={tool === 'clock'}
-              onClick={() => (tool === 'clock' ? close('clock') : open('clock'))}
-            >
-              <Icon name="clock" />Reloj
-            </button>
-          </div>
-          <div className="search" inert={isCovered}>
-            <label htmlFor={searchId} className="visually-hidden">Buscar en la cola</label>
-            <Icon name="search" />
-            <input
-              id={searchId}
-              type="search"
-              placeholder="Buscar"
-              autoComplete="off"
-              spellCheck={false}
-              aria-keyshortcuts="Control+K Meta+K"
-              value={wanted}
-              onChange={({ target }) => {
-                setSearch({ runId, text: target.value })
-                setPart('queue')
-              }}
-              onKeyDown={goToFirstVisit}
-            />
-            <kbd aria-hidden="true">Ctrl K</kbd>
+            {toolNames.map(name => (
+              <button
+                key={name}
+                type="button"
+                id={`open-${name}`}
+                className="secondary"
+                aria-label={name === 'file' ? 'Importar archivo' : undefined}
+                aria-expanded={tool === name}
+                aria-current={tool === name ? 'page' : undefined}
+                aria-controls={`page-${name}`}
+                onClick={() => open(name)}
+              >
+                {name === 'event' && <><Icon name="addUser" /><span>Registrar<span className="clinical-long" aria-hidden="true"> evento</span></span></>}
+                {name === 'clock' && <><Icon name="clock" /><span>Reloj<span className="clinical-long" aria-hidden="true"> de turno</span></span></>}
+                {name === 'file' && <><Icon name="upload" /><span>Importar<span className="clinical-long"> archivo</span></span></>}
+              </button>
+            ))}
           </div>
         </div>
-        <nav aria-label="Vistas">
-          {placeNames.map((name) => (
-            <button key={name} type="button" aria-current={name === place ? 'page' : undefined} onClick={() => go(seen[name] ?? places[name].parts[0])}>
-              <Icon name={places[name].icon} />
-              <span>{places[name].label}</span>
-              {counts[name] > 0 && <em aria-hidden="true">{counts[name]}</em>}
-            </button>
-          ))}
-        </nav>
-        <ShiftFacts inert={isCovered} />
+        <SessionExit inert={isCovered} />
+        <div className="clinical-sidebar-footer" inert={isCovered}>
+          <ShiftGuide />
+          <ShiftFacts inert={isCovered} />
+          <p><Icon name="flask" /> Solo datos ficticios</p>
+        </div>
       </header>
+      <div className="clinical-top" inert={isCovered}>
+        <div className="search" inert={isCovered}>
+          <label htmlFor={searchId} className="visually-hidden">Buscar en la cola</label>
+          <Icon name="search" />
+          <input
+            id={searchId}
+            type="search"
+            placeholder="Buscar paciente"
+            autoComplete="off"
+            spellCheck={false}
+            aria-keyshortcuts="Control+K Meta+K"
+            value={wanted}
+            onChange={({ target }) => {
+              setSearch({ runId, text: target.value })
+              setTool(undefined)
+              setPart('queue')
+            }}
+            onKeyDown={goToFirstVisit}
+          />
+          <kbd aria-hidden="true">{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+        </div>
+        <ClinicalTools clock={() => open('clock')} notices={() => go('alerts')} />
+      </div>
       <div className="content">
         <div
+          ref={viewport}
           className="places"
           inert={isCovered}
           onFocus={({ target }) => { held.current = target }}
           onBlur={() => { held.current = undefined }}
         >
           <ShiftNotices goToTitle={goToTitle} />
+          {!home && !tool && <SectionBanner name={place} />}
+          {!tool && place === 'queue' && <div className="clinical-overview">
+            {home && <ShiftBanner empty={empty} arrive={() => prepare('llegada', {})} viewQueue={() => go('queue')} />}
+            <ClinicalMetrics />
+          </div>}
           {placeNames.map((name) => {
             const { label, parts } = places[name]
+            const summary = home && name === 'queue' && !empty
+            const withTargets = home && name === 'queue'
             return (
-              <section key={name} className={`place ${name}`} aria-labelledby={headingOf(name)} hidden={name !== place}>
-                <header>
-                  <h2 id={headingOf(name)} tabIndex={-1}>{label}</h2>
-                  {name === 'queue'
-                    ? <Choices label="Ver la cola como" options={layouts} chosen={layout} choose={setLayout} />
-                    : (
-                      <Choices
-                        label={`Partes de ${label}`}
-                        options={parts.map((each) => [each, partLabels[each]] as const)}
-                        chosen={seen[name] ?? parts[0]}
-                        choose={show}
-                      />
-                    )}
-                </header>
-                {parts.map((each) => <div key={each} className="part" hidden={each !== (seen[name] ?? parts[0])}>{content[each]}</div>)}
-              </section>
+              <div key={name} hidden={!!tool || name !== place} className={withTargets ? 'clinical-pair' : 'clinical-body'}>
+                <section className={`place ${name}`} aria-labelledby={headingOf(name)} hidden={!!tool || name !== place || summary}>
+                  <header>
+                    <div className="clinical-heading">
+                      <h2 id={headingOf(name)} tabIndex={-1} aria-label={name === 'scenarios' ? label : undefined}>
+                        {name === 'scenarios' ? (part === 'shift' ? 'Cambiar de turno' : 'Casos de prueba') : label}
+                      </h2>
+                      {name === 'queue' && <span aria-hidden="true"> de espera <span className="clinical-count">{counts.queue}</span></span>}
+                    </div>
+                    {name === 'queue'
+                      ? <Choices label="Ver la cola como" options={layouts} chosen={layout} choose={setLayout} />
+                      : (
+                        <Choices
+                          label={`Partes de ${label}`}
+                          options={parts.map((each) => [each, partLabels[each]] as const)}
+                          chosen={seen[name] ?? parts[0]}
+                          choose={next => { show(next); if (viewport.current) viewport.current.scrollTop = 0 }}
+                        />
+                      )}
+                  </header>
+                  {parts.map((each) => <div key={each} className="part" hidden={each !== (seen[name] ?? parts[0])}>{content[each]}</div>)}
+                </section>
+                {summary && <QueueSummary viewQueue={() => go('queue')} />}
+                {withTargets && <ShiftTargets />}
+              </div>
             )
           })}
-        </div>
-        <div className="panel-side" hidden={!tool && !showsDetail}>
-          <div ref={setPanel} hidden={!showsDetail} />
-          {toolNames.map((name) => (
+          {toolNames.map(name => (
             <section
               key={name}
+              id={`page-${name}`}
               className="tool"
               aria-labelledby={titleOf(name)}
               hidden={name !== tool}
-              onKeyDown={(event) => { if (event.key === 'Escape') close(name) }}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && !event.defaultPrevented) close(name)
+              }}
             >
-              <header>
-                <h2 id={titleOf(name)} tabIndex={-1}>{tools[name]}</h2>
-                <button type="button" className="quiet" aria-label={`Cerrar ${tools[name].toLowerCase()}`} onClick={() => close(name)}><Icon name="close" /></button>
-              </header>
-              {toolContent[name]}
+              {name === tool && <SectionBanner name={name} headingId={titleOf(name)} />}
+              <div className="tool-body">
+                <div className="tool-actions">
+                  <span>Al cerrar vuelves {home ? 'al resumen del turno' : 'a ' + places[place].label}.</span>
+                  <button type="button" className="secondary tool-return" aria-label={`Cerrar ${tools[name].toLowerCase()}`} onClick={() => close(name)}>
+                    <Icon name="close" />Cerrar
+                  </button>
+                </div>
+                <div className="tool-content">{toolContent[name]}</div>
+              </div>
             </section>
           ))}
+        </div>
+        <div className="panel-side" hidden={!showsDetail}>
+          <div ref={setPanel} hidden={!showsDetail} />
         </div>
       </div>
     </>
