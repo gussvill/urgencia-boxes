@@ -149,6 +149,9 @@ class Machine:
     def apply(self):
         wanted, last = self.load("wanted"), self.load("current")
         if wanted == last and healthy():
+            # A slow start may answer after the wait of its own round.
+            if self.load("healthy") != wanted:
+                self.store("healthy", wanted)
             self.report()
             return
         # Every file is checked and loaded before anything stops: a store that fails leaves the demo as it was.

@@ -144,7 +144,7 @@ class DefinitionTest(InfrastructureCase):
         described = "demo: each rule of the machine must say why it exists"
         gateway = "demo: the gateway must lead only to the files, the release, the orders and the answers of the demo, and to the packages"
         flows = "demo: every connection of the network must be recorded in the bucket of the logs"
-        visits = "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
+        visits = "demo: the free plan does not admit a log of the visits"
         key = "foundation: the key of the store must be its own, rotate and go a week after its removal"
         store = "foundation: the store must be private, encrypted with its key, versioned and logged"
         logs = "foundation: the logs must be private, encrypted and expire at the shortest term with their versions and markers, so that none stays more than four days"
@@ -194,9 +194,7 @@ class DefinitionTest(InfrastructureCase):
             ("demo", config("CustomErrorResponses|1|ErrorCachingMinTTL"), 10, "demo: the error of one visitor would be shown to the others"),
             # A range that a visitor asks for and cannot be served.
             ("demo", config("CustomErrorResponses|5"), REMOVED, "demo: the error of one visitor would be shown to the others"),
-            ("demo", config("Logging"), REMOVED, visits),
-            ("demo", config("Logging|IncludeCookies"), True, visits),
-            ("demo", config("Logging|Bucket"), "elsewhere.s3.amazonaws.com", visits),
+            ("demo", config("Logging"), {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": False}, visits),
             ("demo", config("IPV6Enabled"), True, "demo: the public address must be the one of the provider, with its certificate"),
             ("demo", config("Aliases"), ["demo.example"], "demo: the public address must be the one of the provider, with its certificate"),
             ("demo", config("WebACLId"), REMOVED, "demo: the free plan requires the access list of the address"),
@@ -1011,6 +1009,20 @@ class MachineTest(InfrastructureCase):
         self.assertEqual(world.round("A"), (["down", "restore", "up"], ""))
         self.assertEqual(world.data(), "A visit", "Going back returns to the data from before the update")
         self.assertEqual(world.round("A", host="other.example"), (["down", "up"], ""), "Another name does not touch the data")
+        self.assertEqual(world.data(), "A visit")
+
+    def test_a_release_that_takes_longer_than_its_start_is_reported_later(self):
+        # A new machine starts slowly: the wait ends before the demo answers, and a later round finds it healthy.
+        world = self.world
+        world.broken = {"A"}
+        self.assertEqual(world.round("A"), (["up"] * 3, self.UNHEALTHY))
+        self.assertNotIn("state/healthy", world.store)
+        world.broken = set()
+        self.assertEqual(world.round(), ([], ""), "It already runs: nothing starts again")
+        self.assertEqual(world.store["state/healthy"], (world.folder / "current").read_text())
+        world.write("visit")
+        self.assertEqual(world.round("B"), (["down", "copy", "up"], ""), "Its data is kept like that of any healthy release")
+        self.assertEqual(world.round("A"), (["down", "restore", "up"], ""))
         self.assertEqual(world.data(), "A visit")
 
     def test_each_image_is_checked_and_loaded_once_before_anything_stops(self):

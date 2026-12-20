@@ -244,9 +244,9 @@ def exposure_problems(bundle):
         yield "demo: the public address must be the one of the provider, with its certificate"
     if config.get("WebACLId") != attribute("Firewall", "Arn") or get(resources, "Firewall", "Properties", "Scope") != "CLOUDFRONT":
         yield "demo: the free plan requires the access list of the address"
-    # The log keeps the address of each visitor, so it lives three or four days at most in a private bucket and leaves the cookies out.
-    if config.get("Logging") != {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": False, "Prefix": "visits/"}:
-        yield "demo: the visits must be recorded, without their cookies, only in the bucket of the logs"
+    # The provider refuses the free plan to an address that records its visits.
+    if "Logging" in config:
+        yield "demo: the free plan does not admit a log of the visits"
     everything = get(config, "DefaultCacheBehavior") or {}
     files = get(config, "CacheBehaviors") or []
     if {item.get("ViewerProtocolPolicy") for item in (everything, *files)} != {"redirect-to-https"}:

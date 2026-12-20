@@ -8,7 +8,7 @@ Una sola máquina con el mismo Docker Compose del arranque local, detrás de una
 
 | Tramo | Definición | Protección |
 |---|---|---|
-| Navegador a CloudFront | Distribución con el dominio y el certificado del proveedor | HTTPS. Cerrada hasta que se pide. Cada visita queda registrada, sin cookies, ver [Registros](#registros) |
+| Navegador a CloudFront | Distribución con el dominio y el certificado del proveedor | HTTPS. Cerrada hasta que se pide. Las visitas no se registran, ver [Registros](#registros) |
 | CloudFront a la máquina | Puerto 8080 | El grupo de seguridad solo admite la lista de direcciones de CloudFront. El tramo va en HTTP, ver [Tramo interno](#tramo-interno) |
 | Nginx a los tres servicios y a PostgreSQL | Redes internas de Compose, las mismas del arranque local | Sin puertos hacia fuera |
 | Máquina al almacén | Punto de acceso de S3 dentro de la red, de tipo *gateway*, sin costo | La única salida del grupo de seguridad: HTTPS hacia la lista de direcciones de S3 de la región. La política del punto de acceso solo deja leer los archivos, la versión y las órdenes de la demo y los paquetes del sistema, borrar cada orden tomada y escribir las respuestas |
@@ -38,14 +38,14 @@ Entre CloudFront y la máquina el tráfico va en HTTP, sin cifrar, por la red de
 
 ### Registros
 
-Las visitas de CloudFront, sin cookies, y todas las conexiones de la red de la máquina se guardan en un bucket propio de `foundation`, cifrado, sin acceso público y con reglas de caducidad. El almacén anota además cada solicitud que recibe en ese mismo bucket. Los registros incluyen la dirección IP de cada visitante y se guardan hasta tres o cuatro días después de llegar: la regla los vence a las 24 horas, pero el proveedor redondea cada vencimiento a la medianoche UTC siguiente; como el bucket guarda versiones, el registro vencido queda como versión anterior, que se borra 24 horas después, también redondeado, y las reglas se aplican con algo de retraso. El paso 12 de [ENT-00](#ent-00-prueba-corta) lo comprueba con un listado de las versiones del bucket.
+Todas las conexiones de la red de la máquina se guardan en un bucket propio de `foundation`, cifrado, sin acceso público y con reglas de caducidad. El almacén anota además cada solicitud que recibe en ese mismo bucket. CloudFront no registra las visitas: el proveedor rechaza el plan gratuito si la dirección tiene ese registro. Los registros de la red incluyen direcciones IP y se guardan hasta tres o cuatro días después de llegar: la regla los vence a las 24 horas, pero el proveedor redondea cada vencimiento a la medianoche UTC siguiente; como el bucket guarda versiones, el registro vencido queda como versión anterior, que se borra 24 horas después, también redondeado, y las reglas se aplican con algo de retraso. El paso 12 de [ENT-00](#ent-00-prueba-corta) lo comprueba con un listado de las versiones del bucket.
 
 ## Archivos
 
 | Archivo | Contenido |
 |---|---|
 | `infra/foundation.json` | Presupuesto con alarmas, almacén cifrado con su propia clave y bucket de registros que se borran a los tres o cuatro días |
-| `infra/demo.json` | Red con su registro de conexiones, punto de acceso al almacén, máquina, dirección pública con su registro de visitas, permisos y retiro automático |
+| `infra/demo.json` | Red con su registro de conexiones, punto de acceso al almacén, máquina, dirección pública, permisos y retiro automático |
 | `infra/compose.cloud.yaml` | Lo que cambia respecto de `compose.yaml` |
 | `infra/machine.py` | Carga de las imágenes, actualización, vuelta atrás, reparación, órdenes, reinicio diario y prueba de restauración |
 | `infra/Dockerfile` | Imagen que solo lleva esos archivos hasta la máquina. Nunca corre |
@@ -190,7 +190,7 @@ GuardDuty estaba activo en la cuenta revisada. Una máquina que solo habla con C
 8. Los precios del almacén, de su clave, de los registros de la red y de GuardDuty, y los de la última fila de la tabla de costos.
 9. La forma de las respuestas que lee `publish.py`: el estado del plan, las funciones de GuardDuty, el estado de Inspector, el error de Security Hub sin suscripción, el estado de una clave retirada y el evento del retiro en CloudTrail. Si una no coincide, la orden se detiene sin cambiar nada.
 10. Que los paquetes de Amazon Linux 2023, entre ellos Docker, lleguen por el punto de acceso al almacén. Sus repositorios son buckets S3 de la región, `al2023-repos-<región>-de612dc2`, que la imagen del sistema pide con su nombre `dualstack`. Si no llegan, la máquina no tiene Docker y `inside verify` no recibe respuesta en el paso 7 de ENT-00.
-11. Que el registro de visitas de CloudFront hacia un bucket funcione bajo el plan gratuito sin cobro aparte, y que el bucket de registros lo acepte con la propiedad `BucketOwnerPreferred` y el permiso de escritura de registros.
+11. Comprobado el 20 de diciembre de 2026: el plan gratuito rechaza una distribución con registro de visitas de CloudFront y la acepta sin él. La plantilla no lo incluye y la validación lo rechaza.
 12. Que la programación deje su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
 13. Que el presupuesto acepte el filtro por etiqueta `CostFilters`, y qué partidas atribuye el proveedor a la etiqueta en una cuenta compartida.
 14. Que la caducidad borre cada registro, su versión anterior y su marca de borrado tres o cuatro días después de llegar. El paso 12 de ENT-00 lo comprueba; si no se cumple, `remove foundation` espera.
@@ -363,7 +363,7 @@ python3 infra/publish.py leave
 python3 infra/publish.py plan
 ```
 
-12. Al menos cinco días después de cerrar la dirección, comprobar que el bucket de registros no guarda nada de más de cuatro días. La orden lista todas las versiones y marcas de borrado del bucket, muestra cuántas hay y la edad de la más antigua, y termina con error si alguna pasa de cuatro días. Si ENT-04 empieza antes, hacerlo durante ENT-04; si ENT-04 no se va a hacer, antes del paso 4 del desmontaje. Si falla, los registros con la dirección IP de los visitantes duran más de lo que dice E7 de los [controles](security/OPS-002-controls.md): anotarlo y revisar la caducidad del bucket:
+12. Al menos cinco días después de cerrar la dirección, comprobar que el bucket de registros no guarda nada de más de cuatro días. La orden lista todas las versiones y marcas de borrado del bucket, muestra cuántas hay y la edad de la más antigua, y termina con error si alguna pasa de cuatro días. Si ENT-04 empieza antes, hacerlo durante ENT-04; si ENT-04 no se va a hacer, antes del paso 4 del desmontaje. Si falla, los registros con direcciones IP duran más de lo que dice E7 de los [controles](security/OPS-002-controls.md): anotarlo y revisar la caducidad del bucket:
 
 ```sh
 . infra/session.sh
@@ -474,7 +474,7 @@ python3 infra/publish.py machines
 python3 infra/publish.py leave
 ```
 
-2. Borrar el conjunto de la demo y vaciar el almacén. `leave` muestra si el plan ya terminó o en qué fecha termina. Si el proveedor rechaza el borrado, repetirlo el día en que termine: desde entonces la lista de acceso se cobra. Sin la demo dejan de llegar los registros de visitas y de la red, y `empty` borra todas las versiones de los archivos del almacén:
+2. Borrar el conjunto de la demo y vaciar el almacén. `leave` muestra si el plan ya terminó o en qué fecha termina. Si el proveedor rechaza el borrado, repetirlo el día en que termine: desde entonces la lista de acceso se cobra. Sin la demo dejan de llegar los registros de la red, y `empty` borra todas las versiones de los archivos del almacén:
 
 ```sh
 . infra/session.sh

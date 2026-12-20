@@ -454,7 +454,6 @@
           "IPV6Enabled": false,
           "WebACLId": {"Fn::GetAtt": ["Firewall", "Arn"]},
           "ViewerCertificate": {"CloudFrontDefaultCertificate": true},
-          "Logging": {"Bucket": {"Fn::ImportValue": "urgency-demo-LogsDomain"}, "IncludeCookies": false, "Prefix": "visits/"},
           "Origins": [
             {
               "Id": "machine",
