@@ -80,7 +80,7 @@ export function ClockView() {
   return (
     <>
       <p className="now">{showInstant(simulatedAt)}</p>
-      <p className="hint">El reloj solo avanza cuando tú lo mueves.</p>
+      <p className="hint">Hora simulada del turno. Solo avanza cuando tú la mueves. La barra superior muestra la hora actual de Santiago.</p>
       <div className="steps">
         {steps.map((step) => (
           <button key={step.seconds} type="button" className="secondary" {...state} onClick={() => advance(step.seconds)}>{step.label}</button>

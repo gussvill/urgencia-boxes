@@ -217,10 +217,12 @@ describe('Console over the running product', () => {
     await button(page, 'Preparar alta de PAC-911').click()
     await confirm(page)
     await seen(text(lastResult(page), 'Aceptado: alta de PAC-911.'))
+    await goTo(page, 'En uso')
     await button(page, 'Preparar hospitalización de PAC-912').click()
     await confirm(page)
     await seen(text(lastResult(page), 'Aceptado: hospitalización de PAC-912.'))
 
+    await goTo(page, 'En uso')
     await seen(text(page, 'No hay atenciones en curso.'))
     await goTo(page, 'Actividad')
     await eventually(async () => assert.deepEqual((await rows(page, 'Transiciones')).slice(0, 2).map((row) => row[3]), [
@@ -241,8 +243,11 @@ describe('Console over the running product', () => {
     await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first]))
     await advanceUntil(page, '11:54:59')
+    await goTo(page, 'Alertas')
     assert.deepEqual(await saturations(page), [first])
+    await openTool(page, 'Reloj')
     await button(page, 'Avanzar 1 segundo').click()
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 11:55']))
   })
 
@@ -256,8 +261,11 @@ describe('Console over the running product', () => {
     }
     await goTo(page, 'Alertas')
     await advanceUntil(page, '11:00:00')
+    await goTo(page, 'Alertas')
     assert.deepEqual(await saturations(page), [])
+    await openTool(page, 'Reloj')
     await button(page, 'Avanzar 1 segundo').click()
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), ['Saturación · 11:00:01']))
   })
 
@@ -295,8 +303,11 @@ describe('Console over the running product', () => {
     await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first]))
     await advanceUntil(page, '11:54:59')
+    await goTo(page, 'Alertas')
     assert.deepEqual(await saturations(page), [first])
+    await openTool(page, 'Reloj')
     await button(page, 'Avanzar 1 segundo').click()
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await saturations(page), [first, 'Saturación · 11:55']))
     const { items } = await read(context, 'alerts')
     assert.deepEqual(items.filter((alert) => alert.type === 'saturation').map((alert) => alert.at), [
@@ -437,6 +448,7 @@ describe('Console over the running product', () => {
     const other = await visit(context)
     await startShift(other, 'Turno vacío')
     await seen(text(other, 'Operación en vivo'))
+    await openTool(page, 'Registrar')
     await button(page, 'Consultar antes de reenviar').click()
     await seen(text(page, 'El turno activo ya es otro. Reenviar la acción desde aquí la aplicaría en un turno que no ves.'))
     const resend = button(page, 'Reenviar la misma acción')
@@ -731,6 +743,7 @@ describe('Console over the running product', () => {
     await button(page, 'Cerrar el detalle').click()
 
     await record(page, { type: 'Llegada', patient: 'PAC-900', time: '11:05:00' })
+    await goTo(page, 'Cola', 'Plano')
     await button(plan, 'Preparar triage de PAC-900, espera hace 0 min').click()
     await eventually(async () => assert.equal(await page.getByLabel('Tipo de evento', { exact: true }).locator('option:checked').textContent(), 'Triage'))
 
@@ -769,6 +782,7 @@ describe('Console over the running product', () => {
     await openTool(page, 'Reloj')
     await button(page, 'Avanzar 2 horas').click()
     await seen(text(page, 'El reloj del turno marca 16-12-2026 03:00:00.'))
+    await goTo(page, 'Alertas')
     await eventually(async () => assert.deepEqual(await alerts(page), ['Exceso del objetivo · PAC-103 · 01:10:01']))
     await record(page, { type: 'Llegada', patient: 'PAC-902', time: '03:00:00' })
 
@@ -830,7 +844,7 @@ describe('Console over the running product', () => {
     const other = await visit(context)
     await record(other, { type: 'Llegada', patient: 'PAC-910', time: '09:00:00' })
     await page.bringToFront()
-    await eventually(async () => assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], '16-12-2026 09:00:00'))
+    await eventually(async () => assert.equal((await factsOf(page.locator('main > header')))['Hora simulada del turno'], '16-12-2026 09:00:00'))
     assert.deepEqual(await patient.evaluate((input) => [input === document.activeElement, input.value, input.selectionStart]), field)
     await page.keyboard.type('1')
     assert.equal(await patient.inputValue(), 'PAC-919')
@@ -880,8 +894,9 @@ describe('Console over the running product', () => {
   /** The head of the shift as the console shows it, against the queue that the service answers. */
   const agreeOnHead = (context, page, kind) => eventually(async () => {
     const queue = await read(context, 'queue')
-    assert.deepEqual(await factsOf(page.locator('main > header')), {
-      'Hora del turno': wallOf(queue.simulatedAt), 'Tipo de turno': kind, Revisión: String(queue.revision),
+    const status = page.getByRole('group', { name: 'Estado del turno' })
+    assert.deepEqual({ ...await factsOf(status), ...await factsOf(status, 1) }, {
+      'Hora simulada del turno': wallOf(queue.simulatedAt), 'Tipo de turno': kind, Revisión: String(queue.revision),
     })
   })
 
@@ -967,7 +982,7 @@ describe('Console over the running product', () => {
   const afterCase = {
     async CA1(context, page, device) {
       await compareCut(context, page, elevenOhFive, (here, view) => device.goTo(here, view))
-      assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], `16-12-2026 ${elevenOhFive.time}`)
+      assert.equal((await factsOf(page.locator('main > header')))['Hora simulada del turno'], `16-12-2026 ${elevenOhFive.time}`)
       await device.goTo(page, 'Actividad')
       const { metrics } = await read(context, 'history')
       assert.deepEqual([metrics.overdueVisits, metrics.excessSeconds], [3, 9_900])
@@ -1067,7 +1082,7 @@ describe('Console over the running product', () => {
     await device.goTo(page, 'Cola')
     await seen(button(page, 'Preparar triage de PAC-103'))
     await agreeOnHead(context, page, 'Operación en vivo')
-    assert.equal((await factsOf(page.locator('main > header')))['Hora del turno'], '16-12-2026 01:00:00')
+    assert.equal((await factsOf(page.locator('main > header')))['Hora simulada del turno'], '16-12-2026 01:00:00')
 
     await device.openTool(page, 'Registrar')
     await device.choose(page, 'Tipo de evento', 'Triage')

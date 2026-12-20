@@ -144,8 +144,8 @@ describe('W4 · a shift without visits says what can be done', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Registrar un evento' }))
     await goTo(user, 'Cola')
     await user.click(screen.getByRole('button', { name: 'Importar un archivo' }))
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Escenarios' }))
-    expect(screen.getByRole('button', { name: 'Archivo' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Importar archivo' }))
+    expect(screen.getByRole('button', { name: 'Importar archivo' }).getAttribute('aria-current')).toBe('page')
   })
 
   it('proposes the example and starts it only when the person confirms', async () => {

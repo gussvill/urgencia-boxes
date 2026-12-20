@@ -1,0 +1,64 @@
+/* Keep the skyline behind the mullions. The two cloud banks travel at different speeds. */
+.clouds-near { opacity: .7; filter: blur(1.1px); }
+.clouds-far { opacity: .55; filter: blur(2px); }
+.city-lights { opacity: .52; }
+.pulse-trace { filter: drop-shadow(0 0 1.3px #ff1428); }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-trace { animation: bedside-pulse 1.3s linear infinite; }
+  .activity-led { animation: monitor-activity 3.8s ease-in-out infinite; }
+  .clouds-near { animation: passing-clouds 18s linear infinite; }
+  .clouds-far { animation: passing-clouds 33s -14s linear infinite; }
+  .city-lights { animation: night-light 4.9s -1s ease-in-out infinite alternate; }
+  .city-lights:nth-of-type(3) { animation-duration: 3.6s; animation-delay: -4s; }
+  .city-lights:nth-of-type(4) { animation-duration: 5.8s; animation-delay: -9s; }
+  .city-lights:nth-of-type(5) { animation-duration: 3.2s; animation-delay: -2s; }
+  .tower-light { animation: tower 3.6s ease-in-out infinite; }
+}
+@keyframes bedside-pulse { to { transform: translateX(-28px); } }
+@keyframes monitor-activity {
+  0%, 25%, 55%, 87%, 100% { opacity: .12; }
+  10%, 69% { opacity: 1; }
+}
+@keyframes passing-clouds {
+  0% { transform: translateX(-125px); opacity: 0; }
+  16%, 82% { opacity: .68; }
+  100% { transform: translateX(125px); opacity: 0; }
+}
+@keyframes night-light {
+  0%, 100% { opacity: .1; }
+  35% { opacity: .95; }
+  65% { opacity: .36; }
+  79% { opacity: .77; }
+}
+@keyframes tower { 0%, 65%, 100% { opacity: .1; } 78% { opacity: .95; } }
+
+.coffee-steam { opacity: .62; }
+.coffee-steam path { filter: blur(2px); }
+.coffee-steam path:nth-child(2) { filter: blur(3.4px); }
+@media (prefers-reduced-motion: no-preference) {
+  .tree-tips { transform-origin: 24px 137px; animation: breeze 8.4s -1.4s infinite ease-in-out; }
+  .upper-leaf { transform-origin: 75px 245px; animation: breeze 6.4s -1s infinite ease-in-out; }
+  .middle-leaf { transform-origin: 114px 273px; animation: breeze 7.1s -.5s infinite ease-in-out; }
+  .outer-leaf { transform-origin: 175px 313px; animation: breeze 5.7s -.15s infinite ease-in-out; }
+  .lower-leaf { transform-origin: 172px 386px; animation: breeze 7.6s -.35s infinite ease-in-out; }
+  .lit-leaf { transform-origin: 204px 394px; animation: breeze 6s infinite ease-in-out; }
+  .coffee-steam path {
+    stroke-dasharray: 48 110;
+    animation: rising-steam 5.8s -1.6s linear infinite;
+  }
+  .coffee-steam path:nth-child(2) { stroke-dasharray: 54 110; animation-duration: 6.9s; animation-delay: -4.3s; }
+  .coffee-steam path:nth-child(3) { animation-duration: 5.2s; animation-delay: -3s; }
+}
+@keyframes breeze {
+  0%, 100% { transform: rotate(0deg); }
+  23% { transform: rotate(-3.8deg); }
+  42% { transform: rotate(-1.4deg); }
+  56% { transform: rotate(-2.6deg); }
+  85% { transform: rotate(1.1deg); }
+}
+@keyframes rising-steam {
+  0% { stroke-dashoffset: 55; opacity: 0; transform: translateX(-2px); }
+  20% { opacity: .92; }
+  62% { opacity: .78; }
+  100% { stroke-dashoffset: -100; opacity: 0; transform: translateX(9px); }
+}

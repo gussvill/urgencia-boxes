@@ -91,6 +91,7 @@ describe('W1 · from an empty queue to the end of the care', () => {
     await fill(user, 'Fecha y hora del turno', '2026-12-16 00:40:00')
     await user.click(screen.getByRole('button', { name: `Confirmar ${label.toLowerCase()}` }))
     expect(await lastResult().findByText(`En atención → ${label}`)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Cerrar registrar un evento' }))
     expect(within(screen.getByRole('region', { name: 'Boxes' })).getByText('No hay atenciones en curso.')).toBeTruthy()
     const identifiers = service.requests('recordEvent').map((request) => (request.body as SentEvent).event_id)
     expect(new Set(identifiers).size).toBe(4)

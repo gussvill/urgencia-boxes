@@ -302,7 +302,7 @@ function EvidenceSheet({ execution, evidence }: { execution: Execution; evidence
           </ol>
         </>
       )}
-      {queue && <p className="hint">{`Hora del turno ${showInstant(queue.simulatedAt)}.`}</p>}
+      {queue && <p className="hint">{`Hora simulada del turno ${showInstant(queue.simulatedAt)}.`}</p>}
     </>
   )
 }

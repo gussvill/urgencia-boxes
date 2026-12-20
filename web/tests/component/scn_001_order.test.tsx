@@ -10,7 +10,7 @@ describe('SCN-001 · W4 · the queue of the example at 11:05', () => {
     expect(column('Cola de espera', 'Paciente')).toEqual(['PAC-103', 'PAC-104', 'PAC-101', 'PAC-102'])
     expect(column('Cola de espera', 'Espera')).toEqual(['45 min', '4 h 5 min', '1 h 5 min', '1 h'])
     expect(column('Cola de espera', 'Margen')).toEqual(['+35 min', '+2 h 5 min', '+5 min', 'quedan 1 h'])
-    expect(screen.getByText('Hora del turno').nextSibling?.textContent).toBe('16-12-2026 11:05:00')
+    expect(screen.getByText('Hora simulada del turno').nextSibling?.textContent).toBe('16-12-2026 11:05:00')
   })
 
   it('never sorts by itself: the order of the answer wins over category and wait', async () => {

@@ -107,6 +107,12 @@ const isPressed = async (control) => (await control.getAttribute('aria-pressed')
 
 /** Goes to the place of a part and then to the part, with the given way to press a control. */
 async function walkTo(page, part, layout, press) {
+  if (part === 'Archivo') {
+    const link = button(page, 'Importar archivo')
+    if (!await link.getAttribute('aria-current')) await press(link, 'Importar archivo')
+    await seen(page.getByRole('heading', { name: 'Importar archivo', exact: true, level: 2 }))
+    return
+  }
   const place = places[part]
   assert.ok(place, `The console has no part ${part}`)
   await press(button(page.getByRole('navigation', { name: 'Vistas' }), place), place)
