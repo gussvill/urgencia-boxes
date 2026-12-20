@@ -79,8 +79,9 @@ class JdbcSessionStoreTest {
         val key = store.transaction { store.signingKey() }
         assertEquals(32, key.size)
         assertArrayEquals(key, store.transaction { store.signingKey() })
-        // The database outlives a test run (mutation testing reruns the tests in one JVM): write a fresh value.
-        val budget = Budget(now.plusSeconds((1L..86_400L).random()), (1..59).random())
+        // The database outlives a test run (mutation testing reruns the tests in one JVM): write a fresh value. Its
+        // window ended before now, so the openings of the other tests of this database start a window of their own.
+        val budget = Budget(now.minusSeconds((60L..86_400L).random()), (1..59).random())
         store.transaction { store.saveOpenings(budget) }
         assertEquals(budget, store.transaction { store.lockOpenings() })
         assertEquals(budget.used, store.transaction { store.lockOpenings() }.used)

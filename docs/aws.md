@@ -184,18 +184,18 @@ GuardDuty estaba activo en la cuenta revisada. Una máquina que solo habla con C
 2. Impuesto del 19 %. Figura en el perfil de facturación.
 3. Comprobado en ENT-00: el plan gratuito admite una distribución creada por plantilla.
 4. Comprobado en ENT-00: la admite mientras la dirección está cerrada.
-5. Cuándo termina un plan cancelado y desde cuándo se puede borrar la distribución. Los documentos del proveedor se contradicen, así que ENT-00 lo prueba.
+5. Comprobado en ENT-00: con la dirección cerrada, un plan gratuito cancelado termina en segundos y se puede contratar de nuevo. Falta comprobar el borrado de la distribución, que ocurre en el desmontaje.
 6. Política administrada de encabezados de respuesta. No se usa ninguna: los encabezados los pone Nginx.
 7. Que la lista de acceso web de CloudFront solo se pueda crear en us-east-1. Toda la definición usa esa región.
 8. Los precios del almacén, de su clave, de los registros de la red y de GuardDuty, y los de la última fila de la tabla de costos.
-9. La forma de las respuestas que lee `publish.py`: el estado del plan, las funciones de GuardDuty, el estado de Inspector, el error de Security Hub sin suscripción, el estado de una clave retirada y el evento del retiro en CloudTrail. Si una no coincide, la orden se detiene sin cambiar nada.
+9. La forma de las respuestas que lee `publish.py`: el estado del plan, las funciones de GuardDuty, el estado de Inspector, el error de Security Hub sin suscripción, el estado de una clave retirada y el evento del retiro en CloudTrail. ENT-00 comprobó la del plan, la de GuardDuty y la del retiro. Si una no coincide, la orden se detiene sin cambiar nada.
 10. Comprobado en ENT-00: los paquetes de Amazon Linux 2023, entre ellos Docker, llegan por el punto de acceso al almacén. Sus repositorios son buckets S3 de la región, `al2023-repos-<región>-de612dc2`, que la imagen del sistema pide con su nombre `dualstack`. Si no llegan, la máquina no tiene Docker y `inside verify` no recibe respuesta en el paso 7 de ENT-00.
 11. Comprobado el 20 de diciembre de 2026: el plan gratuito rechaza una distribución con registro de visitas de CloudFront y la acepta sin él. La plantilla no lo incluye y la validación lo rechaza.
-12. Que la programación deje su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
+12. Comprobado en ENT-00: la programación deja su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
 13. Que el presupuesto acepte el filtro por etiqueta `CostFilters`, y qué partidas atribuye el proveedor a la etiqueta en una cuenta compartida.
 14. Que la caducidad borre cada registro, su versión anterior y su marca de borrado tres o cuatro días después de llegar. El paso 12 de ENT-00 lo comprueba; si no se cumple, `remove foundation` espera.
 
-Los puntos 5, 9 y 12 se resuelven al cerrar ENT-00, ver [Resultado de ENT-00](#resultado-de-ent-00). El 14, al menos cinco días después. El 13, con la primera factura de una cuenta compartida.
+Lo comprobado está en [Resultado de ENT-00](#resultado-de-ent-00). Lo que falta de los puntos 5 y 9 se resuelve en el desmontaje. El 14, al menos cinco días después de cerrar ENT-00. El 13, con la primera factura de una cuenta compartida.
 
 ### Presupuesto y alarmas
 
@@ -355,7 +355,7 @@ python3 infra/publish.py set "$PRIVADO" demo Power=off PublicAccess=disabled
 python3 infra/publish.py change ENT-00 "$PRIVADO" demo
 ```
 
-11. Con la dirección cerrada, cancelar el plan y volver a contratarlo. La primera orden muestra si terminó de inmediato o en qué fecha termina: anotarlo, porque decide cómo será el desmontaje. La segunda debe terminar en `Plan FREE: ACTIVE`. Sin eso, ENT-04 no se puede abrir:
+11. Con la dirección cerrada, cancelar el plan y volver a contratarlo. La primera orden muestra si terminó de inmediato o en qué fecha termina: anotarlo, porque decide cómo será el desmontaje. La segunda debe terminar en `Plan FREE: ACTIVE`. Si el proveedor responde que hay un cambio en curso, o el plan queda en `SYNC_IN_PROGRESS`, repetirla un minuto después. Sin el plan activo, ENT-04 no se puede abrir:
 
 ```sh
 . infra/session.sh
@@ -387,7 +387,8 @@ Hecha el 20 de diciembre de 2026 con las imágenes de la revisión `953aab6` y u
 | Consola | Recorrido de 18 pasos en un navegador, dos veces, y 21 vistas entre teléfono y escritorio sin desbordes |
 | Memoria | Urgencia 211 de 768 MiB, Asignaciones 201 de 768, Camas 190 de 768, PostgreSQL 76 de 512 y la consola 3 de 128 |
 | Arranque | El primero tardó más que el plazo de las sondas, porque la máquina parte sin créditos de CPU. La demo quedó sana después, pero la máquina no lo informó: se corrigió |
-| Retiro y plan | Se anotan al cerrar la ventana |
+| Retiro | La máquina se apagó sola y la programación también llamó a la hora, con sus propios permisos. No quedó ninguna máquina |
+| Fin del plan | Con la dirección cerrada, la cancelación terminó en segundos. El primer intento de contratarlo de nuevo llegó antes y se rechazó; el segundo lo dejó activo en menos de un minuto |
 
 ## Imágenes: inventario y escaneo
 
