@@ -1,6 +1,6 @@
 # Publicación en AWS: preparación, costos y retiro
 
-Estado: preparado y sin desplegar. Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto. Las órdenes que contactan al proveedor son para quien tenga la autorización. Ninguna se ha ejecutado contra una cuenta.
+Estado: la prueba corta se hizo el 20 de diciembre de 2026, ver [Resultado de ENT-00](#resultado-de-ent-00). Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto por sí solos. Las órdenes que contactan al proveedor son para quien tenga la autorización.
 
 ## Qué se publica
 
@@ -117,7 +117,7 @@ Cada cuenta admite además tres planes gratuitos de CloudFront como máximo, y e
 
 ## Costos en CLP
 
-El gasto autorizado es cero. Las cifras son una estimación registrada el 18 de diciembre de 2026 a partir de `infra/plan.json`, con impuesto, para una cuenta en el plan de pago: no descuentan el nivel gratuito ni créditos.
+Esta guía no autoriza gasto: cada fase tiene su propia aprobación. Las cifras son una estimación registrada el 18 de diciembre de 2026 a partir de `infra/plan.json`, con impuesto, para una cuenta en el plan de pago: no descuentan el nivel gratuito ni créditos.
 
 | Fase | Duración máxima | Estimación | Peor caso | Límite de la fase | `MonthlyLimitUsd` |
 |---|---|---|---|---|---|
@@ -182,20 +182,20 @@ GuardDuty estaba activo en la cuenta revisada. Una máquina que solo habla con C
 
 1. Cambio de 1.000 CLP por dólar. Se usa el del día de la aprobación.
 2. Impuesto del 19 %. Figura en el perfil de facturación.
-3. Que el plan gratuito admita una distribución creada por plantilla.
-4. Que la admita mientras la dirección está cerrada.
+3. Comprobado en ENT-00: el plan gratuito admite una distribución creada por plantilla.
+4. Comprobado en ENT-00: la admite mientras la dirección está cerrada.
 5. Cuándo termina un plan cancelado y desde cuándo se puede borrar la distribución. Los documentos del proveedor se contradicen, así que ENT-00 lo prueba.
 6. Política administrada de encabezados de respuesta. No se usa ninguna: los encabezados los pone Nginx.
 7. Que la lista de acceso web de CloudFront solo se pueda crear en us-east-1. Toda la definición usa esa región.
 8. Los precios del almacén, de su clave, de los registros de la red y de GuardDuty, y los de la última fila de la tabla de costos.
 9. La forma de las respuestas que lee `publish.py`: el estado del plan, las funciones de GuardDuty, el estado de Inspector, el error de Security Hub sin suscripción, el estado de una clave retirada y el evento del retiro en CloudTrail. Si una no coincide, la orden se detiene sin cambiar nada.
-10. Que los paquetes de Amazon Linux 2023, entre ellos Docker, lleguen por el punto de acceso al almacén. Sus repositorios son buckets S3 de la región, `al2023-repos-<región>-de612dc2`, que la imagen del sistema pide con su nombre `dualstack`. Si no llegan, la máquina no tiene Docker y `inside verify` no recibe respuesta en el paso 7 de ENT-00.
+10. Comprobado en ENT-00: los paquetes de Amazon Linux 2023, entre ellos Docker, llegan por el punto de acceso al almacén. Sus repositorios son buckets S3 de la región, `al2023-repos-<región>-de612dc2`, que la imagen del sistema pide con su nombre `dualstack`. Si no llegan, la máquina no tiene Docker y `inside verify` no recibe respuesta en el paso 7 de ENT-00.
 11. Comprobado el 20 de diciembre de 2026: el plan gratuito rechaza una distribución con registro de visitas de CloudFront y la acepta sin él. La plantilla no lo incluye y la validación lo rechaza.
 12. Que la programación deje su llamada en CloudTrail aunque la máquina ya se haya retirado. `retired` lo muestra.
 13. Que el presupuesto acepte el filtro por etiqueta `CostFilters`, y qué partidas atribuye el proveedor a la etiqueta en una cuenta compartida.
 14. Que la caducidad borre cada registro, su versión anterior y su marca de borrado tres o cuatro días después de llegar. El paso 12 de ENT-00 lo comprueba; si no se cumple, `remove foundation` espera.
 
-Los puntos 3 a 5, 9 a 12 y 14 se resuelven en ENT-00. El 13, con la primera factura de una cuenta compartida.
+Los puntos 5, 9 y 12 se resuelven al cerrar ENT-00, ver [Resultado de ENT-00](#resultado-de-ent-00). El 14, al menos cinco días después. El 13, con la primera factura de una cuenta compartida.
 
 ### Presupuesto y alarmas
 
@@ -374,6 +374,21 @@ El borrado de la distribución no se prueba aquí: un borrado rechazado a medias
 
 La distribución, su plan y los archivos del almacén se conservan para ENT-04, que así usa la misma dirección. Si ENT-04 no se va a hacer, continuar con el [desmontaje](#desmontaje).
 
+### Resultado de ENT-00
+
+Hecha el 20 de diciembre de 2026 con las imágenes de la revisión `953aab6` y una máquina `t3a.medium`.
+
+| Qué | Resultado |
+|---|---|
+| Plan gratuito | Activo con la distribución creada por plantilla y la dirección cerrada. El proveedor lo rechazó mientras la dirección tenía registro de visitas; se quitó ese registro |
+| Paquetes del sistema | Llegaron por el punto de acceso al almacén y Docker quedó instalado |
+| Restauración | `Restored copy correct`, 27 tablas iguales |
+| Dirección | `check open`, `check private` y `check limit` sin fallas. En `check limit`, 17 de 30 envíos propios y 27 de 30 con una dirección inventada respondieron 429 |
+| Consola | Recorrido de 18 pasos en un navegador, dos veces, y 21 vistas entre teléfono y escritorio sin desbordes |
+| Memoria | Urgencia 211 de 768 MiB, Asignaciones 201 de 768, Camas 190 de 768, PostgreSQL 76 de 512 y la consola 3 de 128 |
+| Arranque | El primero tardó más que el plazo de las sondas, porque la máquina parte sin créditos de CPU. La demo quedó sana después, pero la máquina no lo informó: se corrigió |
+| Retiro y plan | Se anotan al cerrar la ventana |
+
 ## Imágenes: inventario y escaneo
 
 `infra/plan.json` inventaría las cuatro imágenes propias, PostgreSQL y `urgency-deploy`, que solo lleva cuatro archivos de este repositorio, no tiene programas y nunca corre. Los componentes están fijados en los `gradle.lockfile` de cada servicio y en `web/package-lock.json`. Las imágenes viajan como archivos del almacén: no hay registro de imágenes.
@@ -425,8 +440,6 @@ python3 infra/publish.py inside restart
 python3 infra/publish.py check resumed "$PRIVADO"
 python3 infra/publish.py check private
 ```
-
-La demo completa depende de las tareas funcionales que aún no están integradas.
 
 ## Actualización
 
