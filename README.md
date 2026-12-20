@@ -116,9 +116,11 @@ La consola trabaja solo con datos ficticios. Evita ingresar datos personales.
 
 ## Publicación en AWS
 
-La infraestructura está preparada en `infra/` y no se ha desplegado. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya la máquina con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
+La demo se publica en <https://d33t3a180j6sf9.cloudfront.net> durante la evaluación, hasta 10 días. Fuera de ese plazo la dirección está cerrada. El caso «Jornada completa» queda bloqueado en ella, porque el archivo oficial no se publica.
 
-Cuando se publique, la demo correrá en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos volverán al estado inicial, y la máquina se eliminará sola un cuarto de hora antes de la fecha de retiro.
+La infraestructura está definida en `infra/`. `./gradlew infrastructureTest` la revisa sin red ni credenciales y ensaya la máquina con contenedores locales, por lo que necesita Docker. La guía [docs/aws.md](docs/aws.md) reúne los costos en CLP con su límite por fase, las autorizaciones, la reversión y el desmontaje.
+
+La demo corre en una sola máquina con el mismo Docker Compose. Todos los días a las 05:00 de Chile sus datos vuelven al estado inicial, y la máquina se elimina sola un cuarto de hora antes de la fecha de retiro.
 
 ## Modelo de estados
 
@@ -215,7 +217,7 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 ## Uso de IA
 
 - Para la entrega inicial, el código, las pruebas, los contratos OpenAPI, la infraestructura y esta documentación los escribieron asistentes de programación con IA generativa (modelos Claude), organizados por tareas, cada una con un alcance y unos criterios de aceptación escritos antes de empezar.
-- Codex auditó después los seis hallazgos H1 a H6 y aplicó los cambios de continuidad, conciliación, conflictos, esperas y evidencia, junto con sus pruebas y documentación. La auditoría usó el paquete ficticio original y una pila desechable con fallos inducidos. Esta revisión adicional se realizó en la misma sesión de Codex.
+- Codex auditó después los seis hallazgos H1 a H6 y aplicó los cambios de continuidad, conciliación, conflictos, esperas y evidencia, junto con sus pruebas y documentación. La auditoría usó el paquete ficticio original y una pila desechable con fallos inducidos. Esta revisión adicional se realizó en la misma sesión de Codex. Otra sesión, con un modelo Claude, revisó después esos cambios y encontró cinco defectos, corregidos con sus pruebas.
 - Desde la segunda tarea de la entrega inicial, a cada una la revisó una sesión de IA distinta de la que la escribió. Sus observaciones se corrigieron en la misma tarea y quedan en el historial como commits `fix` y `test`. La primera tarea (URG-001) no tiene una revisión registrada.
 - Ninguna tarea se integró sin que sus suites automatizadas pasaran sobre el mismo commit, sin fallos ni omisiones. `docs/trazabilidad.md` lo registra por tarea.
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
@@ -243,7 +245,7 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 - El contrato no permite indicar el turno al que van los eventos, el modo del simulador y los controles: actúan sobre el turno activo de la sesión. La consola detecta un cambio de turno en la lectura siguiente, pero no lo evita.
 - Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
 - Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
-- La publicación en AWS está preparada y revisada, pero no desplegada.
+- La publicación en AWS corre en una sola máquina, sin alta disponibilidad, y dura lo que dura la evaluación. Su prueba previa y lo que quedó por comprobar están en `docs/aws.md`.
 - `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. La regla de contraste de color (`color-contrast`) le queda sin decidir en algunos elementos. Ninguna persona probó la consola con un lector de pantalla ni en un teléfono físico. El teclado, el tacto, el ancho de 320 píxeles y el zoom de 200 % los recorren pruebas automatizadas en un navegador de escritorio (`e2eTest`). `qa/accessibility/manual-review.md` dice cómo hacer esas revisiones.
 - Los tiempos de `loadTest` y `stressTest` valen para una sola máquina con Compose. No miden la publicación en AWS.
 
