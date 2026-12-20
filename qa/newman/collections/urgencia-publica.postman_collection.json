@@ -277,7 +277,7 @@
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
               "pm.test('Respuesta no almacenable', () => pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
-              "const cookie = (pm.response.headers.get('Set-Cookie') || '');",
+              "const cookie = (pm.response.headers.all().find(h => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith('URGENCY_SESSION='))?.value || '');",
               "const match = /^URGENCY_SESSION=([^;]+)/.exec(cookie);",
               "pm.test('Cookie de sesión protegida', () => {",
               "    pm.expect(match, 'cookie').to.not.eql(null);",
@@ -1112,7 +1112,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "const cookie = (pm.response.headers.get('Set-Cookie') || '');",
+              "const cookie = (pm.response.headers.all().find(h => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith('URGENCY_SESSION='))?.value || '');",
               "const match = /^URGENCY_SESSION=([^;]+)/.exec(cookie);",
               "pm.test('Cookie de sesión protegida', () => {",
               "    pm.expect(match, 'cookie').to.not.eql(null);",
@@ -1259,7 +1259,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "const cookie = (pm.response.headers.get('Set-Cookie') || '');",
+              "const cookie = (pm.response.headers.all().find(h => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith('URGENCY_SESSION='))?.value || '');",
               "const match = /^URGENCY_SESSION=([^;]+)/.exec(cookie);",
               "pm.test('Cookie de sesión protegida', () => {",
               "    pm.expect(match, 'cookie').to.not.eql(null);",

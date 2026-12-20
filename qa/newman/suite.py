@@ -1024,7 +1024,7 @@ def collections_case(results, inventory, credentials, targets, proven, exported,
 
 # What a credential or a session looks like wherever it comes from, so the oracle of the outputs does not depend on the
 # list of values that sanitize() replaces: a cookie or a header with its value, and a CSRF token that is not masked.
-LEAKS = (re.compile(r"URGENCY_SESSION=(?!\[redacted\])[^;\s\"'<]+"), re.compile(r"(?i)\bset-cookie\s*:"),
+LEAKS = (re.compile(r"URGENCY_(?:SESSION|RECOVERY)=(?!\[redacted\])[^;\s\"'<]+"), re.compile(r"(?i)\bset-cookie\s*:"),
          re.compile(r"(?i)\bx-service-token\s*[:=]\s*(?!\[redacted\])\S"), re.compile(r'"csrfToken"\s*:\s*"(?!x+")[^"]+"'),
          re.compile(r"\\\"csrfToken\\\"\s*:\s*\\\"(?!x+\\\")[^\\\"]+"))
 
@@ -1296,6 +1296,7 @@ def proofs():
     expect("acepta una salida sanitizada", [("salida", None if not exposed([("salida", clean)], {"valor"}, ROOT) else "expuesta")],
            rejected=False)
     for label, leak in (("un valor conocido", "valor"), ("una cookie de sesión desconocida", "Cookie: URGENCY_SESSION=c2VjcmV0bw"),
+                        ("una cookie de recuperación desconocida", "Cookie: URGENCY_RECOVERY=c2VjcmV0bw"),
                         ("una cabecera Set-Cookie", "Set-Cookie: otra"), ("un token CSRF sin máscara", '{"csrfToken": "Zm9vYmFy"}'),
                         ("una credencial de servicio", "X-Service-Token: Zm9vYmFy")):
         expect(f"rechaza una salida con {label}", [("salida", "expuesta" if exposed([("salida", clean + leak)], {"valor"}, ROOT) else None)])

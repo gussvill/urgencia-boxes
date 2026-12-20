@@ -28,7 +28,8 @@ class CaseRunAcceptanceTest {
     private val processor = EventProcessor(events, clock, recorder)
     private val reading = QueueService(events, recorder, clock)
     private val assignments = OrderScenariosTest.FakeAssignments()
-    private val orders = OrderService(events, recorder, orderStore, assignments, clock)
+    private val cases = CaseRecorder(MemoryCaseStore())
+    private val orders = OrderService(events, recorder, orderStore, assignments, clock, cases)
     private val opening = RunOpening { who ->
         events.directory.add(who, "run-" + UUID.randomUUID().toString().take(8))
         requireNotNull(events.directory.active(who))
@@ -44,7 +45,7 @@ class CaseRunAcceptanceTest {
             if (waiting != null && waiting.first == transactions) waiting.second()
         }
     }
-    private val service = CaseService(processor, watched, recorder, CaseRecorder(MemoryCaseStore()), orders, reading, clock, opening)
+    private val service = CaseService(processor, watched, recorder, cases, orders, reading, clock, opening)
     private val json = JsonMapper()
     private val session = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64)
     private var keys = 0
@@ -240,6 +241,20 @@ class CaseRunAcceptanceTest {
     }
 
     @Test
+    fun theFirstReadingAfterCareStartsStillShowsTheOriginalCaseOutcome() {
+        val runId = runOf(start("CA5"))
+        val operation = operationOf(runId)
+        answer(runId, operation, OrderScenariosTest.state("reserved", "confirmed", 3, 5, "BOX-01"))
+        val revision = reading.queueOfRun(runId)["revision"]
+        val start = IncomingEvent("start-103", "PAC-103", EventKind.CARE_START, at("01:10"), null, "BOX-01")
+        assertEquals(200, processor.record(session, "care", start).status)
+        assertEquals(1, rows(reading.queueOfRun(runId), "inCare").size)
+        val proof = evidence(runId)
+        assertEquals("passed", proof["status"])
+        assertEquals(revision, proof["revision"])
+    }
+
+    @Test
     fun scn006_ca6LeavesTheVisitPendingAndVisibleWithOneAlertAndNoReservation() {
         val runId = runOf(start("CA6"))
 
@@ -260,6 +275,19 @@ class CaseRunAcceptanceTest {
             ),
             observed(evidence),
         )
+    }
+
+    @Test
+    fun manualCareAndAnotherArrivalLeaveThePendingCaseEvidenceIntact() {
+        val runId = runOf(start("CA6"))
+        answer(runId, operationOf(runId), OrderScenariosTest.state("pending", "uncertain", 3, 5))
+        val proof = evidence(runId)
+        assertEquals("passed", proof["status"])
+        val care = IncomingEvent("manual", "PAC-103", EventKind.CARE_START, at("01:10"), null, "BOX-2")
+        val arrival = IncomingEvent("next", "PAC-999", EventKind.ARRIVAL, at("01:11"), null, null)
+        assertEquals(200, processor.record(session, "manual", care).status)
+        assertEquals(200, processor.record(session, "next", arrival).status)
+        assertEquals(proof, evidence(runId))
     }
 
     @Test

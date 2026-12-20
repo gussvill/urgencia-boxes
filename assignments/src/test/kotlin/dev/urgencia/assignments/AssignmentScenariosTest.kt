@@ -34,12 +34,10 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
         assertEquals(1, sends(key).size, "the doubt is read before another send")
         assertTrue(operation(key).verify)
         assertState(key, Status.PROCESSING, Resolution.UNCERTAIN, 1)
-        repeat(3) {
-            later()
-            work(key)
-        }
+        later()
+        work(key)
         assertEquals(1, sends(key).size)
-        assertEquals(4, beds.readings.size)
+        assertEquals(2, beds.readings.size)
 
         beds.reading = { Listed(emptyList()) }
         later()
@@ -48,6 +46,37 @@ abstract class AssignmentScenariosTest : ServiceScenarios() {
         assertEquals(1, sends(key).toSet().size)
         assertState(key, Status.PENDING, Resolution.UNCERTAIN, 3)
         assertNull(operation(key).box)
+    }
+
+    @Test
+    fun silentWritesAndReadsEndPendingOnceAndOnlyAHolderSettlesTheOrder() {
+        beds.script("op-1", Expired)
+        val key = admit("op-1")
+        beds.reading = { Unreadable }
+        assertTrue(service.step(key), "the expired send needs verification")
+        for (delay in listOf(250L, 500L)) {
+            assertFalse(open().step(key), "another unreadable result requires backoff")
+            val reads = beds.readings.size
+            later(Duration.ofMillis(delay - 1))
+            assertFalse(service.step(key))
+            assertEquals(reads, beds.readings.size)
+            later(Duration.ofMillis(1))
+        }
+        assertTrue(open().step(key), "the terminal notice is ready for delivery")
+        assertState(key, Status.PENDING, Resolution.UNCERTAIN, 1)
+        val version = operation(key).version
+        work(key)
+        assertEquals(3, beds.readings.size)
+        assertEquals(1, urgency.results(key).count { it["status"] == "pending" })
+        beds.reading = { Listed(emptyList()) }
+        service.reconcile(key)
+        assertEquals(version, operation(key).version)
+        beds.reading = { Listed(listOf(Entry("PAC-op-1", "BOX-1"))) }
+        service.reconcile(key)
+        work(key)
+        assertState(key, Status.RESERVED, Resolution.CONFIRMED, 1)
+        assertEquals("BOX-1", operation(key).box)
+        assertEquals(1, sends(key).size)
     }
 
     /** The worker stores the end of its send while a reconciliation waits for the lock: it decides on what it finds then. */

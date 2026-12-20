@@ -82,6 +82,7 @@ class CaseService(
         val script = CaseScripts.of(case)
         if (script != null) {
             processor.seed(runId, script.events, script.until, script.allowed)
+            if (CaseScripts.simulation(case) == null) cases.capture(store.run(runId, now()), store, queue)
         } else {
             val day = days.read()?.let(::day)
             // Without the file of the day the case can only be a replay with nothing in it.
@@ -143,6 +144,8 @@ class CaseService(
     override fun of(runId: String): Map<String, Any?>? {
         val case = store.transaction { cases.caseOf(runId) } ?: return null
         if (case == CaseId.JORNADA) return day(runId) ?: CaseEvidence.blocked(runId, revision(runId))
+        store.transaction { cases.evidence(runId) }?.let { return it }
+        // Pending orders and runs created before evidence was persisted still need a consistent live projection.
         repeat(READS) {
             val projected = reading.queueOfRun(runId)
             val alerts = reading.alertsOfRun(runId)

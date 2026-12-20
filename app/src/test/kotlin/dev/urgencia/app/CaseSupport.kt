@@ -9,5 +9,13 @@ class MemoryCaseStore : CaseStore {
         cases[runId] = caseId
     }
 
+    private val proofs = mutableMapOf<String, String>()
+
+    override fun evidence(runId: String): String? = proofs[runId]
+
+    override fun freeze(runId: String, document: String) {
+        proofs.putIfAbsent(runId, document)
+    }
+
     override fun caseOf(runId: String): CaseId? = cases[runId]
 }

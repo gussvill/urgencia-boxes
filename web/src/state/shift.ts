@@ -152,7 +152,7 @@ export function createShift() {
       if (await readSession()) return await enterOrStop()
       const session = await call('createSession', { body: {}, csrfToken })
       csrfToken = session.csrfToken
-      rememberOrigin(session.runId, 'live')
+      if (session.revision === 0) rememberOrigin(session.runId, 'live')
       await enterOrStop(session.runId)
     } catch (reason) {
       close(before.ended, failureOf(reason))

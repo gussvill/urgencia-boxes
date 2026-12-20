@@ -18,8 +18,8 @@ class OrderConfiguration {
     ): AssignmentsGateway = if (base.isBlank()) NoAssignments else HttpAssignments(base, token)
 
     @Bean
-    fun orderService(store: EventStore, queue: QueueRecorder, orders: JdbcOrderStore, assignments: AssignmentsGateway, clock: Clock) =
-        OrderService(store, queue, orders, assignments, clock)
+    fun orderService(store: EventStore, queue: QueueRecorder, orders: JdbcOrderStore, assignments: AssignmentsGateway, clock: Clock, cases: CaseRecorder) =
+        OrderService(store, queue, orders, assignments, clock, cases)
 
     @Bean
     @ConditionalOnProperty("assignments.base-url")

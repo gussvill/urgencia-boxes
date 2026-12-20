@@ -8,6 +8,8 @@ import org.springframework.context.annotation.Lazy
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import tools.jackson.core.type.TypeReference
+import tools.jackson.databind.json.JsonMapper
 
 /** The explicit cases of the criteria. `jornada` is the day of the official package, which a run can only replay. */
 enum class CaseId(val wire: String) {
@@ -31,6 +33,10 @@ interface CaseStore {
     fun open(runId: String, caseId: CaseId)
 
     fun caseOf(runId: String): CaseId?
+
+    fun evidence(runId: String): String?
+
+    fun freeze(runId: String, document: String)
 }
 
 /** What the runs of the cases need from storage, or nothing where the events are not stored either. */
@@ -40,6 +46,25 @@ class CaseRecorder(private val store: CaseStore?) {
     }
 
     fun caseOf(runId: String): CaseId? = store?.caseOf(runId)
+
+    private val json = JsonMapper()
+
+    fun evidence(runId: String): Map<String, Any?>? =
+        store?.evidence(runId)?.let { json.readValue(it, object : TypeReference<Map<String, Any?>>() {}) }
+
+    /** Called under the run lock, in the transaction that first reaches the outcome. */
+    fun capture(state: RunState, events: EventStore, queue: QueueRecorder) {
+        val id = state.runId
+        val case = caseOf(id) ?: return
+        if (case == CaseId.JORNADA || store?.evidence(id) != null) return
+        val receipts = events.events(id, state.receipts)
+        val records = queue.records(id)
+        val proof = CaseEvidence.of(
+            case, QueueView.queue(state, receipts, records, RunMode.LIVE),
+            QueueView.alerts(state, records, RunMode.LIVE), QueueView.history(state, receipts, records),
+        ) ?: return
+        store?.freeze(id, json.writeValueAsString(proof))
+    }
 
     companion object {
         /** A recorder with no storage: no run answers a case. */
@@ -52,6 +77,14 @@ class CaseRecorder(private val store: CaseStore?) {
 class JdbcCaseStore(@Lazy private val jdbc: JdbcClient) : CaseStore {
     override fun open(runId: String, caseId: CaseId) {
         jdbc.sql("INSERT INTO case_run (run_id, case_id) VALUES (?, ?)").params(runId, caseId.wire).update()
+    }
+
+    override fun evidence(runId: String): String? =
+        jdbc.sql("SELECT evidence FROM case_run WHERE run_id = ? AND evidence IS NOT NULL").param(runId)
+            .query(String::class.java).optional().getOrNull()
+
+    override fun freeze(runId: String, document: String) {
+        jdbc.sql("UPDATE case_run SET evidence = ? WHERE run_id = ? AND evidence IS NULL").params(document, runId).update()
     }
 
     override fun caseOf(runId: String): CaseId? =

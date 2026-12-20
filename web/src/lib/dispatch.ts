@@ -65,17 +65,24 @@ export function rowOf(known: Known, queue: Queue, alerts: Alerts, dispatch: Disp
   const reservedBox = visit?.boxStatus === 'reserved' ? visit.box : undefined
   const resolution = state?.resolution ?? (visit?.boxStatus === 'reserved' ? 'confirmed' : undefined)
   const box = dispatch?.box ?? reservedBox
+  const conflict = state?.status === 'conflict' || visit?.boxStatus === 'conflict'
   const unconfirmed = state?.status === 'transport_pending'
     ? '. Sin acuse de Asignaciones: los ceros son el último estado conocido.'
     : ''
-  const alert = alerts.items.find((item) => item.patientId === patientId && (item.type === 'pending_box' || item.type === 'box_conflict'))
+  // Box conflicts identify the two visits, even when the alert does not carry a patient ID.
+  const visitId = visit?.visitId ?? pending?.visitId
+  const alert = alerts.items.find((item) => {
+    if (item.type === 'pending_box') return item.patientId === patientId
+    if (item.type !== 'box_conflict') return false
+    return item.patientId === patientId || (conflict && !!visitId && (item.visitId === visitId || item.conflictingVisitId === visitId))
+  })
   const hold = state?.blockedReason ? `Retenida: ${holdText(state.blockedReason)}` : ''
   return {
     operationId: known.operationId,
     patientId,
     attempts: state ? String(state.attempts) : 'Sin lectura',
-    answer: (resolution ? answers[resolution] : 'Sin lectura de la solicitud') + unconfirmed,
-    holder: holderOf(resolution, box, patientId),
+    answer: conflict ? 'Reserva en conflicto' : (resolution ? answers[resolution] : 'Sin lectura de la solicitud') + unconfirmed,
+    holder: conflict ? `${box ?? visit?.box ?? 'Box'} ocupado por otra visita` : holderOf(resolution, box, patientId),
     notice: [alert && alertText(alert), hold].filter(Boolean).join(' · ') || 'Sin aviso',
   }
 }

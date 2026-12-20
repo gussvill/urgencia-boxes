@@ -9,12 +9,14 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.util.unit.DataSize
 import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 
@@ -135,6 +137,40 @@ class JdbcSessionStoreTest {
         assertEquals(3, store.transaction { store.activeRun(owner.digest) }.revision)
         assertEquals(first, store.transaction { store.ownedRun(owner.digest, first.runId) })
         assertNull(store.transaction { store.ownedRun(other.digest, first.runId) })
+    }
+
+    @Test
+    fun onlyTheOriginalBrowserCanRotateAnExpiredSessionAndRecoverItsRunsAndReplies() {
+        val clock = EventScenariosTest.Ticking(now)
+        val sessions = Sessions(store, clock, SessionLimits(60, 60, 20, DataSize.ofKilobytes(16), DataSize.ofMegabytes(2)))
+        fun open(previous: String? = null, proof: String? = null) =
+            sessions.open(previous, sessions.bootstrap(previous).csrfToken, proof)
+        val original = open()
+        val owner = SessionTokens.digest(original.cookie)
+        val run = Run("run-" + UUID.randomUUID(), 2, 2)
+        val action = RecordedAction(SessionTokens.digest("event"), run)
+        val jdbc = JdbcClient.create(source)
+        store.transaction {
+            store.addRun(owner, run)
+            store.recordAction(owner, "original-event", action)
+            jdbc.sql("INSERT INTO event_reply VALUES (?, 'original-event', 200, '{}')").param(owner).update()
+        }
+        clock.now = now.plusSeconds(7200)
+        assertEquals(401, assertThrows(ApiFailure::class.java) { sessions.authenticate(original.cookie, null, false) }.status)
+        val outsider = open()
+        assertFalse(open(original.cookie, outsider.recovery).access.run == run)
+        assertFalse(open(original.cookie).access.run == run)
+        val resumed = open(original.cookie, original.recovery)
+        val newOwner = SessionTokens.digest(resumed.cookie)
+        assertEquals(run, resumed.access.run)
+        assertNull(store.findSession(owner))
+        assertNull(store.ownedRun(SessionTokens.digest(outsider.cookie), run.runId))
+        assertEquals(action, store.recordedAction(newOwner, "original-event"))
+        assertEquals(200, jdbc.sql("SELECT status FROM event_reply WHERE session_digest = ?").param(newOwner).query(Int::class.java).single())
+        assertFalse(open(original.cookie, original.recovery).access.run == run)
+        clock.now = clock.now.plusSeconds(12 * 3600)
+        assertFalse(open(resumed.cookie, resumed.recovery).access.run == run)
+        assertNull(store.findSession(newOwner))
     }
 
     @Test

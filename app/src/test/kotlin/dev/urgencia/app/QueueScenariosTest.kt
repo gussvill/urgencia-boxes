@@ -597,6 +597,22 @@ abstract class QueueScenariosTest {
         assertEquals(wire("12:05"), queue()["simulatedAt"])
     }
 
+    @Test
+    fun aLateStartAtTheDoubleTargetCorrectsTheCategoryButKeepsTheAuditTrail() {
+        waiting("PAC-A", "10:00", 3)
+        arrive("PAC-Q", "12:05")
+        assertEquals(true, item(queue(), "PAC-A")["escalated"])
+        begin("PAC-A", "12:00")
+        val care = rows(queue(), "inCare").single()
+        assertEquals(7200L, number(care, "waitSeconds"))
+        assertEquals(3, care["category"])
+        assertEquals(false, care["escalated"])
+        assertNull(care["escalatedAt"])
+        assertNull(care["escalationReason"])
+        assertEquals(1, escalationsOf().size)
+        assertEquals(1, rows(history(), "items").count { it["kind"] == "wait_correction" })
+    }
+
     // SCN-019: the alert stays and one correction is noted when the start turns out to be earlier.
 
     @Test

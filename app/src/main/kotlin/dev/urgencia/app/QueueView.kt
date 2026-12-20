@@ -110,7 +110,8 @@ object QueueView {
     private fun inCare(visit: Followed, records: QueueRecords): Map<String, Any?> {
         val triage = requireNotNull(visit.triageAt)
         val waited = QueueRules.waited(triage, requireNotNull(visit.startedAt))
-        val rose = records.escalations.firstOrNull { it.visitId == visit.visitId }
+        // A late start corrects the actual wait without erasing what the team saw earlier.
+        val rose = records.escalations.firstOrNull { it.visitId == visit.visitId && waited > QueueRules.limit(visit.category) }
         return linkedMapOf(
             "visitId" to visit.visitId,
             "patientId" to visit.patientId,

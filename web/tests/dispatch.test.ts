@@ -52,6 +52,19 @@ describe('the row of an operation', () => {
     })
   })
 
+  it('does not offer a conflicted reservation as an available box', () => {
+    const reserved = boxShift(5, 'reserved')
+    const read: Dispatch = { operationId: 'op-1', status: 'conflict', attempts: 1, box: 'BOX-01', reservations: 1, resultVersion: 2, resolution: 'confirmed' }
+    const alerts = { ...reserved.alerts, items: [
+      { type: 'box_conflict' as const, visitId: 'visit-104', conflictingVisitId: 'visit-103', box: 'BOX-01', at: at('01:01:00') },
+    ] }
+    expect(rowOf(known, reserved.queue, alerts, read)).toMatchObject({
+      notice: 'Conflicto de box · BOX-01 · 16-12-2026 01:01:00',
+      answer: 'Reserva en conflicto',
+      holder: 'BOX-01 ocupado por otra visita',
+    })
+  })
+
   it('prefers the reading of the service to what the queue says', () => {
     const reserved = boxShift(5, 'reserved')
     const read: Dispatch = { operationId: 'op-1', status: 'reserved', attempts: 3, box: 'BOX-04', reservations: 1, resultVersion: 2, resolution: 'confirmed' }

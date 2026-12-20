@@ -571,8 +571,19 @@ class MemorySessionStore : SessionStore {
         )
     }
 
-    override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant) {
-        state.sessions.values.filter { it.lastSeenAt <= lastSeen || it.openedAt <= opened }
+    override fun transfer(previous: String, replacement: String) {
+        state = state.copy(
+            runs = state.runs + (replacement to state.runs.getValue(previous)),
+            actions = state.actions.mapKeys { (key, _) -> if (key.first == previous) replacement to key.second else key },
+        )
+        removeSession(previous)
+    }
+
+    override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant) {
+        state.sessions.values.filter {
+            (it.lastSeenAt <= lastSeen || it.openedAt <= opened) &&
+                (it.lastSeenAt <= retainSince || state.runs[it.digest].orEmpty().none { run -> run.revision > 0 })
+        }
             .forEach { removeSession(it.digest) }
         state = state.copy(consumed = state.consumed.filterValues { it > now })
     }

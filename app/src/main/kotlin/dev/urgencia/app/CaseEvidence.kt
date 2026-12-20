@@ -22,6 +22,12 @@ internal object CaseEvidence {
     const val NO_PACKAGE = "Falta el archivo de jornada."
     const val NOT_MET = "El resultado no cumple lo que exige el caso."
 
+    // SHA-256 of the original file and canonical ordered lists from the separate acceptance examples.
+    private const val FILE = "d761bac06bd5575e1243024000c818ae117b76e87e60a0543196bd2ac35a85e7"
+    private const val QUEUE = "c2bd7be87d3519f031fdc3a281ec0e48016d6edb5d2168338145bfa4f17e7694"
+    private const val REJECTIONS = "960106960c377c89e0f58c5d3ebae862d134bd83011ea81a065a049dae1fa825"
+    private const val SATURATIONS = "124a1f34fc3049e057f20a0e810e7d604616092e9de9441666ad88d1407f1c2d"
+
     /** The orders have an answer that is not a step on the way. */
     private val answered = setOf("reserved", "pending", "no_capacity", "conflict")
 
@@ -71,14 +77,31 @@ internal object CaseEvidence {
             CaseCheck("noonWaiting", "25", "${(noon?.get("queue") as? List<*>)?.size}"),
             CaseCheck("alerts", "11", "${rows(alerts, "items").count { it["type"] == "saturation" }}"),
         )
-        val passed = checks.all { it.passed } && rows == lines && noon != null && snapshots["final"] != null
+        val end = snapshots["final"] as? Map<*, *>
+        val positions = (noon?.get("queue") as? List<*>)?.joinToString(",") {
+            val item = it as? Map<*, *>
+            "${item?.get("patientId")}|${item?.get("category")}|${item?.get("escalated")}"
+        }
+        val marks = rows(alerts, "items").filter { it["type"] == "saturation" }.map { it["at"] }
+        val rejected = (noon?.get("rejectedIds") as? List<*>)?.joinToString(",")
+        val failure = when {
+            !checks.all { it.passed } || rows != lines || noon == null || end == null -> NOT_MET
+            inputSha256 != FILE -> "El archivo difiere del original de la jornada."
+            SessionTokens.digest(positions.orEmpty()) != QUEUE -> "La cola de mediodía difiere del ejemplo oficial."
+            noon["rows"] != 161 || noon["accepted"] != 152 || noon["duplicates"] != 5 || noon["rejected"] != 4 ||
+                SessionTokens.digest(rejected.orEmpty()) != REJECTIONS -> "Las recepciones de mediodía difieren del ejemplo oficial."
+            marks != end["saturationAlerts"] || marks.take(4) != noon["saturationAlerts"] ||
+                SessionTokens.digest(marks.joinToString(",")) != SATURATIONS -> "Las horas de saturación difieren del ejemplo oficial."
+            else -> null
+        }
+        val passed = failure == null
         val document = linkedMapOf<String, Any?>(
             "runId" to queue["runId"], "status" to if (passed) "passed" else "failed", "revision" to queue["revision"],
             "mode" to "replay", "source" to "case", "caseId" to CaseId.JORNADA.wire, "checks" to checks.map(CaseCheck::document),
             "queue" to queue, "alerts" to alerts, "history" to history,
             "snapshots" to linkedMapOf("noon" to noon, "final" to snapshots["final"]), "inputSha256" to inputSha256,
         )
-        if (!passed) document["reason"] = NOT_MET
+        if (failure != null) document["reason"] = failure
         return document
     }
 

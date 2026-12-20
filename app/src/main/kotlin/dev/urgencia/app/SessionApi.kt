@@ -29,10 +29,14 @@ class SessionApi(
     @PostMapping("/sessions")
     fun open(request: HttpServletRequest, @RequestBody body: Map<String, Any?>): ResponseEntity<Map<String, Any>> {
         if (body.isNotEmpty()) throw ApiFailure(422, "invalid_body")
-        val opened = sessions.open(request.sessionCookie(), request.single("X-CSRF-Token"))
-        val cookie = ResponseCookie.from(SESSION_COOKIE, opened.cookie).path("/").httpOnly(true).sameSite("Strict")
-            .secure(request.single("Origin").orEmpty().startsWith("https://")).build()
-        return ResponseEntity.status(HttpStatus.CREATED).header(HttpHeaders.SET_COOKIE, cookie.toString())
+        val recoveryName = "URGENCY_RECOVERY"
+        val proof = request.cookies.orEmpty().filter { it.name == recoveryName }.singleOrNull()?.value
+        val opened = sessions.open(request.sessionCookie(), request.single("X-CSRF-Token"), proof)
+        fun cookie(name: String, value: String, path: String) =
+            ResponseCookie.from(name, value).path(path).httpOnly(true).sameSite("Strict")
+                .secure(request.single("Origin").orEmpty().startsWith("https://")).build().toString()
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .header(HttpHeaders.SET_COOKIE, cookie(SESSION_COOKIE, opened.cookie, "/"), cookie(recoveryName, opened.recovery, "/api/v1/sessions"))
             .body(document(opened.access))
     }
 

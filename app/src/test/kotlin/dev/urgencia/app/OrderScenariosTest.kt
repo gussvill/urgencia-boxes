@@ -662,6 +662,11 @@ abstract class OrderScenariosTest {
         accepted(operation, state("reserved", "confirmed", 1, 3, "BOX-01"))
         assertEquals(listOf("visit-PAC-104" to "visit-PAC-103"), alerts("box_conflict").map { it["visitId"] to it["conflictingVisitId"] })
         assertEquals("conflict", item("PAC-103")["boxStatus"])
+        assertEquals("conflict", shown(operation)["status"])
+        assertNull(ContractSchema.fault("Dispatch", shown(operation)))
+        finish("PAC-104", "02:00")
+        assertEquals("reserved", shown(operation)["status"])
+        assertEquals("reserved", item("PAC-103")["boxStatus"])
     }
 
     @Test

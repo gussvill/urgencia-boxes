@@ -27,7 +27,13 @@ Si la protección del turno quedó abierta, «Conciliar» responde que la sonda 
 
 ## La pregunta de las dos horas (D1)
 
-Si piden la caída completa, en un turno nuevo:
+Conviene separar tres situaciones al explicar las dos horas.
+
+- El modo de caída devuelve 503. Tras tres envíos con la misma clave hay un pendiente y una alerta.
+- Si Camas guarda silencio también al consultar, un envío incierto y tres consultas fallidas bastan para dejar la visita en cola con una alerta. El contador sobrevive a un reinicio. Al recuperar Camas se concilia antes de reanudar. Si la consulta no identifica al titular, la reserva sigue incierta.
+- Si además se deja la consola inactiva dos horas reales, la sesión vence. «Abrir turno» recupera el trabajo en ese navegador durante las 12 horas siguientes a la última actividad con las dos cookies originales. La demo no ofrece traspaso de operador ni conciliación automática entre servicios al caducar la retención.
+
+Para demostrar la caída simulada en un turno nuevo, sigue estos pasos.
 
 1. «Registrar»: una `llegada` y un `triage` C2 de PAC-103, los dos con la fecha y hora `2026-12-16 01:00:00`.
 2. «Boxes › Recuperación»: «Activar la caída» y «Pausar despachos».

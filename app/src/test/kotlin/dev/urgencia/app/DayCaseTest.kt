@@ -100,10 +100,34 @@ class DayCaseTest {
             return CaseEvidence.day(rows, lines, "0".repeat(64), snapshots, queue, mapOf("items" to marks), mapOf("items" to emptyList<Any>()))
         }
 
-        assertEquals("passed", day(311, 311, 25, 11)["status"])
-        assertFalse("reason" in day(311, 311, 25, 11))
+        assertEquals("failed", day(311, 311, 25, 11)["status"])
         for (failed in listOf(day(310, 310, 25, 11), day(311, 312, 25, 11), day(311, 311, 24, 11), day(311, 311, 25, 10))) {
             assertEquals(listOf("failed", CaseEvidence.NOT_MET), listOf(failed["status"], failed["reason"]))
+        }
+    }
+
+    @Test
+    fun theOfficialFileAndItsOrderedResultsAreBothRequired() {
+        val path = System.getenv("URGENCY_OFFICIAL_EVENTS")?.takeIf { it.isNotBlank() }
+        org.junit.jupiter.api.Assumptions.assumeTrue(path != null)
+        val bytes = Files.readAllBytes(Path.of(requireNotNull(path)))
+        val original = service { bytes }
+        val proof = evidence(original, start(original))
+        assertEquals("passed", proof["status"], proof["reason"].toString())
+        val changed = service { bytes.decodeToString().replace("PAC-204", "PAC-904").toByteArray() }
+        val wrong = evidence(changed, start(changed))
+        assertEquals("failed", wrong["status"])
+        assertEquals(true, rows(wrong, "checks").all { it["passed"] == true })
+        @Suppress("UNCHECKED_CAST")
+        fun view(name: String) = proof[name] as Map<String, Any?>
+        val cuts = view("snapshots")
+        val noon = cuts["noon"] as Map<*, *>
+        val reversed = rows(noon, "queue").reversed()
+        val alerts = view("alerts")
+        for (change in listOf("queue" to reversed, "rejectedIds" to emptyList<String>(), "saturationAlerts" to emptyList<String>())) {
+            val modified = cuts + ("noon" to (noon + change))
+            val result = CaseEvidence.day(311, 311, sha256(bytes), modified, view("queue"), alerts, view("history"))
+            assertEquals("failed", result["status"], change.first)
         }
     }
 

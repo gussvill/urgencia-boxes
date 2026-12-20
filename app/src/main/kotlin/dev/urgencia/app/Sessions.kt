@@ -15,7 +15,7 @@ class ApiFailure(val status: Int, val code: String, val retryAfter: Long? = null
 /** What a browser needs to continue. Without a session there is only a token to open one. */
 class Access(val csrfToken: String, val run: Run?)
 
-class OpenedSession(val cookie: String, val access: Access)
+class OpenedSession(val cookie: String, val access: Access, val recovery: String)
 
 /**
  * Anonymous sessions on the real clock. The simulated clock of a run never extends or expires them. A scenario other
@@ -53,7 +53,7 @@ class Sessions(
     }
 
     /** Opening always creates another session. The one in the cookie, if still active, ends here with its runs. */
-    fun open(cookie: String?, csrf: String?): OpenedSession {
+    fun open(cookie: String?, csrf: String?, recovery: String? = null): OpenedSession {
         val now = clock.instant()
         // Only the server can sign a proof. Once its key is in memory, an attempt without one uses no connection and
         // waits for no lock. Until then every attempt needs the storage, which holds the key.
@@ -72,7 +72,8 @@ class Sessions(
             requireProof(active(replaced?.let(store::findSession), now))
             // First the gate and then the session: every opening takes the locks in this order.
             val openings = store.lockOpenings()
-            val previous = active(replaced?.let(store::lockSession), now)
+            val stored = replaced?.let(store::lockSession)
+            val previous = active(stored, now)
             requireProof(previous)
             if (previous != null) {
                 store.removeSession(previous.digest)
@@ -81,12 +82,22 @@ class Sessions(
             }
             val spent = openings.spend(now, limits.openingsPerMinute)
             store.saveOpenings(spent ?: throw exhausted("session_quota", openings, now))
-            store.removeExpired(now - IDLE_LIFETIME, now - SESSION_LIFETIME, now)
+            store.removeExpired(now - IDLE_LIFETIME, now - SESSION_LIFETIME, now, now - RETENTION)
 
             val identifier = SessionTokens.newSession()
             val digest = SessionTokens.digest(identifier)
             store.addSession(StoredSession(digest, now, now, Budget(now, 0)))
-            OpenedSession(identifier, Access(tokenOf(identifier), addRun(digest, 1)))
+            // A fresh opening proof and both old browser cookies are needed. Rotation of a live session still resets it.
+            val recover = previous == null && stored != null && stored.lastSeenAt > now - RETENTION &&
+                SessionTokens.matches(SessionTokens.recovery(signingKey, cookie.orEmpty()), recovery) &&
+                store.findSession(stored.digest) != null
+            val run = if (recover) {
+                store.transfer(stored.digest, digest)
+                store.activeRun(digest)
+            } else {
+                addRun(digest, 1)
+            }
+            OpenedSession(identifier, Access(tokenOf(identifier), run), SessionTokens.recovery(signingKey, identifier))
         }
     }
 
@@ -159,6 +170,7 @@ class Sessions(
 
     companion object {
         private val OPENING_LIFETIME: Duration = Duration.ofMinutes(5)
+        private val RETENTION: Duration = Duration.ofHours(12)
         private val IDLE_LIFETIME: Duration = Duration.ofMinutes(60)
         private val SESSION_LIFETIME: Duration = Duration.ofHours(4)
 

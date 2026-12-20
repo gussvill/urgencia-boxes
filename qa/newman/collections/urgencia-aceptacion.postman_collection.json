@@ -88,7 +88,7 @@
       "type": "text/javascript",
       "exec": [
        "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-       "const match = /^URGENCY_SESSION=([^;]+)/.exec(pm.response.headers.get('Set-Cookie') || '');",
+       "const match = /^URGENCY_SESSION=([^;]+)/.exec(pm.response.headers.all().find(h => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith('URGENCY_SESSION='))?.value || '');",
        "pm.test('Cookie de sesión', () => pm.expect(match).to.not.eql(null));",
        "pm.variables.set('cookie', match ? match[1] : '');",
        "pm.variables.set('csrf', pm.response.json().csrfToken);"

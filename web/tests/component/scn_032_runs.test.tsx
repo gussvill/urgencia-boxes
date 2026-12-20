@@ -389,7 +389,7 @@ describe('SCN-032 · the session decides what is visible', () => {
     const { service, user } = await openConsole(example.atTheLimit)
     service.shift = undefined
     await user.click(screen.getByRole('button', { name: 'Actualizar' }))
-    await screen.findByText('La sesión terminó. Sus turnos ya no están disponibles.')
+    await screen.findByText('La sesión terminó. Abre el turno en este navegador para recuperar tu trabajo hasta 12 horas después de la última actividad.')
     expect(screen.queryByText('PAC-104')).toBeNull()
     expect(service.requests('createSession')).toHaveLength(0)
 

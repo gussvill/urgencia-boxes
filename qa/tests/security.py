@@ -112,7 +112,12 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(set(reply.body), {"csrfToken", "runId", "revision"})
         self.assertRegex(reply.body["runId"], IDENTIFIER)
         self.assertEqual(reply.body["revision"], 0)
-        (header,) = reply.headers.get_all("Set-Cookie")
+        header, recovery = reply.headers.get_all("Set-Cookie")
+        (proof,) = SimpleCookie(recovery).values()
+        self.assertEqual(proof.key, "URGENCY_RECOVERY")
+        self.assertTrue(proof["httponly"])
+        self.assertEqual((proof["samesite"], proof["path"], proof["domain"]), ("Strict", "/api/v1/sessions", ""))
+        self.assertGreaterEqual(len(proof.value), 43)
         (item,) = SimpleCookie(header).values()
         self.assertEqual(item.key, "URGENCY_SESSION")
         self.assertTrue(item["httponly"])
@@ -348,6 +353,31 @@ class SecurityTest(unittest.TestCase):
             self.start(session, 401)
             reply = self.call("GET", "bootstrap", 200, cookie=session.cookie)
             self.assertEqual(set(reply.body), {"csrfToken"}, "An expired session starts over")
+
+    def test_expired_turn_with_a_pending_order_is_recovered_only_by_its_original_browser(self):
+        reply = self.post_session(self.bootstrap()["csrfToken"])
+        owner = self.accept(reply)
+        recovery = reply.headers.get_all("Set-Cookie")[1].split(";")[0]
+        key = secrets.token_hex(16)
+        run = self.call("POST", "cases/CA6", 202, cookie=owner.cookie, csrf=owner.csrf, key=key, body=b"{}").body["runId"]
+        for _ in range(60):
+            evidence = self.evidence(owner, run, 200).body
+            if evidence["status"] != "processing":
+                break
+            time.sleep(0.5)
+        self.assertEqual(evidence["status"], "passed")
+        self.age(owner, "last_seen_at", 120)
+        self.evidence(owner, run, 401)
+        self.evidence(self.open(), run, 404)
+        self.evidence(self.accept(self.post_session(self.bootstrap()["csrfToken"], cookie=owner.cookie)), run, 404)
+        resumed = self.post_session(self.bootstrap()["csrfToken"], cookie=owner.cookie + "; " + recovery)
+        self.assertEqual(resumed.body["runId"], run)
+        new_cookie = SimpleCookie(resumed.headers.get_all("Set-Cookie")[0])["URGENCY_SESSION"].value
+        self.assertTrue(new_cookie != owner.cookie)
+        self.evidence(owner, run, 401)
+        self.assertEqual(self.call("GET", f"runs/{run}/evidence", 200, cookie=new_cookie).body, evidence)
+        again = self.call("POST", "cases/CA6", 202, cookie=new_cookie, csrf=resumed.body["csrfToken"], key=key, body=b"{}")
+        self.assertEqual(again.body["runId"], run)
 
     def test_write_budget_does_not_affect_other_sessions(self):
         busy, calm = self.open(), self.open()

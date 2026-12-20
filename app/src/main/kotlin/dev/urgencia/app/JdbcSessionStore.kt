@@ -65,8 +65,19 @@ class JdbcSessionStore(
 
     override fun removeSession(digest: String) = change("DELETE FROM web_session WHERE digest = ?", digest)
 
-    override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant) {
-        change("DELETE FROM web_session WHERE last_seen_at <= ? OR opened_at <= ?", lastSeen, opened)
+    override fun transfer(previous: String, replacement: String) {
+        change("UPDATE run SET session_digest = ? WHERE session_digest = ?", replacement, previous)
+        removeSession(previous)
+    }
+
+    override fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant) {
+        change(
+            """DELETE FROM web_session s WHERE (last_seen_at <= ? OR opened_at <= ?)
+               AND (last_seen_at <= ? OR NOT EXISTS (
+                   SELECT 1 FROM run WHERE session_digest = s.digest AND revision > 0
+               ))""",
+            lastSeen, opened, retainSince,
+        )
         change("DELETE FROM consumed_opening WHERE expires_at <= ?", now)
     }
 

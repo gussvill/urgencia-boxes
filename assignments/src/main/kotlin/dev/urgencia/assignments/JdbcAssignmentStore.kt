@@ -33,7 +33,7 @@ class JdbcAssignmentStore(
             row.getInt("attempts"), row.getString("box"), row.getString("error_code"),
             Hold.entries.firstOrNull { it.wire == row.getString("hold") }, row.getInt("version"), row.getBoolean("in_flight"),
             row.getBoolean("doubt"), row.getBoolean("verify"), row.getInt("waits"), row.getLong("epoch"),
-            row.instant("lease_until"), row.instant("released_at"),
+            row.instant("lease_until"), row.instant("released_at"), row.getInt("failed_reads"),
         )
     }
 
@@ -62,14 +62,14 @@ class JdbcAssignmentStore(
 
     override fun add(operation: Operation) = change(
         """INSERT INTO bed_operation (status, resolution, attempts, box, error_code, hold, version, in_flight, doubt,
-               verify, waits, next_at, epoch, lease_until, released_at, run_id, operation_id, visit_id, patient_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               verify, waits, next_at, epoch, lease_until, released_at, failed_reads, run_id, operation_id, visit_id, patient_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         *values(operation), operation.identity.visitId, operation.identity.patientId,
     )
 
     override fun save(operation: Operation) = change(
         """UPDATE bed_operation SET status = ?, resolution = ?, attempts = ?, box = ?, error_code = ?, hold = ?,
-               version = ?, in_flight = ?, doubt = ?, verify = ?, waits = ?, next_at = ?, epoch = ?, lease_until = ?, released_at = ?
+               version = ?, in_flight = ?, doubt = ?, verify = ?, waits = ?, next_at = ?, epoch = ?, lease_until = ?, released_at = ?, failed_reads = ?
            WHERE run_id = ? AND operation_id = ?""",
         *values(operation),
     )
@@ -77,7 +77,7 @@ class JdbcAssignmentStore(
     private fun values(operation: Operation): Array<Any?> = arrayOf(
         operation.status.wire, operation.resolution.wire, operation.attempts, operation.box, operation.errorCode,
         operation.hold?.wire, operation.version, operation.inFlight, operation.doubt, operation.verify,
-        operation.waits, operation.nextAt, operation.epoch, operation.leaseUntil, operation.releasedAt,
+        operation.waits, operation.nextAt, operation.epoch, operation.leaseUntil, operation.releasedAt, operation.failedReads,
         operation.identity.runId, operation.identity.operationId,
     )
 

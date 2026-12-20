@@ -22,6 +22,7 @@ class OrderService(
     private val orders: OrderStore,
     private val assignments: AssignmentsGateway,
     private val clock: Clock,
+    private val cases: CaseRecorder = CaseRecorder.NONE,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val json = JsonMapper()
@@ -270,7 +271,11 @@ class OrderService(
         if (changes) protect(runId, control, requireNotNull(circuit))
         val numbers = Numbers(run)
         if (newer) advance(ledger(run, numbers), board(run), requireNotNull(orders.order(runId, operationId)), result)
-        if (newer || changes) store.save(run.copy(revision = run.revision + 1, confirmedAt = now, sequence = numbers.last))
+        if (newer || changes) {
+            val updated = run.copy(revision = run.revision + 1, confirmedAt = now, sequence = numbers.last)
+            store.save(updated)
+            if (newer && result.status in setOf(OrderStatus.RESERVED, OrderStatus.PENDING)) cases.capture(updated, store, queue)
+        }
         return null
     }
 

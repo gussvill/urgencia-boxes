@@ -53,8 +53,11 @@ interface SessionStore {
 
     fun removeSession(digest: String)
 
-    /** Removes the sessions last seen or opened up to those instants and the tokens expired at [now]. */
-    fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant)
+    /** Moves the runs and their idempotency records to the replacement session under the opening lock. */
+    fun transfer(previous: String, replacement: String)
+
+    /** Expired sessions with work remain inaccessible but recoverable until their retention window ends. */
+    fun removeExpired(lastSeen: Instant, opened: Instant, now: Instant, retainSince: Instant = now)
 
     fun activeRun(digest: String): Run
 

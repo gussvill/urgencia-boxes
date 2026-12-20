@@ -186,25 +186,35 @@ class Assignments(
         val doubt = current.doubt || doubtful
         val next = current.copy(inFlight = false, doubt = doubt, verify = doubt, leaseUntil = null, nextAt = now())
         when {
-            current.attempts == Budget.SENDS -> publish(
-                replace(circuit, breaker.exhausted(circuit)),
-                next.copy(status = Status.PENDING, resolution = Resolution.UNCERTAIN, doubt = true, verify = false),
-            )
+            current.attempts == Budget.SENDS -> exhausted(circuit, next)
             doubt != current.doubt -> publish(circuit, next.copy(resolution = Resolution.UNCERTAIN))
             else -> store.save(next)
         }
     }
 
-    /**
-     * Reads the bed system before spending more budget on a doubt. Only a holder named without doubt ends it. A
-     * reading that fails read nothing: the order rests and reads again, and nothing is sent before a reading succeeds.
-     */
+    private fun exhausted(circuit: Circuit, current: Operation) {
+        publish(
+            replace(circuit, breaker.exhausted(circuit)),
+            current.copy(status = Status.PENDING, resolution = Resolution.UNCERTAIN, doubt = true, verify = false),
+        )
+    }
+
+    /** Unreadable state never permits a resend. Bound the wait separately from delivery backoff and the send budget. */
     private fun verify(operation: Operation): Boolean {
         val reading = beds.read(operation.key)
-        if (reading == Unreadable) return rest(operation)
-        return decide(operation) { circuit, current ->
-            store.save(current.copy(verify = false, leaseUntil = null, nextAt = now()))
-            apply(circuit, reading, current.key)
+        return if (reading == Unreadable && operation.failedReads + 1 < MAX_FAILED_READS) {
+            unlease(operation) {
+                it.copy(nextAt = now() + WAITS[it.failedReads], failedReads = it.failedReads + 1)
+            }
+        } else {
+            decide(operation) { circuit, current ->
+                if (reading == Unreadable) {
+                    exhausted(circuit, current)
+                } else {
+                    store.save(current.copy(verify = false, failedReads = 0, leaseUntil = null, nextAt = now()))
+                    apply(circuit, reading, current.key)
+                }
+            }
         }
     }
 
@@ -387,6 +397,7 @@ class Assignments(
     private companion object {
         /** Longer than the calls between two transactions of one worker. After it another worker takes the operation. */
         val LEASE: Duration = Duration.ofSeconds(15)
+        const val MAX_FAILED_READS = 3
         val WAITS: List<Duration> = listOf(250L, 500L, 1_000L, 2_000L, 5_000L).map(Duration::ofMillis)
     }
 }

@@ -26,7 +26,7 @@ export type Clock = {
 
 export type Dispatch = {
   operationId: string
-  status: 'processing' | 'reserved' | 'pending' | 'cancelled' | 'transport_pending'
+  status: 'processing' | 'reserved' | 'conflict' | 'pending' | 'cancelled' | 'transport_pending'
   attempts: number
   box: string | null
   reservations: number

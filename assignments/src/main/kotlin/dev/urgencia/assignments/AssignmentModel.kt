@@ -73,6 +73,7 @@ data class Operation(
     val epoch: Long = 0,
     val leaseUntil: Instant? = null,
     val releasedAt: Instant? = null,
+    val failedReads: Int = 0,
 ) {
     val key: Key get() = identity.key
 

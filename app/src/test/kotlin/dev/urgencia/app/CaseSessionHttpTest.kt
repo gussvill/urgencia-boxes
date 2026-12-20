@@ -87,7 +87,8 @@ class CaseSessionHttpTest(
             orders: MemoryOrderStore,
             assignments: OrderScenariosTest.FakeAssignments,
             clock: Clock,
-        ) = OrderService(store, queue, orders, assignments, clock)
+            cases: CaseRecorder,
+        ) = OrderService(store, queue, orders, assignments, clock, cases)
     }
 
     /** What a browser holds after opening a session. */

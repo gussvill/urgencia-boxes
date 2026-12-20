@@ -117,7 +117,9 @@ paths:
       - Pública
       operationId: createSession
       summary: Crear la sesión anónima y el turno inicial
-      description: Requiere el token de bootstrap. Se crea una sesión nueva, incluso si el navegador conserva una cookie anterior.
+      description: Requiere el token de bootstrap. Siempre rota la sesión. Tras vencer, ambas cookies originales permiten
+        recuperar los turnos con actividad durante las 12 horas siguientes a la última petición aceptada.
+        Abrir desde una sesión vigente reinicia el turno.
       security: []
       parameters:
       - $ref: '#/components/parameters/Csrf'
@@ -132,7 +134,7 @@ paths:
             example: {}
       responses:
         '201':
-          description: Se creó un nuevo turno.
+          description: Sesión nueva con el turno inicial o el turno recuperado.
           content:
             application/json:
               schema:
@@ -144,7 +146,8 @@ paths:
           headers:
             Set-Cookie:
               required: true
-              description: URGENCY_SESSION opaca, Path=/, HttpOnly y SameSite. Añadir Secure al desplegar.
+              description: URGENCY_SESSION con Path=/ y URGENCY_RECOVERY con Path=/api/v1/sessions en cabeceras separadas.
+                Ambas son HttpOnly y SameSite=Strict, con Secure en HTTPS.
               schema:
                 type: string
         '400':
@@ -3592,6 +3595,7 @@ components:
           enum:
           - processing
           - reserved
+          - conflict
           - pending
           - cancelled
           - transport_pending
@@ -3628,7 +3632,7 @@ components:
           description: Código estable de la causa definitiva, sin información sensible ni texto de una excepción.
         blockedReason:
           $ref: '#/components/schemas/HoldReason'
-      description: Reservas confirmadas observables, como máximo una. El estado pending conserva la operación y la visita.
+      description: Con conflict la reserva está confirmada pero el box sigue ocupado por otra visita. El estado pending conserva la operación y la visita.
         Una consulta no consume intentos. El estado pending también representa una visita aún sin box por falta de capacidad
         o por cierre definitivo a la espera de autorización. La resolución distingue cada caso. Solo uncertain requiere mantener
         el bloqueo por incertidumbre. Tras sealed_absent se necesita una autorización nueva para reintentar con otra clave.
@@ -3706,6 +3710,7 @@ components:
             type: string
             enum:
             - reserved
+            - conflict
           resolution:
             type: string
             enum:
@@ -5198,7 +5203,7 @@ components:
         revision:
           type: integer
           minimum: 0
-          maximum: 0
+          description: Cero en un turno nuevo o la revisión vigente del turno recuperado.
         csrfToken:
           type: string
           minLength: 1

@@ -29,6 +29,8 @@ object SessionTokens {
      */
     fun csrf(key: ByteArray, session: String): String = sign(key, "csrf.$session")
 
+    fun recovery(key: ByteArray, session: String): String = sign(key, "recovery.$session")
+
     fun issueOpening(key: ByteArray, expiresAt: Instant): String {
         val content = "${randomText(16)}.${expiresAt.epochSecond}"
         return "$content.${sign(key, "opening.$content")}"

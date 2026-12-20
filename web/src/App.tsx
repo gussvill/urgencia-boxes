@@ -63,8 +63,8 @@ function Closed({ state, open }: { state: Extract<State, { phase: 'closed' }>; o
     <div className="panel">
       <p>
         {ended
-          ? 'La sesión terminó. Sus turnos ya no están disponibles.'
-          : 'Todavía no tienes un turno. Al abrirlo, el servicio crea una cola vacía para esta sesión.'}
+          ? 'La sesión terminó. Abre el turno en este navegador para recuperar tu trabajo hasta 12 horas después de la última actividad.'
+          : 'Todavía no tienes un turno abierto. Al abrirlo se recuperará el trabajo reciente de este navegador si sigue disponible.'}
       </p>
       <button type="button" aria-disabled={opening} onClick={open}>Abrir turno</button>
       {opening && <p>Abriendo el turno.</p>}
