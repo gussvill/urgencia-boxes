@@ -1,4 +1,4 @@
-FROM eclipse-temurin:21-jre-noble@sha256:c862c5db428391582017756c09c9940070d33932830a4f6cc37ac2785077b52e
+FROM eclipse-temurin:21-jre-ubi10-minimal@sha256:2154870d112bfbc361a06abfa59dca0a3b82a7cc397f8998e170aef54be8ce81
 WORKDIR /opt/urgency
 COPY --chmod=0444 build/libs/*.jar service.jar
 ENV SERVER_ADDRESS=0.0.0.0 SERVER_PORT=8081

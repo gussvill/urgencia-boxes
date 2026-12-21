@@ -1,6 +1,6 @@
 # Publicación en AWS: preparación, costos y retiro
 
-Estado: la prueba corta se hizo el 20 de diciembre de 2026, ver [Resultado de ENT-00](#resultado-de-ent-00). Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto por sí solos. Las órdenes que contactan al proveedor son para quien tenga la autorización.
+Estado: la prueba corta y la publicación de la demo se hicieron el 20 de diciembre de 2026, ver [Resultado de ENT-00](#resultado-de-ent-00) y [Resultado de ENT-04](#resultado-de-ent-04). Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto por sí solos. Las órdenes que contactan al proveedor son para quien tenga la autorización.
 
 ## Qué se publica
 
@@ -441,6 +441,22 @@ python3 infra/publish.py inside restart
 python3 infra/publish.py check resumed "$PRIVADO"
 python3 infra/publish.py check private
 ```
+
+### Resultado de ENT-04
+
+La actualización a `309c61a`, que reemplazó a la versión publicada antes ese mismo día (`c3edb11`), se entregó el 20 de diciembre de 2026 a las 19:47 de Santiago, con `release` y la misma dirección de ENT-00.
+
+| Qué | Resultado |
+|---|---|
+| Versión | `check release`: la máquina responde con las imágenes de `309c61a`. La dirección sirve `index-CK5lJ6Cd.js` e `index-C1wuiZ8s.css` |
+| Continuidad | `check resumed`: la sesión abierta antes del cambio siguió vigente |
+| Dirección | `check open` sin fallas: portada y salud 200, escritura sin sesión rechazada en JSON, ruta interna 404 y máquina inaccesible sin CloudFront. Un 504 de CloudFront durante la activación fue pasajero |
+| Escaneo | Trivy 0.76.0 sin hallazgos críticos, altos ni medios en las cuatro imágenes propias y sin aceptaciones, con las bases UBI 10 |
+| Criterios en la dirección pública | 22 de 22 comprobaciones contra `ejemplos_aceptacion.json`: CA1 a CA6, R7, la importación de `eventos.jsonl` (298 aceptadas, 9 duplicadas y 4 rechazadas), el corte de las 12:00 con sus 25 posiciones, las 11 alertas de saturación y 46 visitas en espera al cierre. Un recuento hecho sin el código del producto dio las mismas cifras |
+| Jornada completa | Bloqueada con el motivo `Falta el archivo de jornada.`, porque este despliegue no entrega `URGENCY_JORNADA_FILE` ([operación](operacion.md)). La importación del mismo archivo cubre el contraste del día |
+| Consola | Portada, apertura y cierre de sesión en Chromium, Firefox y WebKit; 20 vistas en escritorio y en teléfono sin desbordes ni infracciones de axe; límites de C1 a C5 al segundo |
+
+El mismo día a las 23:42 se entregó `b0fdc83`, que muestra AWS con su logo «Powered by AWS» y actualiza el README. `check release` y `check open` terminaron sin fallas, Trivy no informó hallazgos críticos, altos ni medios, y las 22 comprobaciones de aceptación y la portada en los tres navegadores volvieron a pasar en la dirección pública. Los commits posteriores solo cambian documentación.
 
 ## Actualización
 

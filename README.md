@@ -223,6 +223,7 @@ La interfaz oficial del simulador está en `contracts/camas-oficial.openapi.yaml
 - Los datos de prueba de `app/src/test/resources/fixtures/` los generó un asistente, sin copiar nada del paquete del desafío.
 - El autor decidió el alcance, por ejemplo no ofrecer la rama positiva del cierre definitivo de D1, y aprobó el cierre de las tareas que lo exigían, entre ellas las de seguridad, asignaciones, consola, publicación y calidad (SEC-001, URG-005, WEB-001, OPS-002, QA-001 y QA-002).
 - El autor leyó las instrucciones del desafío y los resúmenes con los que se le pidió cada decisión. No revisó el código línea por línea. Rechazó el primer diseño de la consola y eligió el actual entre varios prototipos.
+- El 20-12-2026, Codex preparó la versión 1.0.0 de la consola, cambió las imágenes base a UBI 10 y entregó esa versión a la demo en AWS. Después, una sesión con un modelo Claude verificó la publicación, ejecutó las comprobaciones de aceptación sobre la dirección pública con un recálculo independiente del día, reemplazó la marca de AWS por el logo «Powered by AWS» y registró el resultado en `docs/aws.md`.
 - Las suites las ejecutaron los asistentes en un entorno aislado; el autor siguió el avance y los resultados en un monitor de solo lectura. La consola la operan pruebas automatizadas en un navegador real (`e2eTest` y `accessibilityTest`), y las colecciones de Postman se ejecutan con Newman (`newmanTest`).
 
 ## Correcciones propias
@@ -245,7 +246,7 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 - El contrato no permite indicar el turno al que van los eventos, el modo del simulador y los controles: actúan sobre el turno activo de la sesión. La consola detecta un cambio de turno en la lectura siguiente, pero no lo evita.
 - Kafka: la autenticación del broker no está acreditada, un fallo de guardado que no se resuelve detiene la partición y las posiciones no son durables en Compose.
 - Tras un 403 o un 503 de Camas el envío siguiente sale sin pausa, así que una falla de milisegundos puede gastar los tres envíos.
-- La publicación en AWS corre en una sola máquina, sin alta disponibilidad, y dura lo que dura la evaluación. Su prueba previa y lo que quedó por comprobar están en `docs/aws.md`.
+- La publicación en AWS corre en una sola máquina, sin alta disponibilidad, y dura lo que dura la evaluación. Su prueba previa, la publicación y sus resultados están en `docs/aws.md`.
 - `accessibilityTest` encuentra solo una parte de los problemas de accesibilidad. La regla de contraste de color (`color-contrast`) le queda sin decidir en algunos elementos. Ninguna persona probó la consola con un lector de pantalla ni en un teléfono físico. El teclado, el tacto, el ancho de 320 píxeles y el zoom de 200 % los recorren pruebas automatizadas en un navegador de escritorio (`e2eTest`). `qa/accessibility/manual-review.md` dice cómo hacer esas revisiones.
 - Los tiempos de `loadTest` y `stressTest` valen para una sola máquina con Compose. No miden la publicación en AWS.
 
@@ -261,7 +262,7 @@ Las revisiones y las pruebas encontraron errores del propio código antes de int
 
 El historial de git registra el intervalo del trabajo. El primer commit es del 16-12-2026 a las 15:30 (hora de Chile); `git log --reverse --format=%ad | head -n 1` y `git log -1 --format=%ad` dan el primero y el último.
 
-El autor dedicó unas 8 horas y media hasta el 19-12-2026. Es una estimación hecha con la hora de sus respuestas y decisiones desde el 16-12-2026 a las 15:21: las separadas por 30 minutos o menos cuentan como trabajo continuo y cada bloque suma 10 minutos. No incluye el análisis previo. Los asistentes trabajaron además sin el autor presente, así que el intervalo entre commits no mide su dedicación.
+El autor dedicó unas 14 horas. Hasta el 19-12-2026 fueron unas 8 horas y media, estimadas con la hora de sus respuestas y decisiones desde el 16-12-2026 a las 15:21: las separadas por 30 minutos o menos cuentan como trabajo continuo y cada bloque suma 10 minutos. El 20-12-2026, con la publicación en AWS, la consola 1.0.0 y la revisión final, fueron unas 5 horas y media, según su propia estimación. No incluye el análisis previo. Los asistentes trabajaron además sin el autor presente, así que el intervalo entre commits no mide su dedicación.
 
 ## Reversión
 

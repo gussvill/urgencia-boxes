@@ -8,6 +8,7 @@ python3 infra/validate.py --identity [--terms FILE]              search files, h
 
 import argparse
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -496,7 +497,7 @@ def image_problems(bundle):
     if any(typed(bundle[name], kind) for name in TEMPLATES for kind in ("ECR::Repository", "SSM::Parameter")):
         yield "foundation: the images travel as files of the store, never through a registry"
     for name, item in images.items():
-        if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"[a-z-]+:[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
+        if name != "deploy" and not (item["base"] and all(re.fullmatch(rf"(?:[a-z-]+|registry\.access\.redhat\.com/ubi10/nginx-126):[0-9][^@]*@{DIGEST}", base) for base in item["base"])):
             yield f"plan: {name} needs a base image with version and digest"
         if item["digest"] is not None:
             yield f"plan: {name} declares a published digest. Keep it in the release record"
@@ -772,16 +773,43 @@ THIRD_PARTY = ("gradlew", "gradlew.bat", "web/package-lock.json")
 REVIEWED_HISTORY = {"be41d7e14815 qa/tests/infrastructure.py:137: legal name"}
 
 
+# Reviewed matches are bound to the exact scanned content and rule, including in historical blobs.
+# The Inter license credits its authors and the OFL. The WebP contains only a VP8 pixel stream
+# whose compressed bytes happen to look like a seven-character email address.
+REVIEWED_ASSETS = {
+    ("web/public/assets/inter-license.txt", "external domain"): "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+    ("web/src/assets/triage-desk.webp", "email address"): "34e349ef7db9b6aebb82dbcc9da7c97b1034447af0bb6ad2c286d8afce136527",
+}
+
+
+# Only exact public homepages are used in the footer. Reject alternate hosts, paths and query strings.
+TECHNOLOGY_LINKS = (
+    "react.dev/", "www.typescriptlang.org/", "kotlinlang.org/", "spring.io/projects/spring-boot/",
+    "www.postgresql.org/", "kafka.apache.org/", "www.docker.com/", "aws.amazon.com/",
+)
+
+
 def identity_problems(texts, terms=()):
     """Report where identity appears, never the text itself."""
     patterns = {**IDENTITY, **{f"private term {number}": "(?i)" + re.escape(term) for number, term in enumerate(terms, 1)}}
     found = []
     for name, text in texts.items():
+        path = re.sub(r"^[0-9a-f]{12} ", "", name)
         text = text.replace(TOOLS, "")
         for kind, pattern in patterns.items():
             if kind == "external domain" and name.split(" ")[-1] in THIRD_PARTY:
                 continue
-            for match in re.finditer(pattern, text):
+            checked = REVIEWED_ASSETS.get((path, kind))
+            if checked and hashlib.sha256(texts[name].encode()).hexdigest() == checked:
+                continue
+            # An SVG namespace identifies the format. All linked resources still need review.
+            source = text
+            if kind == "external domain" and path.endswith(".svg"):
+                source = text.replace('xmlns="http://' + 'www.w3.org/2000/svg"', '')
+            if kind == "external domain" and path == "web/src/components/CoverFooter.tsx":
+                for destination in TECHNOLOGY_LINKS:
+                    source = source.replace("'https://" + destination + "'", "")
+            for match in re.finditer(pattern, source):
                 host = match[1].lower() if kind in NEUTRAL else ""
                 if kind in NEUTRAL and (host in NEUTRAL[kind] or kind == "external domain" and host.endswith(".urgency.internal")):
                     continue

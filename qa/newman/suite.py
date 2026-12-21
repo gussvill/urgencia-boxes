@@ -215,7 +215,7 @@ class Suite:
             "docker", "create", "--name", self.relay, "--user", "10001:10001", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--tmpfs", "/tmp", "--network", "bridge", *publish,
             "--env", "RELAY_CONF=" + RELAY_CONF, "--entrypoint", "sh", "urgency-web:local", "-c",
-            'printf "%s" "$RELAY_CONF" > /tmp/relay.conf && exec nginx -c /tmp/relay.conf -g "daemon off;"')
+            'printf "%s" "$RELAY_CONF" > /tmp/relay.conf && exec nginx -e stderr -c /tmp/relay.conf -g "daemon off;"')
         for network in ("simulation", "dispatch", "official_qa"):
             network = f"{self.stack.project}_{network}"
             self.stack.command("docker", "network", "connect", network, self.relay)

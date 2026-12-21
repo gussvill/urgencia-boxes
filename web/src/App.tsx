@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Refusal } from './components/CommandStatus'
+import { CoverFooter } from './components/CoverFooter'
 import { Icon } from './components/Icon'
 import { ShiftScene } from './components/ShiftScene'
 import { Workspace } from './components/Workspace'
@@ -59,7 +60,7 @@ function Console() {
             )}
             {state.phase === 'closed' && <Closed state={state} open={() => { setOpenedFromCover(true); ask(shift.openSession) }} />}
           </div>
-          <p className="gate-note"><Icon name="flask" /> Usa solo datos ficticios.</p>
+          <CoverFooter />
           <ShiftScene />
         </>
       )}
