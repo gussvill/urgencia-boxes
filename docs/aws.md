@@ -1,6 +1,6 @@
 # Publicación en AWS: preparación, costos y retiro
 
-Estado: la prueba corta se hizo el 20 de diciembre de 2026, ver [Resultado de ENT-00](#resultado-de-ent-00). Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto por sí solos. Las órdenes que contactan al proveedor son para quien tenga la autorización.
+Estado: la prueba corta y la publicación de la demo se hicieron el 20 de diciembre de 2026, ver [Resultado de ENT-00](#resultado-de-ent-00) y [Resultado de ENT-04](#resultado-de-ent-04). Esta guía y los archivos de `infra/` no crean recursos ni autorizan gasto por sí solos. Las órdenes que contactan al proveedor son para quien tenga la autorización.
 
 ## Qué se publica
 
@@ -444,7 +444,7 @@ python3 infra/publish.py check private
 
 ### Resultado de ENT-04
 
-La actualización a `309c61a`, que reemplazó a `c3edb11`, se entregó el 20 de diciembre de 2026 a las 19:47 de Santiago, con `release` y la misma dirección de ENT-00.
+La actualización a `309c61a`, que reemplazó a la versión publicada antes ese mismo día (`c3edb11`), se entregó el 20 de diciembre de 2026 a las 19:47 de Santiago, con `release` y la misma dirección de ENT-00.
 
 | Qué | Resultado |
 |---|---|
