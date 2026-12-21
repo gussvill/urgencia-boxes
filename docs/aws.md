@@ -456,6 +456,8 @@ La actualización a `309c61a`, que reemplazó a la versión publicada antes ese 
 | Jornada completa | Bloqueada con el motivo `Falta el archivo de jornada.`, porque este despliegue no entrega `URGENCY_JORNADA_FILE` ([operación](operacion.md)). La importación del mismo archivo cubre el contraste del día |
 | Consola | Portada, apertura y cierre de sesión en Chromium, Firefox y WebKit; 20 vistas en escritorio y en teléfono sin desbordes ni infracciones de axe; límites de C1 a C5 al segundo |
 
+El mismo día a las 23:42 se entregó `b0fdc83`, que muestra AWS con su logo «Powered by AWS» y actualiza el README. `check release` y `check open` terminaron sin fallas, Trivy no informó hallazgos críticos, altos ni medios, y las 22 comprobaciones de aceptación y la portada en los tres navegadores volvieron a pasar en la dirección pública. Los commits posteriores solo cambian documentación.
+
 ## Actualización
 
 Con un commit nuevo y verificado, subir sus archivos y entregarlos a la máquina encendida. `release` hace las mismas revisiones que `change` sin tocar los conjuntos. La máquina toma la versión en su siguiente ronda, carga y comprueba los archivos, guarda una copia de la base, aplica la versión y responde de nuevo en unos minutos. `check release` espera hasta diez minutos a que responda con las imágenes elegidas:
