@@ -32,13 +32,13 @@
 .gate-tech a:focus-visible { outline: 2px solid white; outline-offset: -2px; }
 .gate-tech img { display: block; }
 .gate-tech img[src*="apachekafka"] { filter: brightness(0) invert(1); }
-.gate-tech img[src*="amazonwebservices"] { width: 2rem; height: auto; }
+.gate-tech a:has(img[src*="powered-by-aws"]) { width: 6rem; margin-left: 0.5rem; }
 .gate-tech a:has(img[src*="docker"]) { width: 5rem; }
 .gate-tech img[src*="docker"] { width: 2.5rem; height: auto; }
 @media (max-width: 25rem) {
   .gate-tech ul { width: 100%; justify-content: space-between; }
   .gate-tech a { width: 1.7rem; }
-  .gate-tech img[src*="amazonwebservices"] { width: 1.7rem; }
+  .gate-tech a:has(img[src*="powered-by-aws"]) { width: auto; margin-left: 0; padding-inline: 0.25rem; }
 }
 .gate-copy { align-self: center; max-width: min(29vw, 28rem); padding: 2.5rem 0; }
 .gate h1 { font-size: clamp(3rem, 5.65vw, 6rem); line-height: 1.01; letter-spacing: -0.057em; font-weight: 680; }

@@ -16,7 +16,7 @@ it('mounts the console in the page root', async () => {
   expect(screen.getByText(`v${version}`)).toBeTruthy()
   const technologies = screen.getByRole('list', { name: 'Tecnologías' })
   expect(Array.from(technologies.querySelectorAll('img'), image => image.alt)).toEqual([
-    'React', 'TypeScript', 'Kotlin', 'Spring Boot', 'PostgreSQL', 'Apache Kafka (opcional)', 'Docker', 'AWS',
+    'React', 'TypeScript', 'Kotlin', 'Spring Boot', 'PostgreSQL', 'Apache Kafka (opcional)', 'Docker', 'Powered by AWS',
   ])
   const links = Array.from(technologies.querySelectorAll('a'))
   expect(links.map(link => link.host + link.pathname)).toEqual([
